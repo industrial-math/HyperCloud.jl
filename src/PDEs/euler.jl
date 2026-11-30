@@ -97,8 +97,10 @@ the pressure drives a smooth extremum, and nothing at a contact.
     divu = _euler_divergence(U, G, rho, Val(D))
     ugp  = _euler_u_grad_p(eq, U, G, rho, usq, Val(D))
     p    = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * usq)
-    # (every captured value is assigned once: a kernel body must not box)
+    # (every captured value is assigned once: a kernel body must not box; inlined, so that the equation is not copied
+    # per component on a device)
     return State{M, T}(ntuple(Val(M)) do m
+        @inline
         m == 1 ? rho * abs(divu) :
         m == M ? abs((U[M] + p) * divu) + abs(ugp) :
                  abs(U[m] * divu) + abs(_euler_pressure_gradient(eq, U, @inbounds(G[m - 1]), rho, usq))
