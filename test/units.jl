@@ -272,7 +272,7 @@ end
         end
         @test build_mood(Dict{Symbol, Any}(:criterion => :only, :strategy => :EPD1), mctx) isa HC.MOOD
         @test_throws KeyError build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD1), mctx)   # :delta_relax is mandatory
-        @test build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD2), mctx).criterion isa HC.MOODu3   # (no mandatory key)
+        @test build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD2, :delta_relax => 1e-4), mctx).criterion isa HC.MOODu3
         @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U9, :strategy => :EPD1), mctx)
         @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD9, :delta_relax => 1e-4), mctx)
     end
@@ -430,7 +430,7 @@ end
         S = State{4, Float64}
         cons(ρ_, u_, v_, p_) = S(ρ_, ρ_ * u_, ρ_ * v_, p_ / (γ - 1) + ρ_ * (u_^2 + v_^2) / 2)
         grad(dρ, du, dv, dp) = S(dρ, dρ * u + ρ * du, dρ * v + ρ * dv, dp / (γ - 1) + dρ * (u^2 + v^2) / 2 + ρ * (u * du + v * dv))
-        # a contact or slip line: the density varies, velocity and pressure do not → exactly nothing
+        # a contact: the density varies, velocity and pressure do not → nothing, to round-off
         G = SVector(grad(3.0, 0.0, 0.0, 0.0), grad(-7.0, 0.0, 0.0, 0.0))
         @test maximum(abs, (@inferred HyperCloudCore.nonadvective_rate(eq, U, G))) < 1e-13
         # a general gradient against the closed forms

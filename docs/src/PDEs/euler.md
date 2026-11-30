@@ -34,11 +34,14 @@ given as conservative variables.
   pressure terms, ``\rho\,\nabla\!\cdot u``, ``m\,\nabla\!\cdot u + \nabla p`` and
   ``(E + p)\,\nabla\!\cdot u + u\cdot\nabla p``, from the gradient of the conserved state, and `state_scale` the scales
   ``\rho``, ``\sqrt{2\rho E}`` (every momentum component) and ``E``. HyperCloudCore's `MOODu3` criterion
-  (`:MOOD_criterion => :U3`) relaxes the discrete maximum principle by these terms: by the truncation error of
-  ``\nabla\!\cdot u`` in smooth flow, by the pressure force at a growing extremum, and by nothing at a contact
-  discontinuity or slip line, where ``u`` and ``p`` are uniform and the terms vanish exactly. With `:U2` a smooth
-  vortex or shear layer is dissipated at first order (the Gresho vortex, the Kelvin–Helmholtz layer); with `:U3` it runs
-  as without a criterion, and shocks and contacts stay bounded.
+  (`:MOOD_criterion => :U3`) relaxes the discrete maximum principle by these terms where the flow is smooth: by the
+  truncation error of ``\nabla\!\cdot u``, by the pressure force at a growing extremum, and by nothing at a contact
+  discontinuity, where ``u`` and ``p`` are uniform and the terms vanish to round-off. Next to a jump of any component
+  it allows no tolerance. With `:U2` a smooth vortex or shear layer is dissipated at first order (the Gresho vortex, the
+  Kelvin–Helmholtz layer); with `:U3` it runs as without a criterion, and shocks and contacts stay bounded. What `:U3`
+  does not bound is the velocity at a sharp slip line once the first-order scheme has smeared it over a few spacings:
+  it overshoots by a few percent of the jump there (see
+  [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore).
 - **Moving grids.** `fluid_velocity` returns ``\vec u``, so the Lagrangian movers work.
 
 ## Exact solution: 1D Riemann problem

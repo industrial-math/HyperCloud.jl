@@ -84,10 +84,12 @@ path: the compression and the pressure terms
 
 as magnitudes term by term, from the gradient `G` of the conserved state (`G[d] = ∂U/∂x_d`):
 `div u = Σ_d (∂_d m_d − u_d ∂_d ρ) / ρ` and `∂_d p = (γ − 1) (∂_d E − u·∂_d m + |u|² ∂_d ρ / 2)`. These combinations are
-linear in the gradients of the state, so they vanish exactly at a contact discontinuity or a slip line (uniform `u` and
-`p`), whatever the density does there. `MOODu3` relaxes the discrete maximum principle by `Δt N`: the size of the
-truncation error of `div u` in smooth incompressible flow, the rate at which the pressure drives a smooth extremum, and
-nothing at a contact.
+linear in the gradients of the state, so they vanish to round-off at a contact discontinuity (uniform `u` and `p`),
+whatever the density does there and whatever gradient operator produced `G`. In a shear flow they vanish with the exact
+gradient only: with the gradients of a particle cloud they are the truncation error of `div u`, which at a sharp slip
+line is of the order of the velocity jump over the spacing. `MOODu3` relaxes the discrete maximum principle by `Δt N`
+where the state is smooth: the size of the truncation error of `div u` in smooth incompressible flow, the rate at which
+the pressure drives a smooth extremum, and nothing at a contact.
 """
 @inline function HyperCloudCore.nonadvective_rate(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
     rho  = max(U[1], _euler_floor(T))
