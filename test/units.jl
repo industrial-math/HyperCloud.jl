@@ -272,7 +272,8 @@ end
         end
         @test build_mood(Dict{Symbol, Any}(:criterion => :only, :strategy => :EPD1), mctx) isa HC.MOOD
         @test_throws KeyError build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD1), mctx)   # :delta_relax is mandatory
-        @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD1), mctx)
+        @test build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD2), mctx).criterion isa HC.MOODu3   # (no mandatory key)
+        @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U9, :strategy => :EPD1), mctx)
         @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD9, :delta_relax => 1e-4), mctx)
     end
 

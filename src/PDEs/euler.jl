@@ -90,24 +90,38 @@ truncation error of `div u` in smooth incompressible flow, the rate at which the
 nothing at a contact.
 """
 @inline function HyperCloudCore.nonadvective_rate(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
-    rho = max(U[1], _euler_floor(T))
-    E   = U[M]
-    usq = zero(T)
-    for d in 1:D
-        usq += (U[1 + d] / rho)^2
-    end
-    p    = (eq.gamma - one(T)) * (E - T(0.5) * rho * usq)
-    divu = zero(T)
-    ugp  = zero(T)
-    @inbounds for d in 1:D
-        divu += (G[d][1 + d] - U[1 + d] / rho * G[d][1]) / rho
-        ugp  += U[1 + d] / rho * _euler_pressure_gradient(eq, U, G[d], rho, usq)
-    end
+    rho  = max(U[1], _euler_floor(T))
+    usq  = _euler_speed_sq(U, rho, Val(D))
+    divu = _euler_divergence(U, G, rho, Val(D))
+    ugp  = _euler_u_grad_p(eq, U, G, rho, usq, Val(D))
+    p    = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * usq)
+    # (every captured value is assigned once: a kernel body must not box)
     return State{M, T}(ntuple(Val(M)) do m
         m == 1 ? rho * abs(divu) :
-        m == M ? abs((E + p) * divu) + abs(ugp) :
+        m == M ? abs((U[M] + p) * divu) + abs(ugp) :
                  abs(U[m] * divu) + abs(_euler_pressure_gradient(eq, U, @inbounds(G[m - 1]), rho, usq))
     end)
+end
+@inline function _euler_speed_sq(U::State{M, T}, rho::T, ::Val{D}) where {M, T, D}
+    s = zero(T)
+    for d in 1:D
+        s += (U[1 + d] / rho)^2
+    end
+    return s
+end
+@inline function _euler_divergence(U::State{M, T}, G, rho::T, ::Val{D}) where {M, T, D}
+    s = zero(T)
+    @inbounds for d in 1:D
+        s += (G[d][1 + d] - U[1 + d] / rho * G[d][1]) / rho
+    end
+    return s
+end
+@inline function _euler_u_grad_p(eq::EulerEquation{D, M, T}, U::State{M, T}, G, rho::T, usq::T, ::Val{D}) where {D, M, T}
+    s = zero(T)
+    @inbounds for d in 1:D
+        s += U[1 + d] / rho * _euler_pressure_gradient(eq, U, G[d], rho, usq)
+    end
+    return s
 end
 # ∂p along one axis from the derivative `g` of the conserved state along it
 @inline function _euler_pressure_gradient(eq::EulerEquation{D, M, T}, U::State{M, T}, g, rho::T, usq::T) where {D, M, T}
