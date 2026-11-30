@@ -7,22 +7,22 @@ using HyperCloud
 # to check references to names that are not deployed yet.
 links = InterLinks(
     "HyperCloudCore" => (
-        "https://industrial-mathematics-group.github.io/HyperCloudCore.jl/dev/",
-        get(ENV, "HYPERCLOUDCORE_INVENTORY", "https://industrial-mathematics-group.github.io/HyperCloudCore.jl/dev/objects.inv"),
+        "https://industrial-math.github.io/HyperCloudCore.jl/dev/",
+        get(ENV, "HYPERCLOUDCORE_INVENTORY", "https://industrial-math.github.io/HyperCloudCore.jl/dev/objects.inv"),
     ),
 )
 
 makedocs(;
     modules=[HyperCloud],
     # Explicit, so the build does not depend on the name or URL of the `origin` remote.
-    repo=Remotes.GitHub("industrial-mathematics-group", "HyperCloud.jl"),
+    repo=Remotes.GitHub("industrial-math", "HyperCloud.jl"),
     plugins=[links],
     authors="Pascal Jung",
     sitename="HyperCloud.jl",
     checkdocs = :exports,
     format=Documenter.HTML(;
         prettyurls=get(ENV, "CI", "false") == "true",
-        canonical="https://industrial-mathematics-group.github.io/HyperCloud.jl",
+        canonical="https://industrial-math.github.io/HyperCloud.jl",
         edit_link="main",
         # The sidebar logo needs no entry here: Documenter shows docs/src/assets/logo.svg (and logo-dark.svg for the
         # dark themes) automatically. `assets` only takes CSS/JS files and favicons.
@@ -55,7 +55,7 @@ makedocs(;
 )
 
 deploydocs(;
-    repo="github.com/industrial-mathematics-group/HyperCloud.jl",
+    repo="github.com/industrial-math/HyperCloud.jl",
     devbranch="main",
     push_preview = true,
 )
