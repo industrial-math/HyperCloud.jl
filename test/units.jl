@@ -272,7 +272,8 @@ end
         end
         @test build_mood(Dict{Symbol, Any}(:criterion => :only, :strategy => :EPD1), mctx) isa HC.MOOD
         @test_throws KeyError build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD1), mctx)   # :delta_relax is mandatory
-        @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD1), mctx)
+        @test build_mood(Dict{Symbol, Any}(:criterion => :U3, :strategy => :EPD2, :delta_relax => 1e-4), mctx).criterion isa HC.MOODu3
+        @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U9, :strategy => :EPD1), mctx)
         @test_throws ErrorException build_mood(Dict{Symbol, Any}(:criterion => :U2, :strategy => :EPD9, :delta_relax => 1e-4), mctx)
     end
 
@@ -423,6 +424,36 @@ end
         @test !HC.is_admissible(eq, State{4, Float64}(1.0, 2.0, 0.0, 1.0))             # kinetic energy > E
         @test !HC.is_admissible(eq, State{4, Float64}(-1.0, 0.0, 0.0, 1.0))            # ρ < 0
         @test !HC.is_admissible(eq, State{4, Float64}(NaN, 0.0, 0.0, 1.0))
+
+        # What the equations do besides transport (the tolerance of MOODu3): N_ρ = ρ div u, N_m = m div u + ∇p,
+        # N_E = (E + p) div u + u·∇p, from the gradient of the conserved state
+        S = State{4, Float64}
+        cons(ρ_, u_, v_, p_) = S(ρ_, ρ_ * u_, ρ_ * v_, p_ / (γ - 1) + ρ_ * (u_^2 + v_^2) / 2)
+        grad(dρ, du, dv, dp) = S(dρ, dρ * u + ρ * du, dρ * v + ρ * dv, dp / (γ - 1) + dρ * (u^2 + v^2) / 2 + ρ * (u * du + v * dv))
+        # a contact: the density varies, velocity and pressure do not → nothing, to round-off
+        G = SVector(grad(3.0, 0.0, 0.0, 0.0), grad(-7.0, 0.0, 0.0, 0.0))
+        @test maximum(abs, (@inferred HyperCloudCore.nonadvective_rate(eq, U, G))) < 1e-13
+        # a general gradient against the closed forms
+        (dρx, dux, dvx, dpx), (dρy, duy, dvy, dpy) = (0.3, -0.7, 0.2, 1.1), (-0.4, 0.5, 0.9, -0.6)
+        G = SVector(grad(dρx, dux, dvx, dpx), grad(dρy, duy, dvy, dpy))
+        divu = dux + dvy
+        N = HyperCloudCore.nonadvective_rate(eq, U, G)
+        @test N ≈ [ρ * abs(divu), abs(ρ * u * divu) + abs(dpx), abs(ρ * v * divu) + abs(dpy),
+                   abs((E + p) * divu) + abs(u * dpx + v * dpy)]
+        # a pure shear (∂_y u): no compression, no pressure force
+        @test maximum(abs, HyperCloudCore.nonadvective_rate(eq, U, SVector(grad(0.0, 0.0, 0.0, 0.0), grad(0.0, 2.0, 0.0, 0.0)))) < 1e-13
+        # the scales: ρ, E, and sqrt(2ρE) ≥ |m| for both momentum components (also for a fluid at rest)
+        sc = @inferred HyperCloudCore.state_scale(eq, U)
+        @test sc ≈ [ρ, sqrt(2ρ * E), sqrt(2ρ * E), E] && sc[2] >= hypot(ρ * u, ρ * v)
+        @test HyperCloudCore.state_scale(eq, cons(2.0, 0.0, 0.0, 1.0))[2] > 0
+        # single precision, 1-D and 3-D
+        for D in (1, 3)
+            eqD = EulerEquation(Val(D), Float32)
+            UD  = State{D + 2, Float32}(1, ntuple(_ -> 0.5f0, D)..., 3)
+            GD  = SVector{D}(ntuple(_ -> State{D + 2, Float32}(ntuple(k -> 0.1f0 * k, D + 2)), D))
+            @test (@inferred HyperCloudCore.nonadvective_rate(eqD, UD, GD)) isa State{D + 2, Float32}
+            @test all(>=(0), HyperCloudCore.nonadvective_rate(eqD, UD, GD)) && all(>(0), HyperCloudCore.state_scale(eqD, UD))
+        end
     end
 end
 

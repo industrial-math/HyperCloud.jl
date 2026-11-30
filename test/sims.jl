@@ -218,6 +218,24 @@
         end
     end
 
+    @testset "MOODu3 through the runner (Sod): the Euler terms inside the flag kernel" begin
+        # the configured MOOD method with the criterion replaced: `:U3` takes the non-advective terms of the Euler
+        # equations (`nonadvective_rate`, `state_scale`) with the gradients the scheme cached
+        config = euler_1d_sod()
+        γ  = config.shared[:PDE_gamma]
+        m2 = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :U2)
+        m3 = merge(m2, Dict{Symbol, Any}(:MOOD_criterion => :U3))
+        err2, sim2 = l1_error(merge(config.shared, m2))
+        err3, sim3 = l1_error(merge(config.shared, m3))
+        @test sim3 !== nothing && err3 < 0.1
+        @test err3 < 1.2 * err2                                                           # as accurate as with :U2 at shocks
+        us = sim3.u[end]
+        @test minimum(u -> u[1], us) > 0 && minimum(u -> (γ - 1) * (u[3] - 0.5 * u[2]^2 / u[1]), us) > 0
+        # bounded like :U2: no density beyond the initial range by more than 1 % of the jump
+        ρ0 = extrema(u -> u[1], sim3.u[1])
+        @test maximum(u -> u[1], us) < ρ0[2] + 0.01 * (ρ0[2] - ρ0[1]) && minimum(u -> u[1], us) > ρ0[1] - 0.01 * (ρ0[2] - ρ0[1])
+    end
+
     @testset "Float32 end-to-end" begin
         p64 = merge(linear_1d_gauss(100), UPWIND1)
         p32 = merge(p64, Dict{Symbol, Any}(:T => Float32))

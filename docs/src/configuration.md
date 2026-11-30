@@ -122,11 +122,13 @@ The schemes are described in HyperCloudCore: [MUSCL](@extref HyperCloudCore MUSC
 | `:Flux_name` | — | `:Rusanov` or `:Upwind`. Required. |
 | `:Limiter_name` | `:none` | `:none`, `:minmod`, `:superbee`, `:VK` (Venkatakrishnan), `:BJ` (Barth–Jespersen). |
 | `:Limiter_mode` | — | Required by every active limiter, e.g. `:hard`. |
-| `:MOOD_criterion` | `:none` | `:none`, `:only`, `:U1`, `:U2`. |
+| `:MOOD_criterion` | `:none` | `:none`, `:only`, `:PAD` (admissibility only), `:U1`, `:U2`, `:U3` (the maximum principle up to the non-advective terms of the equation: keeps smooth Euler flow such as vortices and shear layers at full order; needs a HyperCloudCore release with `MOODu3`). |
 | `:MOOD_strategy` | `:none` | `:EPD0`, `:SEPD0`, `:EPD1`, `:EPD2`. Required when a criterion is set. |
-| `:MOOD_delta_relax` | — | Required by `:U1`/`:U2`. Multiplied by the cell volume `prod(dx)`. |
+| `:MOOD_delta_relax` | — | Required by `:U1`/`:U2`/`:U3`. Multiplied by the cell volume `prod(dx)`. |
 | `:MOOD_plateau` | `1e-3` | `:U2` only (HyperCloudCore ≥ 0.7.6): a component that varies across the stencil by less than this fraction of its global range is not checked. Keeps smooth far fields (e.g. a vortex tail) at full order; `0` turns it off. |
-| `:MOOD_curvature_ratio` | `0.5` | `:U2` only (HyperCloudCore ≥ 0.7.6): Diot's curvature-magnitude test, applied among the nearest neighbours; `0` turns it off. |
+| `:MOOD_curvature_ratio` | `0.5` | `:U2` (HyperCloudCore ≥ 0.7.6) and `:U3`: Diot's curvature-magnitude test, applied among the nearest neighbours; `0` turns it off. |
+| `:MOOD_tolerance`, `:MOOD_gate` | `0.3`, `8` | `:U3` only: the cap of the tolerance at rough stencils (times `N^(-3/(2D))` and the scale of the state) and the factor on `Δt` times the non-advective rate. `0` for either: no tolerance. |
+| `:MOOD_smooth`, `:MOOD_jump`, `:MOOD_noise` | `0.05`, `0.1`, `1e-3` | `:U3` only: when a component counts as rough (second differences against its range over the stencil and against its scale) and when a stencil counts as next to a jump (no tolerance). |
 
 See HyperCloudCore's [Numerical Flux Functions](@extref HyperCloudCore Numerical-Flux-Functions), the
 [limiters](@extref HyperCloudCore Slope-limiting-(*a-priori*)) and
