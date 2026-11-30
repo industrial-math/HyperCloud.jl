@@ -17,6 +17,7 @@ HyperCloudCore's [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE
 | `velocity(eq, U, d)` | upwind schemes, WENO, `UpwindFlux` | Flux Jacobian ``\partial F_d / \partial U`` as an `M × M` static matrix. |
 | `fluid_velocity(eq, U)` | Lagrangian grid movers | Velocity the particles move with, a `Space{D, T}`. |
 | `is_admissible(eq, U)` | optional | Physical admissibility for MOOD (default: all components finite). |
+| `nonadvective_rate(eq, U, G)`, `state_scale(eq, U)` | optional | What the equation does to a state besides transporting it, and the scale of each component: the tolerance of the `MOODu3` criterion (defaults: zero, `abs.(U)`). |
 | `max_eigenvalue(eq, U, d, shift)` | optional | Exact relative wave speed on moving grids. |
 | `kinetic_wave_speed(eq, d, k)` | kinetic systems | Speed of kinetic variable `k` in direction `d`. |
 | `analytic_closure(eq, ic, geom)` | optional | Exact solution, see below. |

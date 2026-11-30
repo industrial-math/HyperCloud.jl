@@ -30,6 +30,15 @@ given as conservative variables.
 - **Admissibility.** [`is_admissible`](@ref) accepts finite conservative states with positive
   density and pressure. MOOD flags every candidate that fails it, whatever its criterion says
   (HyperCloudCore's [PAD](@extref HyperCloudCore Physical-admissibility-detection-(PAD))).
+- **What the equations do besides transport.** `nonadvective_rate` returns the magnitudes of the compression and
+  pressure terms, ``\rho\,\nabla\!\cdot u``, ``m\,\nabla\!\cdot u + \nabla p`` and
+  ``(E + p)\,\nabla\!\cdot u + u\cdot\nabla p``, from the gradient of the conserved state, and `state_scale` the scales
+  ``\rho``, ``\sqrt{2\rho E}`` (every momentum component) and ``E``. HyperCloudCore's `MOODu3` criterion
+  (`:MOOD_criterion => :U3`) relaxes the discrete maximum principle by these terms: by the truncation error of
+  ``\nabla\!\cdot u`` in smooth flow, by the pressure force at a growing extremum, and by nothing at a contact
+  discontinuity or slip line, where ``u`` and ``p`` are uniform and the terms vanish exactly. With `:U2` a smooth
+  vortex or shear layer is dissipated at first order (the Gresho vortex, the Kelvin–Helmholtz layer); with `:U3` it runs
+  as without a criterion, and shocks and contacts stay bounded.
 - **Moving grids.** `fluid_velocity` returns ``\vec u``, so the Lagrangian movers work.
 
 ## Exact solution: 1D Riemann problem
@@ -64,4 +73,6 @@ measured shock reflection and piston.
 ```@docs
 EulerEquation
 HyperCloudCore.is_admissible(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.nonadvective_rate(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
+HyperCloudCore.state_scale(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
 ```

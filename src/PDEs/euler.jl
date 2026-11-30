@@ -74,6 +74,63 @@ end
     return (eq.gamma - one(T)) * (U[M] - T(0.5) * m_sq / rho) > zero(T)
 end
 
+"""
+    nonadvective_rate(eq::EulerEquation, U, G) -> State
+
+What the Euler equations do to the conserved state besides transporting it with the flow, `DU/Dt = −N` along a particle
+path: the compression and the pressure terms
+
+    N_ρ = ρ div u,    N_m = m div u + ∇p,    N_E = (E + p) div u + u·∇p,
+
+as magnitudes term by term, from the gradient `G` of the conserved state (`G[d] = ∂U/∂x_d`):
+`div u = Σ_d (∂_d m_d − u_d ∂_d ρ) / ρ` and `∂_d p = (γ − 1) (∂_d E − u·∂_d m + |u|² ∂_d ρ / 2)`. These combinations are
+linear in the gradients of the state, so they vanish exactly at a contact discontinuity or a slip line (uniform `u` and
+`p`), whatever the density does there. `MOODu3` relaxes the discrete maximum principle by `Δt N`: the size of the
+truncation error of `div u` in smooth incompressible flow, the rate at which the pressure drives a smooth extremum, and
+nothing at a contact.
+"""
+@inline function HyperCloudCore.nonadvective_rate(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
+    rho = max(U[1], _euler_floor(T))
+    E   = U[M]
+    usq = zero(T)
+    for d in 1:D
+        usq += (U[1 + d] / rho)^2
+    end
+    p    = (eq.gamma - one(T)) * (E - T(0.5) * rho * usq)
+    divu = zero(T)
+    ugp  = zero(T)
+    @inbounds for d in 1:D
+        divu += (G[d][1 + d] - U[1 + d] / rho * G[d][1]) / rho
+        ugp  += U[1 + d] / rho * _euler_pressure_gradient(eq, U, G[d], rho, usq)
+    end
+    return State{M, T}(ntuple(Val(M)) do m
+        m == 1 ? rho * abs(divu) :
+        m == M ? abs((E + p) * divu) + abs(ugp) :
+                 abs(U[m] * divu) + abs(_euler_pressure_gradient(eq, U, @inbounds(G[m - 1]), rho, usq))
+    end)
+end
+# ∂p along one axis from the derivative `g` of the conserved state along it
+@inline function _euler_pressure_gradient(eq::EulerEquation{D, M, T}, U::State{M, T}, g, rho::T, usq::T) where {D, M, T}
+    s = g[M] + T(0.5) * usq * g[1]
+    @inbounds for k in 1:D
+        s -= U[1 + k] / rho * g[1 + k]
+    end
+    return (eq.gamma - one(T)) * s
+end
+
+"""
+    state_scale(eq::EulerEquation, U) -> State
+
+The scales of the conserved Euler state: `ρ`, `E`, and for every momentum component `sqrt(2ρE)`, the largest momentum
+a state of that density and energy can hold (a fluid at rest has a momentum scale as well, and the scale doesn't depend
+on the orientation of the axes).
+"""
+@inline function HyperCloudCore.state_scale(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+    rho, E = abs(U[1]), abs(U[M])
+    ms = sqrt(2 * rho * E)
+    return State{M, T}(ntuple(m -> m == 1 ? rho : m == M ? E : ms, Val(M)))
+end
+
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_d = U[1+d]
