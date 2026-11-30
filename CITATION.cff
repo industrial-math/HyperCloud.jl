@@ -6,8 +6,8 @@ authors:
     email: "dev@blackslash.win"
     orcid: https://orcid.org/0009-0000-1223-4611
 title: "HyperCloud.jl: A comprehensive meshfree simulation framework for solving N-dimensional hyperbolic PDEs with high-order numerical accuracy."
-version: 0.8.2
-date-released: 2026-11-27
+version: 0.8.3
+date-released: 2026-11-30
 url: "https://github.com/industrial-mathematics-group/HyperCloud.jl"
 identifiers:
   - type: doi
