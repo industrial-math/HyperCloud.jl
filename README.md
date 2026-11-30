@@ -4,15 +4,15 @@
 <img alt="HyperCloud.jl" src="logos/svg/logo-dark.svg#gh-dark-mode-only" width="480">
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23266176.svg)](https://doi.org/10.5281/zenodo.23266176)
-[![Build Status](https://github.com/industrial-mathematics-group/HyperCloud.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/industrial-mathematics-group/HyperCloud.jl/actions/workflows/CI.yml)
-[![Coverage](https://codecov.io/gh/industrial-mathematics-group/HyperCloud.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/industrial-mathematics-group/HyperCloud.jl)
-[![Dev Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://industrial-mathematics-group.github.io/HyperCloud.jl/dev/)
-[![Stable Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://industrial-mathematics-group.github.io/HyperCloud.jl/stable/)
+[![Build Status](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/CI.yml)
+[![Coverage](https://codecov.io/gh/industrial-math/HyperCloud.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/industrial-math/HyperCloud.jl)
+[![Dev Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/)
+[![Stable Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://www.industrial-mathematics.org/HyperCloud.jl/stable/)
 
-[![AI generation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-mathematics-group/HyperCloud.jl/badges/aisignoff-generation.json)](https://industrial-mathematics-group.github.io/HyperCloud.jl/dev/aisignoff/)
-[![Human review](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-mathematics-group/HyperCloud.jl/badges/aisignoff-human-review.json)](https://industrial-mathematics-group.github.io/HyperCloud.jl/dev/aisignoff/)
-[![AI review](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-mathematics-group/HyperCloud.jl/badges/aisignoff-ai-review.json)](https://industrial-mathematics-group.github.io/HyperCloud.jl/dev/aisignoff/)
-[![AI review findings](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-mathematics-group/HyperCloud.jl/badges/aisignoff-findings.json)](https://industrial-mathematics-group.github.io/HyperCloud.jl/dev/aisignoff/)
+[![AI generation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-math/HyperCloud.jl/badges/aisignoff-generation.json)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/aisignoff/)
+[![Human review](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-math/HyperCloud.jl/badges/aisignoff-human-review.json)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/aisignoff/)
+[![AI review](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-math/HyperCloud.jl/badges/aisignoff-ai-review.json)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/aisignoff/)
+[![AI review findings](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/industrial-math/HyperCloud.jl/badges/aisignoff-findings.json)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/aisignoff/)
 </div>
 
 **HyperCloud.jl** is an advanced meshfree simulation framework designed to solve arbitrary hyperbolic conservation laws. Powered by a high-performance, physics-agnostic mathematical engine, HyperCloud provides a complete computational environment. It combines dynamic particle topologies with high-order spatial approximations—including moving-least-squares MUSCL reconstruction and Multi-Dimensional Optimal Order Detection (MOOD)—controlled entirely through a streamlined, macro-driven execution workflow.
