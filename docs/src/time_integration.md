@@ -90,6 +90,35 @@ PDEStudioCore stores a statistic with the dataset's component count and float ty
 of each value. The runners therefore store no fields for the full kinetic states (`:save_relax`) unless
 `:snapshot_fields` is given.
 
+### MOOD diagnostics
+
+With `:MOOD_diagnostics => true` the stepper records what MOOD rejects and why
+(the section on diagnostics of [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore), and every
+snapshot stores the record of the steps since the previous one as per-particle fields, [`MOOD_DIAGNOSTIC_FIELDS`](@ref):
+
+| field | meaning |
+|:--|:--|
+| `mood_steps` | steps in the interval (the same for every particle) |
+| `mood_rejections`, `mood_reasons` | rejected candidates and the OR of their reason bits (`mood_reason_names(Int(x))`: `:dmp`, `:near_jump`, `:rough`, `:smooth`, `:no_tolerance`, `:extremum_sign`, `:extremum_ratio`, `:transport`, `:relaxation`, `:inadmissible`, …) |
+| `mood_component`, `mood_violation`, `mood_range`, `mood_scale`, `mood_tolerance`, `mood_relative_violation` | the worst rejection: its component (through the blocks of a block state), the violation, the range over the stencil, the scale, the tolerance applied, violation / range |
+| `mood_transport` | the violation of that component without the implicit increment of the stage (IMEX; 0: the relaxation made the violation; `NaN`: no implicit part) |
+| `mood_drops`, `mood_floor_rejections` | order decrements, rejections at order 1 |
+| `mood_dropped_steps`, `mood_lowered_steps`, `mood_lowered_edges` | steps below the order of the scheme, steps with an edge below it, the summed share of such edges (`EPD2` lowers edges two hops from a drop, which `particle_orders` does not show) |
+
+```julia
+sim   = run_direct_simulation(merge(params, Dict{Symbol, Any}(:MOOD_diagnostics => true)))
+k     = length(sim.t)
+share = [d[1] / s[1] for (d, s) in zip(sim.stats[:mood_lowered_steps][k], sim.stats[:mood_steps][k])]   # of the last interval
+why   = mood_reason_names(reduce(|, Int(r[1]) for r in sim.stats[:mood_reasons][k]))
+sim.metadata[:mood_diagnostics][:component_rejections][k]                                              # per component
+```
+
+- The run is the same bit for bit; it is stored as another dataset (the key is a parameter).
+- `:snapshot_fields` may pick some of the fields (`(:volumes, :mood_drops, :mood_reasons)`); otherwise all are stored.
+- The record is per particle index: with adaptivity or reordering between the steps a particle's record is not that of
+  one fluid element. A resumed run starts its record at the resume.
+- Not available on a state split over devices (`:PDE_devices`).
+
 ## API
 
 ```@docs
@@ -97,4 +126,5 @@ solve_equation
 saveData!
 snapshot_field
 DEFAULT_SNAPSHOT_FIELDS
+MOOD_DIAGNOSTIC_FIELDS
 ```

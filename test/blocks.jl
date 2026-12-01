@@ -399,6 +399,28 @@ end
                 @test all(u -> u[1] > 0 && 0.4 * (u[3] - 0.5 * u[2]^2 / u[1]) > 0, sim_b.u[end])
             end
         end
+        # the MOOD diagnostics of the block form (per particle and block, read per particle) against the standard run:
+        # the same record up to the count of rejections (per block), the relaxed candidates split into transport and source
+        pd = merge(p, Dict{Symbol, Any}(:MOOD_criterion => :U1, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3, :MOOD_diagnostics => true,
+                                        :snapshots => 2))
+        sim_s = run_bgk_simulation(pd)
+        sim_b = run_bgk_simulation(merge(pd, Dict{Symbol, Any}(:PDE_block_width => 8)))
+        @test sim_s !== nothing && sim_b !== nothing
+        if sim_s !== nothing && sim_b !== nothing
+            val(sim, n, k) = [v[1] for v in sim.stats[n][k]]
+            R = mood_reasons()
+            for n in HC.MOOD_DIAGNOSTIC_FIELDS, k in eachindex(sim_b.t)
+                n in (:mood_rejections, :mood_reasons) && continue
+                a, b = val(sim_s, n, k), val(sim_b, n, k)
+                @test all(i -> isequal(a[i], b[i]) || isapprox(a[i], b[i]; rtol = 1e-6, atol = 1e-12), eachindex(a))
+            end
+            ms, mb_ = sim_s.metadata[:mood_diagnostics], sim_b.metadata[:mood_diagnostics]
+            @test mb_[:components] == 8 && mb_[:blocks] * 8 == ms[:components] * ms[:blocks] == length(mb_[:component_rejections][end])
+            @test ms[:component_rejections] == mb_[:component_rejections] && sum(mb_[:component_rejections][end]) > 0
+            bits = reduce(|, Int.(val(sim_b, :mood_reasons, 3)))
+            @test bits & R.dmp != 0 && bits & (R.transport | R.relaxation) != 0
+            @test any(isfinite, val(sim_b, :mood_transport, 3)) && sum(val(sim_b, :mood_rejections, 3)) >= sum(val(sim_s, :mood_rejections, 3)) > 0
+        end
         # U2 on blocks: the block's gradients are regathered for its curvature test; the standard run to round-off
         pu = merge(p, Dict{Symbol, Any}(:MOOD_criterion => :U2, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3))
         sim_s = run_bgk_simulation(pu)

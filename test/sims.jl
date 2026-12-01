@@ -236,6 +236,52 @@
         @test maximum(u -> u[1], us) < ρ0[2] + 0.01 * (ρ0[2] - ρ0[1]) && minimum(u -> u[1], us) > ρ0[1] - 0.01 * (ρ0[2] - ρ0[1])
     end
 
+    @testset "MOOD diagnostics through the runner (:MOOD_diagnostics): what was rejected and why, per snapshot interval" begin
+        config = euler_1d_sod()
+        m2 = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :U2)
+        p  = merge(config.shared, m2, Dict{Symbol, Any}(:MOOD_criterion => :U3, :snapshots => 4))
+        sim0 = run_sim(p)
+        sim  = run_sim(merge(p, Dict{Symbol, Any}(:MOOD_diagnostics => true)))
+        @test sim !== nothing && sim0 !== nothing
+        # recording changes nothing of the run, and a run without it stores none of the fields
+        @test sim.u == sim0.u && sim.t == sim0.t && !any(n -> haskey(sim0.stats, n), HC.MOOD_DIAGNOSTIC_FIELDS)
+        @test !haskey(sim0.metadata, :mood_diagnostics)
+        @test calculate_hash(merge(p, Dict{Symbol, Any}(:MOOD_diagnostics => true))) != calculate_hash(p)   # (another dataset)
+        st, reg = sim.stats, sim.domain.stat_registry
+        @test all(n -> haskey(st, n) && reg[n] == :all && length(st[n]) == length(sim.t), HC.MOOD_DIAGNOSTIC_FIELDS)
+        @test all(n -> all(k -> length(st[n][k]) == length(sim.x[k]), eachindex(sim.t)), HC.MOOD_DIAGNOSTIC_FIELDS)
+        val(n, k) = [v[1] for v in st[n][k]]
+        # the record of an interval: zeros at t = 0, the steps of the intervals add up to the run's
+        @test all(n -> n === :mood_transport || all(iszero, val(n, 1)), HC.MOOD_DIAGNOSTIC_FIELDS) && all(isnan, val(:mood_transport, 1))
+        @test sum(val(:mood_steps, k)[1] for k in eachindex(sim.t)) == st[:k_step][1]
+        @test all(k -> allequal(val(:mood_steps, k)), eachindex(sim.t))
+        # the shock and the contact are rejected in every interval: DMP violations next to a jump, order drops, lowered edges
+        R = mood_reasons()
+        for k in 2:length(sim.t)
+            rej, drops = val(:mood_rejections, k), val(:mood_drops, k)
+            @test sum(rej) > 0 && sum(drops) > 0 && rej == drops .+ val(:mood_floor_rejections, k)
+            bits = reduce(|, Int.(val(:mood_reasons, k)))
+            @test bits & R.dmp != 0 && bits & R.near_jump != 0 && bits & R.unspecified == 0
+            @test all(i -> (rej[i] > 0) == (val(:mood_component, k)[i] > 0), eachindex(rej)) && all(c -> 0 <= c <= 3, val(:mood_component, k))
+            @test all(val(:mood_lowered_steps, k) .>= val(:mood_dropped_steps, k)) && all(val(:mood_dropped_steps, k) .<= val(:mood_steps, k))
+            @test all(i -> rej[i] == 0 || val(:mood_violation, k)[i] > 0, eachindex(rej))
+        end
+        # the smooth parts of the tube (the far ends) are never rejected
+        far = [i for i in eachindex(sim.x[end]) if abs(sim.x[end][i][1]) > 0.45]
+        @test !isempty(far) && all(k -> all(iszero, val(:mood_rejections, k)[far]), eachindex(sim.t))
+        # the rejections per component of every interval, with the names of the reason bits, in the metadata
+        md = sim.metadata[:mood_diagnostics]
+        @test md[:components] == 3 && md[:blocks] == 1 && md[:reasons][:dmp] == R.dmp && length(md[:reasons]) == length(R)
+        @test length(md[:component_rejections]) == length(sim.t) && all(c -> length(c) == 3, md[:component_rejections])
+        @test all(iszero, md[:component_rejections][1]) && all(k -> sum(md[:component_rejections][k]) >= sum(val(:mood_rejections, k)), 2:length(sim.t))
+        # a diagnostic field without the record is refused; naming some stores only those
+        bad = @test_logs (:error,) match_mode = :any run_sim(merge(p, Dict{Symbol, Any}(:snapshot_fields => (:volumes, :mood_drops))))
+        @test bad === nothing
+        sim2 = run_sim(merge(p, Dict{Symbol, Any}(:MOOD_diagnostics => true, :snapshot_fields => (:mood_drops,))))
+        @test sim2 !== nothing && haskey(sim2.stats, :mood_drops) && !haskey(sim2.stats, :mood_reasons) && !haskey(sim2.stats, :volumes)
+        @test [v[1] for v in sim2.stats[:mood_drops][end]] == val(:mood_drops, length(sim.t)) && haskey(sim2.metadata, :mood_diagnostics)
+    end
+
     @testset "Float32 end-to-end" begin
         p64 = merge(linear_1d_gauss(100), UPWIND1)
         p32 = merge(p64, Dict{Symbol, Any}(:T => Float32))
