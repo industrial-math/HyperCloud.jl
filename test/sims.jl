@@ -280,6 +280,23 @@
         sim2 = run_sim(merge(p, Dict{Symbol, Any}(:MOOD_diagnostics => true, :snapshot_fields => (:mood_drops,))))
         @test sim2 !== nothing && haskey(sim2.stats, :mood_drops) && !haskey(sim2.stats, :mood_reasons) && !haskey(sim2.stats, :volumes)
         @test [v[1] for v in sim2.stats[:mood_drops][end]] == val(:mood_drops, length(sim.t)) && haskey(sim2.metadata, :mood_diagnostics)
+        # a method without MOOD has nothing to record: with the key its run stores no diagnostic field, also not a picked
+        # one (the methods of a sweep share the key), and says so; the run is the one without the key
+        mv = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :none && haskey(v, :Time_stepper))
+        pv = merge(config.shared, mv, Dict{Symbol, Any}(:snapshots => 2))
+        sim_v0 = run_sim(pv)
+        for extra in (Dict{Symbol, Any}(), Dict{Symbol, Any}(:snapshot_fields => (:volumes, :mood_drops, :mood_reasons)))
+            pd = merge(pv, Dict{Symbol, Any}(:MOOD_diagnostics => true), extra)
+            sim_v = @test_logs (:info, r"no MOOD") match_mode = :any min_level = Base.CoreLogging.Info run_sim(pd)
+            @test sim_v !== nothing && sim_v.u == sim_v0.u && haskey(sim_v.stats, :volumes)
+            @test !any(n -> haskey(sim_v.stats, n), HC.MOOD_DIAGNOSTIC_FIELDS) && !haskey(sim_v.metadata, :mood_diagnostics)
+        end
+        # naming a diagnostic field without asking for the diagnostics: the error names what is missing
+        pgf = ParticleGrid(get_rectangular_domain(Float64, (0.0,), (1.0,); is_periodic = true), (0.1,), ExponentialWeightFunction(1.0, 0.25), 1)
+        err = try HC._field_storage((:volumes, :mood_drops), pgf, 2); "" catch e; sprint(showerror, e) end
+        @test occursin(":mood_drops", err) && occursin(":MOOD_diagnostics => true", err) && occursin("method with MOOD", err)
+        @test first.(HC._field_storage((:volumes, :mood_drops), pgf, 2; requested = true)) == [:volumes]
+        @test_throws ArgumentError HC._field_storage((:nope,), pgf, 2; requested = true)
     end
 
     @testset "Float32 end-to-end" begin

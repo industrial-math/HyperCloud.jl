@@ -115,6 +115,9 @@ sim.metadata[:mood_diagnostics][:component_rejections][k]                       
 
 - The run is the same bit for bit; it is stored as another dataset (the key is a parameter).
 - `:snapshot_fields` may pick some of the fields (`(:volumes, :mood_drops, :mood_reasons)`); otherwise all are stored.
+- A method without MOOD (`:MOOD_criterion => :none`: unlimited, a limiter) records nothing: its run stores none of the
+  fields, also the picked ones, and says so in an `@info` line. The methods of a sweep can therefore share
+  `:MOOD_diagnostics => true`. Naming a diagnostic field in `:snapshot_fields` without the key is an error.
 - The record is per particle index: with adaptivity or reordering between the steps a particle's record is not that of
   one fluid element. A resumed run starts its record at the resume.
 - Not available on a state split over devices (`:PDE_devices`).

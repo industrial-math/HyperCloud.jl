@@ -66,6 +66,11 @@ previous snapshot** (the first snapshot, `t = 0`, holds zeros): the record is re
 All of them are stored unless `snapshot_fields` names some (then only those, e.g. `(:volumes, :mood_drops,
 :mood_reasons)`): a field costs one value per particle, stored component and snapshot.
 
+A method without MOOD (`:MOOD_criterion => :none`: an unlimited scheme, a limiter) has nothing to record: its run stores
+none of the fields and no metadata entry, also when `:MOOD_diagnostics` is set and `snapshot_fields` names some (an
+`@info` line says so), so the methods of a sweep can share the key. Naming a diagnostic field without
+`:MOOD_diagnostics => true` is an error before the run.
+
 The rejections per component of every interval are in the run's metadata, `sim.metadata[:mood_diagnostics]`
 (`:component_rejections`, one vector per stored snapshot; with `:reasons`, the bits by name, `:components` and
 `:blocks`). A run resumed from a checkpoint starts its record at the resume: the interval it resumed in is partial, and
@@ -81,6 +86,10 @@ struct _MoodRecorder{DG}
     components::Vector{Vector{Int}}
 end
 _mood_recorder(timestepper, nslots::Int) = _recorder_of(mood_diagnostics(timestepper), nslots)
+# Whether the run asked for the diagnostics: the key of its parameters, or a hand-built MOOD object with the flag. (A
+# method without MOOD gets `MOOD()` from the builder, and its stepper holds no record whatever was asked.)
+_mood_requested(timestepper, params) = get(params, :MOOD_diagnostics, false) === true || _mood_flag(timestepper)
+_mood_flag(ts) = hasproperty(ts, :inner) ? _mood_flag(ts.inner) : (hasproperty(ts, :mood) && ts.mood.diagnostics)
 _recorder_of(::Nothing, nslots::Int) = nothing
 _recorder_of(d, nslots::Int) = _MoodRecorder(d, [Int[] for _ in 1:nslots])
 # The fields of the interval since the last snapshot, by name (host vectors over the `N` particles of the grid; the
@@ -125,16 +134,27 @@ function _snapshot_fields(params::AbstractDict, default = DEFAULT_SNAPSHOT_FIELD
 end
 
 # The storage of the snapshot fields, one slot per snapshot (in the order of `names`; an unknown name fails here, before
-# the run). With the MOOD diagnostics of the stepper (`recorder`) their fields are stored as well.
-function _field_storage(names, pg::ParticleGrid{D, M, T}, nslots::Int, recorder = nothing) where {D, M, T}
+# the run). With the MOOD diagnostics of the stepper (`recorder`) their fields are stored as well. Without a record:
+# a run that asked for the diagnostics (`requested`) but whose method has no MOOD stores none of them, also not the
+# ones `names` picks (there is nothing to record: a sweep over methods with and without MOOD shares the key); naming
+# one without asking for the diagnostics is an error.
+function _field_storage(names, pg::ParticleGrid{D, M, T}, nslots::Int, recorder = nothing; requested::Bool = false) where {D, M, T}
     all(n -> n isa Symbol, names) || throw(ArgumentError("snapshot_fields must be field names (Symbols), got $(repr(names))"))
     allunique(names) || throw(ArgumentError("snapshot_fields names a field twice: $(repr(names))"))
-    for n in names
-        if n in MOOD_DIAGNOSTIC_FIELDS
-            recorder === nothing && throw(ArgumentError("snapshot field :$n is a MOOD diagnostic: it needs a stepper that records them (`:MOOD_diagnostics => true`)"))
-        else
-            snapshot_field(Val(n), pg)
+    if recorder === nothing
+        picked = filter(n -> n in MOOD_DIAGNOSTIC_FIELDS, collect(names))
+        if requested
+            @info ":MOOD_diagnostics is set, but this method has no MOOD (`:MOOD_criterion => :none`): there is nothing to " *
+                  "record, and the run stores no MOOD diagnostic fields" * (isempty(picked) ? "." : " ($(join(repr.(picked), ", ")) of :snapshot_fields are left out).")
+            names = filter(n -> !(n in MOOD_DIAGNOSTIC_FIELDS), collect(names))
+        elseif !isempty(picked)
+            throw(ArgumentError("snapshot field$(length(picked) == 1 ? "" : "s") $(join(repr.(picked), ", ")): MOOD diagnostics are stored only for a run " *
+                                "with `:MOOD_diagnostics => true` and a method with MOOD (`:MOOD_criterion`), i.e. a stepper whose " *
+                                "`MOOD` object was built with `diagnostics = true`"))
         end
+    end
+    for n in names
+        n in MOOD_DIAGNOSTIC_FIELDS || snapshot_field(Val(n), pg)
     end
     # (all diagnostic fields, unless `names` picks some of them)
     all_names = (recorder === nothing || any(n -> n in MOOD_DIAGNOSTIC_FIELDS, names)) ? Tuple(names) : (Tuple(names)..., MOOD_DIAGNOSTIC_FIELDS...)
@@ -335,7 +355,7 @@ function solve_equation(
     us = Vector{Vector{R}}(undef, snapshots + 1)
     ts = Vector{T}(undef, snapshots + 1)
     recorder = _mood_recorder(timestepper, snapshots + 1)
-    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder)
+    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
     div_interp = hasproperty(timestepper, :divergence_interpolator) ? timestepper.divergence_interpolator : NoFallbackGrad()
 
     # (the content form of the Lagrangian movers keeps the scheme's volumes between the steps: the management must not
@@ -395,7 +415,7 @@ function solve_equation(
     us = Vector{Vector{R}}(undef, snapshots + 1)
     ts = Vector{T}(undef, snapshots + 1)
     recorder = _mood_recorder(timestepper, snapshots + 1)
-    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder)
+    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
     div_interp = timestepper.inner.divergence_interpolator
     # the reduction of every particle on the storage of the state (a kernel), copied to the host: a snapshot moves
     # (D + 2) N values, not the state
@@ -437,7 +457,8 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
     xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
     us = Vector{Vector{P}}(undef, snapshots + 1)
     ts = Vector{T}(undef, snapshots + 1)
-    fields = _field_storage(snapshot_fields, pg, snapshots + 1)
+    # (a split state records no MOOD diagnostics: HyperCloudCore refuses them there; without MOOD the key is left aside as elsewhere)
+    fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
     moments()   = host_reduction(reduce_partial, devs, P)
     step!(t, d) = (devs(t, d); nothing)
     save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, moments()); us[k])
