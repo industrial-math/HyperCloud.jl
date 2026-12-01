@@ -45,6 +45,76 @@ snapshot_field(::Val{:wall_distances}, pg::ParticleGrid) = pg.core.wall_distance
 "The per-particle arrays [`solve_equation`](@ref) stores with every snapshot by default: `(:volumes, :particle_orders)`."
 const DEFAULT_SNAPSHOT_FIELDS = (:volumes, :particle_orders)
 
+"""
+    MOOD_DIAGNOSTIC_FIELDS
+
+The per-particle fields [`solve_equation`](@ref) stores with every snapshot when the stepper records MOOD diagnostics
+(`:MOOD_diagnostics => true`; HyperCloudCore's `MOODDiagnostics`). Each holds what happened in the steps **since the
+previous snapshot** (the first snapshot, `t = 0`, holds zeros): the record is reset after every snapshot.
+
+- `:mood_steps`: the number of those steps (the same value for every particle: `mood_dropped_steps ./ mood_steps` is the
+  share of the interval a particle spent below the order of the scheme);
+- `:mood_rejections`, `:mood_reasons`: rejected candidates and the OR of their reason bits (`mood_reasons()`, stored as
+  a number; `mood_reason_names(Int(x))` names them);
+- `:mood_component`, `:mood_violation`, `:mood_range`, `:mood_scale`, `:mood_tolerance`, `:mood_relative_violation`,
+  `:mood_transport`: the worst rejection of the particle (the component counts through the blocks of a block state;
+  `:mood_transport` is `NaN` where the candidate had no implicit part);
+- `:mood_drops`, `:mood_floor_rejections`: order decrements and rejections at order 1;
+- `:mood_dropped_steps`, `:mood_lowered_steps`, `:mood_lowered_edges`: steps below the order of the scheme, steps with
+  an edge below it, the summed share of such edges (with `EPD2` edges two hops from a drop run lowered).
+
+All of them are stored unless `snapshot_fields` names some (then only those, e.g. `(:volumes, :mood_drops,
+:mood_reasons)`): a field costs one value per particle, stored component and snapshot.
+
+The rejections per component of every interval are in the run's metadata, `sim.metadata[:mood_diagnostics]`
+(`:component_rejections`, one vector per stored snapshot; with `:reasons`, the bits by name, `:components` and
+`:blocks`). A run resumed from a checkpoint starts its record at the resume: the interval it resumed in is partial, and
+the per-component vectors of the snapshots before it are zero.
+"""
+const MOOD_DIAGNOSTIC_FIELDS = (:mood_steps, :mood_rejections, :mood_reasons, :mood_component, :mood_violation, :mood_range, :mood_scale,
+                                :mood_tolerance, :mood_relative_violation, :mood_transport, :mood_drops, :mood_floor_rejections,
+                                :mood_dropped_steps, :mood_lowered_steps, :mood_lowered_edges)
+
+# The MOOD diagnostics of a run: the stepper's record and, per snapshot slot, the rejections per component
+struct _MoodRecorder{DG}
+    d::DG
+    components::Vector{Vector{Int}}
+end
+_mood_recorder(timestepper, nslots::Int) = _recorder_of(mood_diagnostics(timestepper), nslots)
+_recorder_of(::Nothing, nslots::Int) = nothing
+_recorder_of(d, nslots::Int) = _MoodRecorder(d, [Int[] for _ in 1:nslots])
+# The fields of the interval since the last snapshot, by name (host vectors over the `N` particles of the grid; the
+# record holds the particles of the last step: after a change of the particle count the new ones have no record)
+function _mood_fields(rec::_MoodRecorder, N::Int)
+    f = mood_diagnostic_fields(rec.d)
+    # (before the first step the record is empty: zeros, and no transport value)
+    function fit(k, v)
+        length(v) == N && return v
+        w = fill(k === :transport ? eltype(v)(NaN) : zero(eltype(v)), N)
+        copyto!(w, 1, v, 1, min(N, length(v)))
+        return w
+    end
+    return (; mood_steps = fill(rec.d.steps[], N), (Symbol(:mood_, k) => fit(k, v) for (k, v) in pairs(f))...)
+end
+# After a snapshot: the per-component rejections of its interval, and the record starts again
+function _mood_snapshot!(rec::_MoodRecorder, k::Int)
+    rec.components[k] = mood_component_rejections(rec.d)
+    reset_mood_diagnostics!(rec.d)
+    return nothing
+end
+_mood_snapshot!(::Nothing, k::Int) = nothing
+_mood_metadata!(meta, ::Nothing, taken) = meta
+function _mood_metadata!(meta, rec::_MoodRecorder, taken)
+    # (a slot without a record, the first snapshot or one before a resume: zeros)
+    n = rec.d.W * max(rec.d.nb[], 1)
+    meta[:mood_diagnostics] = Dict{Symbol, Any}(
+        :component_rejections => [length(c) == n ? c : zeros(Int, n) for c in rec.components[taken]],
+        :reasons    => Dict{Symbol, Int}(k => Int(v) for (k, v) in pairs(mood_reasons())),
+        :components => rec.d.W,
+        :blocks     => rec.d.nb[])
+    return meta
+end
+
 # `:snapshot_fields` of a runner's parameters (a name, or a tuple or vector of names; `default` without the key)
 function _snapshot_fields(params::AbstractDict, default = DEFAULT_SNAPSHOT_FIELDS)
     f = get(params, :snapshot_fields, default)
@@ -55,31 +125,43 @@ function _snapshot_fields(params::AbstractDict, default = DEFAULT_SNAPSHOT_FIELD
 end
 
 # The storage of the snapshot fields, one slot per snapshot (in the order of `names`; an unknown name fails here, before
-# the run)
-function _field_storage(names, pg::ParticleGrid{D, M, T}, nslots::Int) where {D, M, T}
+# the run). With the MOOD diagnostics of the stepper (`recorder`) their fields are stored as well.
+function _field_storage(names, pg::ParticleGrid{D, M, T}, nslots::Int, recorder = nothing) where {D, M, T}
     all(n -> n isa Symbol, names) || throw(ArgumentError("snapshot_fields must be field names (Symbols), got $(repr(names))"))
     allunique(names) || throw(ArgumentError("snapshot_fields names a field twice: $(repr(names))"))
-    foreach(n -> snapshot_field(Val(n), pg), names)
-    return [n => Vector{Vector{T}}(undef, nslots) for n in names]
+    for n in names
+        if n in MOOD_DIAGNOSTIC_FIELDS
+            recorder === nothing && throw(ArgumentError("snapshot field :$n is a MOOD diagnostic: it needs a stepper that records them (`:MOOD_diagnostics => true`)"))
+        else
+            snapshot_field(Val(n), pg)
+        end
+    end
+    # (all diagnostic fields, unless `names` picks some of them)
+    all_names = (recorder === nothing || any(n -> n in MOOD_DIAGNOSTIC_FIELDS, names)) ? Tuple(names) : (Tuple(names)..., MOOD_DIAGNOSTIC_FIELDS...)
+    return [n => Vector{Vector{T}}(undef, nslots) for n in all_names]
 end
-# Stores the snapshot fields of slot `k`: the particles `idx` of every field (the same as the positions)
-function _save_fields!(fields, k::Int, pg::ParticleGrid{D, M, T}, idx) where {D, M, T}
+# Stores the snapshot fields of slot `k`: the particles `idx` of every field (the same as the positions); the MOOD
+# diagnostics of the interval since the last snapshot, whose record starts again
+function _save_fields!(fields, k::Int, pg::ParticleGrid{D, M, T}, idx, recorder = nothing) where {D, M, T}
+    mood = recorder === nothing ? nothing : _mood_fields(recorder, pg.meta.N)
     for (name, store) in fields
-        a = host_view(snapshot_field(Val(name), pg), pg.meta.N)
+        a = name in MOOD_DIAGNOSTIC_FIELDS ? getproperty(mood, name) : host_view(snapshot_field(Val(name), pg), pg.meta.N)
         store[k] = T[T(a[i]) for i in idx]
     end
+    _mood_snapshot!(recorder, k)
     return nothing
 end
 # The dataset of a run (PDEStudioCore's `LSimData`): the stored snapshots (the slots that were reached), the run's
 # metadata and its statistics with the dimensions each keeps
-function _run_result(xs, us, ts, fields, k_step::Int, elapsed::Real, pg::ParticleGrid, tmax::Real, params, checkpoint, xmins, xmaxs)
+function _run_result(xs, us, ts, fields, k_step::Int, elapsed::Real, pg::ParticleGrid, tmax::Real, params, checkpoint, xmins, xmaxs,
+                     recorder = nothing)
     taken = findall(k -> isassigned(us, k), eachindex(us))
     xs, us, ts = xs[taken], us[taken], ts[taken]
     T = eltype(ts)
     mins = something(xmins, _domain_bounds(pg)[1])
     maxs = something(xmaxs, _domain_bounds(pg)[2])
-    sim = create_sim_data(xs, us, ts, params; xmins = Tuple(mins), xmaxs = Tuple(maxs), tmin = zero(T), tmax = tmax,
-                          metadata = run_metadata(T, k_step, last(ts), tmax; final_state = last(us), checkpoint = checkpoint))
+    meta = _mood_metadata!(run_metadata(T, k_step, last(ts), tmax; final_state = last(us), checkpoint = checkpoint), recorder, taken)
+    sim = create_sim_data(xs, us, ts, params; xmins = Tuple(mins), xmaxs = Tuple(maxs), tmin = zero(T), tmax = tmax, metadata = meta)
     add_stat!(sim, :Runtime, Float64(elapsed), Symbol[])
     add_stat!(sim, :k_step, k_step, Symbol[])
     add_stat!(sim, :final_particle_count, pg.meta.N, Symbol[])
@@ -120,7 +202,7 @@ function _check_snapshot(state, t, tmax, k_step, u0_scale, growth_warned::Bool; 
 end
 
 """
-    saveData!(xs_storage, us_storage, ts_storage, snap_idx, pg, current_t, remove_ghosts; fields = (), snapshot_state = identity)
+    saveData!(xs_storage, us_storage, ts_storage, snap_idx, pg, current_t, remove_ghosts; fields = (), snapshot_state = identity, diagnostics = nothing)
 
 Extracts and archives the simulation state at a specific snapshot index.
 
@@ -132,6 +214,8 @@ Extracts and archives the simulation state at a specific snapshot index.
   same particles.
 - `snapshot_state`: the stored value of a particle's state `u` is `snapshot_state(u)` (e.g. the macroscopic moments of
   a kinetic state); `identity` stores the state.
+- `diagnostics`: the recorder of the stepper's MOOD diagnostics, whose fields ([`MOOD_DIAGNOSTIC_FIELDS`](@ref)) are
+  among `fields` (set by `solve_equation`).
 """
 function saveData!(
     xs_storage::AbstractVector, 
@@ -142,7 +226,8 @@ function saveData!(
     current_t::Real, 
     remove_ghosts::Bool;
     fields = (),
-    snapshot_state::F = identity
+    snapshot_state::F = identity,
+    diagnostics = nothing
 ) where {D, M, T, F}
     
     ts_storage[snap_idx] = T(current_t)
@@ -158,14 +243,14 @@ function saveData!(
         xs_storage[snap_idx] = Vector{Space{D, T}}(undef, N_save)
         copyto!(xs_storage[snap_idx], view(pos_array, indices))
         us_storage[snap_idx] = _stored_states(snapshot_state, view(rho_array, indices))
-        _save_fields!(fields, snap_idx, pg, indices)
+        _save_fields!(fields, snap_idx, pg, indices, diagnostics)
     else
         N_save = N_active
         
         xs_storage[snap_idx] = Vector{Space{D, T}}(undef, N_save)
         copyto!(xs_storage[snap_idx], view(pos_array, 1:N_save))
         us_storage[snap_idx] = _stored_states(snapshot_state, view(rho_array, 1:N_save))
-        _save_fields!(fields, snap_idx, pg, 1:N_save)
+        _save_fields!(fields, snap_idx, pg, 1:N_save, diagnostics)
     end
     return nothing
 end
@@ -198,7 +283,9 @@ The primary simulation orchestrator governing the main time-stepping loop.
   restored before the first step; the initial conditions set before are overwritten) and continues bit for bit as the
   run that wrote it would have. The file stays after the run (`remove_checkpoint`).
 - `snapshot_fields`: the per-particle arrays of the grid stored with every snapshot ([`snapshot_field`](@ref) names,
-  default [`DEFAULT_SNAPSHOT_FIELDS`](@ref) `= (:volumes, :particle_orders)`; `()` stores none).
+  default [`DEFAULT_SNAPSHOT_FIELDS`](@ref) `= (:volumes, :particle_orders)`; `()` stores none). A stepper that records
+  MOOD diagnostics (a `MOOD` object with `diagnostics = true`, `:MOOD_diagnostics => true`) adds
+  [`MOOD_DIAGNOSTIC_FIELDS`](@ref): what MOOD rejected and why in the steps since the previous snapshot.
 - `snapshot_state`: what is stored of a particle's state `u`: `snapshot_state(u)` (default `identity`, the state; e.g.
   `u -> moments(eq, u)` stores the macroscopic moments of a kinetic state). The blow-up check runs on the stored values.
 - `params`: the parameters of the run, the dataset's `params` (they name its cache file in PDEStudioCore's pipeline).
@@ -247,7 +334,8 @@ function solve_equation(
     xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
     us = Vector{Vector{R}}(undef, snapshots + 1)
     ts = Vector{T}(undef, snapshots + 1)
-    fields = _field_storage(snapshot_fields, pg, snapshots + 1)
+    recorder = _mood_recorder(timestepper, snapshots + 1)
+    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder)
     div_interp = hasproperty(timestepper, :divergence_interpolator) ? timestepper.divergence_interpolator : NoFallbackGrad()
 
     # (the content form of the Lagrangian movers keeps the scheme's volumes between the steps: the management must not
@@ -255,13 +343,13 @@ function solve_equation(
     own_volumes = adaptivity !== nothing && keeps_own_volumes(timestepper, pg)
     step!(t, d) = (timestepper(eq, pg, t, d);
                    adaptivity === nothing || adapt_particles!(pg, adaptivity, _extract_order(div_interp); own_volumes = own_volumes); nothing)
-    save!(k, t) = (saveData!(xs, us, ts, k, pg, t, remove_ghosts; fields, snapshot_state); us[k])
+    save!(k, t) = (saveData!(xs, us, ts, k, pg, t, remove_ghosts; fields, snapshot_state, diagnostics = recorder); us[k])
     resume = _resume!(ck -> restore_checkpoint!(pg, ck), checkpoint, xs, us, ts, fields)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp), save!,
                                       () -> isfinite(_max_abs(host_view(pg.rhos, pg.meta.N))),
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
                                       _checkpoint_kw(checkpoint, () -> checkpoint_state(pg), xs, us, ts, fields, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs)
+    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder)
 end
 
 # The checkpoint keywords of `_time_loop`: the resumed loop state, the writer of a checkpoint (the solver state from
@@ -306,7 +394,8 @@ function solve_equation(
     xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
     us = Vector{Vector{R}}(undef, snapshots + 1)
     ts = Vector{T}(undef, snapshots + 1)
-    fields = _field_storage(snapshot_fields, pg, snapshots + 1)
+    recorder = _mood_recorder(timestepper, snapshots + 1)
+    fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder)
     div_interp = timestepper.inner.divergence_interpolator
     # the reduction of every particle on the storage of the state (a kernel), copied to the host: a snapshot moves
     # (D + 2) N values, not the state
@@ -320,13 +409,13 @@ function solve_equation(
 
     step!(t, d) = (timestepper(eq, pg, bs, t, d);
                    adaptivity === nothing || adapt_particles!(pg, adaptivity, _extract_order(div_interp), bs); nothing)
-    save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!()); us[k])
+    save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!(), recorder); us[k])
     finite()    = all(m -> all(isfinite, m), reduce_all!())
     resume = _resume!(ck -> restore_checkpoint!(pg, bs, ck), checkpoint, xs, us, ts, fields)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp, bs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
                                       _checkpoint_kw(checkpoint, () -> checkpoint_state(pg, bs), xs, us, ts, fields, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs)
+    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder)
 end
 
 """
@@ -366,14 +455,14 @@ end
     return nothing
 end
 # The stored data of a block state: positions, the per-particle reductions (`moments`, on the host) and the snapshot fields
-function _save_block_data!(xs, us, ts, fields, k::Int, pg::ParticleGrid{D, W, T}, t, remove_ghosts::Bool, moments) where {D, W, T}
+function _save_block_data!(xs, us, ts, fields, k::Int, pg::ParticleGrid{D, W, T}, t, remove_ghosts::Bool, moments, recorder = nothing) where {D, W, T}
     N  = pg.meta.N
     ts[k] = T(t)
     pos = host_view(get_positions(pg), N)
     idx = remove_ghosts ? findall(!, host_view(pg.core.is_boundary, N)) : collect(1:N)
     xs[k] = [pos[i] for i in idx]
     us[k] = [moments[i] for i in idx]
-    _save_fields!(fields, k, pg, idx)
+    _save_fields!(fields, k, pg, idx, recorder)
     return nothing
 end
 # The block-major state on the host (a view of a host array, a copy of a device array)
