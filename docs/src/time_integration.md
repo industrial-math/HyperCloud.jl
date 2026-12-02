@@ -94,7 +94,7 @@ of each value. The runners therefore store no fields for the full kinetic states
 
 With `:MOOD_diagnostics => true` the stepper records what MOOD rejects and why
 (the section on diagnostics of [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore), and every
-snapshot stores the record of the steps since the previous one as per-particle fields, [`MOOD_DIAGNOSTIC_FIELDS`](@ref):
+snapshot stores the record of the steps since the previous one as per-particle fields, [`MOOD_DIAGNOSTIC_FIELDS`](@ref HyperCloud.MOOD_DIAGNOSTIC_FIELDS):
 
 | field | meaning |
 |:--|:--|
@@ -129,5 +129,5 @@ solve_equation
 saveData!
 snapshot_field
 DEFAULT_SNAPSHOT_FIELDS
-MOOD_DIAGNOSTIC_FIELDS
+HyperCloud.MOOD_DIAGNOSTIC_FIELDS
 ```
