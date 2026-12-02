@@ -149,6 +149,60 @@ on the orientation of the axes).
     return State{M, T}(ntuple(m -> m == 1 ? rho : m == M ? E : ms, Val(M)))
 end
 
+"""
+    specific_entropy(eq::EulerEquation, U) -> T
+
+`log(p / ρ^γ)` of the conserved state `U`: the specific entropy of the ideal gas up to a factor and a constant, the
+quantity of the minimum principle of the Euler equations (`NaN` for a state without positive density and pressure).
+Read by HyperCloudCore's `MOODsmin` (`:MOOD_criterion => :SMIN`), whose tolerance is in its units.
+"""
+@inline function HyperCloudCore.specific_entropy(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+    rho = U[1]
+    rho > zero(T) || return T(NaN)
+    p = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * _euler_speed_sq(U, rho, Val(D)))
+    p > zero(T) || return T(NaN)
+    return log(p) - eq.gamma * log(rho)
+end
+
+"""
+    entropy_density(eq::EulerEquation, U) -> T
+
+`−ρ log(p / ((γ − 1) ρ^γ))` of the conserved state `U`: the entropy per volume of the entropy-production indicator of
+eMOOD (Umiński, Tsoutsanis, Sheikh Al-Shabab, Dawes, arXiv:2610.20133, eq. 13), `NaN` for a state without positive
+density and pressure. Read by HyperCloudCore's `MOODsprod` (`:MOOD_criterion => :SPROD`); its threshold `:MOOD_beta`
+is in these units (times a length with the default scaling).
+"""
+@inline function HyperCloudCore.entropy_density(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+    rho = U[1]
+    rho > zero(T) || return T(NaN)
+    p = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * _euler_speed_sq(U, rho, Val(D)))
+    p > zero(T) || return T(NaN)
+    return -rho * (log(p / (eq.gamma - one(T))) - eq.gamma * log(rho))
+end
+HyperCloudCore.has_entropy(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+
+"""
+    shock_sensor(eq::EulerEquation, U, G) -> (div_u, grad_p)
+
+`(div u, Σ_d |∂_d p| / p)` of the conserved state `U` from its gradient `G` (`G[d] = ∂U/∂x_d`): the divergence of the
+velocity and the normalised pressure gradient of GP-MOOD's compressibility–shock detection (Bourgeois, Lee,
+arXiv:2110.08683, section 3.4), a rate and an inverse length in the units of the run. `div u` and `∂_d p` are the
+combinations of [`nonadvective_rate`](@ref), linear in the gradients of the state: at a contact discontinuity both
+are zero to round-off. Read by HyperCloudCore's `ShockOnly` (`:MOOD_shock_only => true`), which asks its criterion
+where `div_u < −σ_v` or `grad_p > σ_p`.
+"""
+@inline function HyperCloudCore.shock_sensor(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
+    rho = max(U[1], _euler_floor(T))
+    usq = _euler_speed_sq(U, rho, Val(D))
+    p   = max((eq.gamma - one(T)) * (U[M] - T(0.5) * rho * usq), _euler_floor(T))
+    gp  = zero(T)
+    @inbounds for d in 1:D
+        gp += abs(_euler_pressure_gradient(eq, U, G[d], rho, usq))
+    end
+    return (_euler_divergence(U, G, rho, Val(D)), gp / p)
+end
+HyperCloudCore.has_shock_sensor(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_d = U[1+d]

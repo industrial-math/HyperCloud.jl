@@ -450,6 +450,33 @@ end
 
 @inline fluid_velocity(eq::BGKEquation{D, M, T}, U::State{M, T}) where {D, M, T} = _primitives(eq, moments(eq, U))[2]
 
+# The hooks of HyperCloudCore's entropy criteria and of `ShockOnly` for the standard form (one state per particle): the
+# entropy and the sensor of the moments, i.e. of the Euler limit. The moments are linear in the distribution, so those
+# of the gradient of the distribution are the gradient of the moments.
+"""
+    specific_entropy(eq::BGKEquation, f) -> T
+
+`log(p / ρ^γ)` of the moments of the distribution `f` ([`euler_limit`](@ref)): the entropy whose minimum principle
+holds in the Euler limit `τ → 0` (with a finite relaxation time heat conduction can lower it locally). For
+`:MOOD_criterion => :SMIN` on the standard form; the block form has no state of a particle to take it from.
+"""
+@inline HyperCloudCore.specific_entropy(eq::BGKEquation{D, M, T}, f::State{M, T}) where {D, M, T} =
+    HyperCloudCore.specific_entropy(euler_limit(eq), moments(eq, f))
+"""
+    entropy_density(eq::BGKEquation, f) -> T
+
+`−ρ log(p / ((γ − 1) ρ^γ))` of the moments of the distribution `f`: the entropy of eMOOD's indicator for the Euler
+limit (see the method of `EulerEquation`), not the kinetic entropy `∫ f log f`. For `:MOOD_criterion => :SPROD` on the
+standard form.
+"""
+@inline HyperCloudCore.entropy_density(eq::BGKEquation{D, M, T}, f::State{M, T}) where {D, M, T} =
+    HyperCloudCore.entropy_density(euler_limit(eq), moments(eq, f))
+HyperCloudCore.has_entropy(::BGKEquation) = true
+"`(div u, Σ_d |∂_d p| / p)` of the moments of the distribution `f` with the gradient `G` (see the method of `EulerEquation`)."
+@inline HyperCloudCore.shock_sensor(eq::BGKEquation{D, M, T}, f::State{M, T}, G) where {D, M, T} =
+    HyperCloudCore.shock_sensor(euler_limit(eq), moments(eq, f), ntuple(d -> moments(eq, @inbounds(G[d])), Val(D)))
+HyperCloudCore.has_shock_sensor(::BGKEquation) = true
+
 # The transport is diagonal, so the Rusanov flux of every velocity is its exact upwind flux: dissipation
 # |v_{k,d}| per component, not the largest node speed for all of them (which smears the slow velocities and
 # dominates the error near equilibrium). `UpwindFlux` and `AlignedRusanovFlux` fall back to this method.
