@@ -111,12 +111,15 @@ Kelvin–Helmholtz mode above is 0.068 with `:EPD2` at the default `:MOOD_rough 
 trade-off at a given resolution, see `MOODk` in HyperCloudCore's MOOD page for the measurements.
 
 **Criteria to compare against.** HyperCloudCore has the detectors of other a posteriori limiters as criteria, with the
-same keys for every model: `:MOOD_before_implicit => true` applies a criterion to the distribution before the collision
-of its stage (with `:U1` or `:U2` the check of Willems et al. for the BGK equation; around `:K` the collision increment
-needs no tolerance), `:MOOD_criterion => :NAD` is the range-relaxed maximum principle of the subcell limiters (its
-absolute floor `:MOOD_delta0` has no natural value for a distribution), and `:SMIN` / `:SPROD` test the entropy
-``\log(p/\rho^\gamma)`` of the moments. The first two work per component and run on the block form; the entropy criteria
-and `:MOOD_shock_only` need the whole distribution of a particle and run on the standard form only.
+same keys for every model: `:MOOD_before_implicit => true` applies a criterion to the transport part of the candidate,
+the distribution without the collision terms of its stage (with `:U1` or `:U2` the check of Willems et al. for the BGK
+equation, arXiv:2512.11598; around `:K` the collision increment needs no tolerance), `:MOOD_criterion => :NAD` is the
+range-relaxed maximum principle of the subcell limiters (its absolute floor `:MOOD_delta0` has no natural value for a
+distribution), and `:SMIN` / `:SPROD` test the entropy of the moments (``\log(p/\rho^\gamma)`` and the entropy per
+volume of eMOOD). The first two work per component and run on the block form; the entropy criteria, `:MOOD_shock_only`
+and `:MOOD_components` need the whole distribution of a particle and run on the standard form only. The setup of each
+paper (for Willems et al.: ``\delta = 10^{-7}`` in 1-D, ARS(2,2,2), their shock tube) is listed in HyperCloudCore's
+page "MOOD criteria from the literature".
 
 The parameters are listed in the [configuration reference](../configuration.md) (`:MOOD_relative`,
 `:MOOD_relax`, `:MOOD_flat`, `:MOOD_smooth`, `:MOOD_rough`, `:MOOD_curvature_ratio`). The criterion
@@ -287,6 +290,7 @@ beyond the table above): start with 1-D problems and measure.
 BGKEquation
 HyperCloudCore.is_admissible(::BGKEquation{D, M, T}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.specific_entropy(::BGKEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.entropy_density(::BGKEquation{D, M, T}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.shock_sensor(::BGKEquation{D, M, T}, ::State{M, T}, ::Any) where {D, M, T}
 velocity_grid
 num_velocities

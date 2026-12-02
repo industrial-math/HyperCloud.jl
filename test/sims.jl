@@ -238,16 +238,19 @@
 
     @testset "The MOOD criteria from the literature through the runner (Sod)" begin
         # HyperCloudCore's comparison criteria with the hooks of the Euler equations: the range-relaxed maximum
-        # principle (:NAD), the minimum principle of the specific entropy (:SMIN), an entropy-production indicator
-        # (:SPROD), and :U1 only under compression across a pressure jump (:MOOD_shock_only)
+        # principle (:NAD; on density and pressure with a second pass: the reference detector of eMOOD), the minimum
+        # principle of the specific entropy (:SMIN), the entropy-production indicator of eMOOD (:SPROD), and the
+        # maximum principle with the u2 detection on the density behind GP-MOOD's shock detection (:MOOD_shock_only)
         config = euler_1d_sod()
         γ  = config.shared[:PDE_gamma]
         m2 = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :U2)
         err2, _ = l1_error(merge(config.shared, m2))
         variants = (Dict{Symbol, Any}(:MOOD_criterion => :NAD),
+                    Dict{Symbol, Any}(:MOOD_criterion => :NAD, :MOOD_primitive => true, :MOOD_components => (1, 3), :MOOD_epsilon2 => 0.1),
                     Dict{Symbol, Any}(:MOOD_criterion => :SMIN),
-                    Dict{Symbol, Any}(:MOOD_criterion => :SPROD, :MOOD_beta => 1.0),
-                    Dict{Symbol, Any}(:MOOD_criterion => :U1, :MOOD_shock_only => true))
+                    Dict{Symbol, Any}(:MOOD_criterion => :SPROD, :MOOD_beta => 1e-5),
+                    Dict{Symbol, Any}(:MOOD_criterion => :SPROD, :MOOD_beta => 1e-2, :MOOD_entropy_scaling => :none, :MOOD_beta2_factor => 2),
+                    Dict{Symbol, Any}(:MOOD_criterion => :U2, :MOOD_plateau => 0, :MOOD_components => 1, :MOOD_shock_only => true))
         for v in variants
             err, sim = l1_error(merge(config.shared, m2, v))
             @test sim !== nothing

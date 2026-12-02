@@ -42,12 +42,15 @@ given as conservative variables.
   does not bound is the velocity at a sharp slip line once the first-order scheme has smeared it over a few spacings:
   it overshoots by a few percent of the jump there (see
   [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore).
-- **Entropy and shock sensor.** `specific_entropy` is ``\log(p/\rho^\gamma)`` and `shock_sensor` returns
-  ``(-\nabla\!\cdot u / c,\ |\nabla p| / p)`` from the gradient of the conserved state. They serve HyperCloudCore's
-  comparison criteria: the minimum principle of the specific entropy (`:MOOD_criterion => :SMIN`), an entropy-production
-  indicator (`:SPROD`), and the bypass of any criterion outside shocks (`:MOOD_shock_only => true`, after GP-MOOD). The
-  range-relaxed maximum principle of the subcell limiters is `:NAD`. See the
-  [configuration reference](../configuration.md) for their keys.
+- **Entropy and shock sensor.** `specific_entropy` is ``\log(p/\rho^\gamma)``, `entropy_density` is
+  ``-\rho \log\bigl(p / ((\gamma - 1)\rho^\gamma)\bigr)`` and `shock_sensor` returns
+  ``(\nabla\!\cdot u,\ \sum_d |\partial_d p| / p)`` from the gradient of the conserved state. They serve HyperCloudCore's
+  comparison criteria: the minimum principle of the specific entropy (`:MOOD_criterion => :SMIN`), the entropy-production
+  indicator of eMOOD (`:SPROD`), and the compressibility–shock detection of GP-MOOD, which asks a criterion only inside
+  shocks (`:MOOD_shock_only => true`). The range-relaxed maximum principle of the subcell limiters is `:NAD`, on the
+  conserved or the primitive variables (`:MOOD_primitive`), and `:MOOD_components` restricts a criterion to some of
+  them. See the [configuration reference](../configuration.md) for their keys and HyperCloudCore's page
+  "MOOD criteria from the literature" for the setup of each paper.
 - **Moving grids.** `fluid_velocity` returns ``\vec u``, so the Lagrangian movers work.
 
 ## Exact solution: 1D Riemann problem
@@ -85,5 +88,6 @@ HyperCloudCore.is_admissible(::EulerEquation{D, M, T, <:Conservative}, ::State{M
 HyperCloudCore.nonadvective_rate(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
 HyperCloudCore.state_scale(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.specific_entropy(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.entropy_density(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.shock_sensor(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
 ```
