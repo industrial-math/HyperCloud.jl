@@ -453,6 +453,22 @@ end
         end
         @test build_mood(Dict{Symbol, Any}(:criterion => :K, :strategy => :EPD2, :delta_relax => 1e-4),
                          Dict{Symbol, Any}(:T => Float64, :Grid => pg)).criterion isa HC.MOODk
+        # The comparison criteria that work per block: the check before the collision (:MOOD_before_implicit, here around
+        # the maximum principle: the criterion of Willems et al. at this order) and the range-relaxed maximum principle
+        # (:NAD); the block form is the standard run
+        for crit in ((:MOOD_criterion => :U1, :MOOD_delta_relax => 1e-3, :MOOD_before_implicit => true), (:MOOD_criterion => :NAD, :MOOD_delta0 => 1e-5))
+            pc = merge(p, Dict{Symbol, Any}(:MOOD_strategy => :EPD1, crit...))
+            sim_s = run_bgk_simulation(pc)
+            sim_b = run_bgk_simulation(merge(pc, Dict{Symbol, Any}(:PDE_block_width => 8)))
+            @test sim_s !== nothing && sim_b !== nothing
+            if sim_s !== nothing && sim_b !== nothing
+                @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-8
+                @test all(u -> u[1] > 0 && 0.4 * (u[3] - 0.5 * u[2]^2 / u[1]) > 0, sim_b.u[end])
+            end
+        end
+        # the entropy of the moments needs the whole distribution: the standard form runs with :SMIN
+        sim_e = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:MOOD_criterion => :SMIN, :MOOD_strategy => :EPD1)))
+        @test sim_e !== nothing && all(u -> all(isfinite, u), sim_e.u[end])
     end
 
     @testset "Moving grids on the block form: a prescribed mover as the standard run, the Lagrangian Sod in the ALE frame" begin

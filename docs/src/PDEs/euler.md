@@ -42,6 +42,12 @@ given as conservative variables.
   does not bound is the velocity at a sharp slip line once the first-order scheme has smeared it over a few spacings:
   it overshoots by a few percent of the jump there (see
   [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore).
+- **Entropy and shock sensor.** `specific_entropy` is ``\log(p/\rho^\gamma)`` and `shock_sensor` returns
+  ``(-\nabla\!\cdot u / c,\ |\nabla p| / p)`` from the gradient of the conserved state. They serve HyperCloudCore's
+  comparison criteria: the minimum principle of the specific entropy (`:MOOD_criterion => :SMIN`), an entropy-production
+  indicator (`:SPROD`), and the bypass of any criterion outside shocks (`:MOOD_shock_only => true`, after GP-MOOD). The
+  range-relaxed maximum principle of the subcell limiters is `:NAD`. See the
+  [configuration reference](../configuration.md) for their keys.
 - **Moving grids.** `fluid_velocity` returns ``\vec u``, so the Lagrangian movers work.
 
 ## Exact solution: 1D Riemann problem
@@ -78,4 +84,6 @@ EulerEquation
 HyperCloudCore.is_admissible(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.nonadvective_rate(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
 HyperCloudCore.state_scale(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.specific_entropy(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.shock_sensor(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
 ```

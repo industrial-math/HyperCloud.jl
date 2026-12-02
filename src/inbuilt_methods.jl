@@ -10,7 +10,8 @@ const ignore_relax = [:Kinetic_velocities, :Kinetic_epsilon, :Kinetic_indices, :
 Automatically generates a method ParamDict using the strict namespace API, 
 automatically assigns the correct simulation pipeline, and generates a standardized plot label:
 `"<stepper><scheme><order>"` followed in parentheses by a non-default flux, the limiter (with its mode if not
-`:hard`), and for MOOD the strategy, the criterion if it is not `:U2`, and `δ=<MOOD_delta_relax>` if non-zero.
+`:hard`), and for MOOD the strategy, the criterion if it is not `:U2`, `pre` / `CSD` for `MOOD_before_implicit` /
+`MOOD_shock_only`, and `δ=<MOOD_delta_relax>` if non-zero.
 """
 function create_method(timestepper::Symbol, main_gradient::Symbol, order::Int;
                        main_flux::Symbol = :AlignedRusanov,
@@ -62,6 +63,9 @@ function create_method(timestepper::Symbol, main_gradient::Symbol, order::Int;
             if mood_criterion != :U2
                 push!(mods, string(mood_criterion))
             end
+            # the wrappers of the criterion (HyperCloudCore's `BeforeImplicit`, `ShockOnly`), only when asked for
+            get(kwargs, :MOOD_before_implicit, false) === true && push!(mods, "pre")
+            get(kwargs, :MOOD_shock_only, false) === true && push!(mods, "CSD")
             δ = get(kwargs, :MOOD_delta_relax, 0)
             iszero(δ) || push!(mods, "δ=$(δ)")
         end

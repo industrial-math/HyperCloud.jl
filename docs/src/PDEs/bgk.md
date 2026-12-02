@@ -110,6 +110,14 @@ Kelvin–Helmholtz mode above is 0.068 with `:EPD2` at the default `:MOOD_rough 
 ``3\cdot10^{-3}`` of density against ``3\cdot10^{-5}`` at the default). What counts as rough is a
 trade-off at a given resolution, see `MOODk` in HyperCloudCore's MOOD page for the measurements.
 
+**Criteria to compare against.** HyperCloudCore has the detectors of other a posteriori limiters as criteria, with the
+same keys for every model: `:MOOD_before_implicit => true` applies a criterion to the distribution before the collision
+of its stage (with `:U1` or `:U2` the check of Willems et al. for the BGK equation; around `:K` the collision increment
+needs no tolerance), `:MOOD_criterion => :NAD` is the range-relaxed maximum principle of the subcell limiters (its
+absolute floor `:MOOD_delta0` has no natural value for a distribution), and `:SMIN` / `:SPROD` test the entropy
+``\log(p/\rho^\gamma)`` of the moments. The first two work per component and run on the block form; the entropy criteria
+and `:MOOD_shock_only` need the whole distribution of a particle and run on the standard form only.
+
 The parameters are listed in the [configuration reference](../configuration.md) (`:MOOD_relative`,
 `:MOOD_relax`, `:MOOD_flat`, `:MOOD_smooth`, `:MOOD_rough`, `:MOOD_curvature_ratio`). The criterion
 reads nothing of the model but the state, so it applies to the mixture model as well (its components
@@ -278,6 +286,8 @@ beyond the table above): start with 1-D problems and measure.
 ```@docs
 BGKEquation
 HyperCloudCore.is_admissible(::BGKEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.specific_entropy(::BGKEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.shock_sensor(::BGKEquation{D, M, T}, ::State{M, T}, ::Any) where {D, M, T}
 velocity_grid
 num_velocities
 velocity_node

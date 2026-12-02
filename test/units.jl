@@ -314,6 +314,10 @@ end
         @test first(create_method(:RK2, :MUSCL, 2; limiter = :VK)) == "RK2MUSCL2(VK)"
         @test first(create_method(:RK2, :MUSCL, 2; mood_criterion = :U2, mood_strategy = :EPD1)) == "RK2MUSCL2(EPD1)"
         @test first(create_method(:RK2, :MUSCL, 2; mood_criterion = :U1, mood_strategy = :EPD2)) == "RK2MUSCL2(EPD2,U1)"
+        # the wrappers of a criterion are part of the label when they are asked for
+        @test first(create_method(:ARS222, :MUSCL, 2; mood_criterion = :U1, mood_strategy = :EPD1, MOOD_before_implicit = true)) == "ARS222MUSCL2(EPD1,U1,pre)"
+        @test first(create_method(:RK2, :MUSCL, 2; mood_criterion = :U2, mood_strategy = :EPD1, MOOD_shock_only = true)) == "RK2MUSCL2(EPD1,CSD)"
+        @test first(create_method(:RK2, :MUSCL, 2; mood_criterion = :NAD, mood_strategy = :EPD1, MOOD_before_implicit = false)) == "RK2MUSCL2(EPD1,NAD)"
         @test first(create_method(:RK4, :MUSCL, 3; main_flux = :Upwind, limiter = :minmod)) == "RK4MUSCL3(Upwind,minmod)"
         @test first(create_method(:RK2, :MUSCL, 2; custom_label = "mine")) == "mine"
         # non-default limiter modes and MOOD relaxations are part of the label (they used to collide); the defaults
@@ -453,7 +457,21 @@ end
             GD  = SVector{D}(ntuple(_ -> State{D + 2, Float32}(ntuple(k -> 0.1f0 * k, D + 2)), D))
             @test (@inferred HyperCloudCore.nonadvective_rate(eqD, UD, GD)) isa State{D + 2, Float32}
             @test all(>=(0), HyperCloudCore.nonadvective_rate(eqD, UD, GD)) && all(>(0), HyperCloudCore.state_scale(eqD, UD))
+            @test (@inferred HyperCloudCore.specific_entropy(eqD, UD)) isa Float32
+            @test (@inferred HyperCloudCore.shock_sensor(eqD, UD, GD)) isa Tuple{Float32, Float32}
         end
+        # The hooks of HyperCloudCore's entropy criteria (:SMIN, :SPROD) and of ShockOnly (:MOOD_shock_only):
+        # log(p / ρ^γ), and (−div u / c, |∇p| / p) from the gradient of the conserved state
+        @test HyperCloudCore.has_specific_entropy(eq) && HyperCloudCore.has_shock_sensor(eq)
+        @test (@inferred HyperCloudCore.specific_entropy(eq, U)) ≈ log(p / ρ^γ)
+        @test abs(HyperCloudCore.specific_entropy(eq, cons(2.0, 0.3, -0.1, 2.0^γ))) < 1e-12          # p = ρ^γ, whatever the velocity
+        @test isnan(HyperCloudCore.specific_entropy(eq, S(-1.0, 0.0, 0.0, 1.0))) && isnan(HyperCloudCore.specific_entropy(eq, S(1.0, 2.0, 0.0, 1.0)))
+        G = SVector(grad(dρx, dux, dvx, dpx), grad(dρy, duy, dvy, dpy))
+        comp, jump = @inferred HyperCloudCore.shock_sensor(eq, U, G)
+        @test comp ≈ -(dux + dvy) / sqrt(γ * p / ρ) && jump ≈ hypot(dpx, dpy) / p
+        # a contact (the density varies, velocity and pressure do not): neither compression nor a pressure jump
+        contact = HyperCloudCore.shock_sensor(eq, U, SVector(grad(3.0, 0.0, 0.0, 0.0), grad(-7.0, 0.0, 0.0, 0.0)))
+        @test abs(contact[1]) < 1e-13 && contact[2] < 1e-13
     end
 end
 
@@ -561,6 +579,27 @@ end
         @test eqc.max_speed ≈ [1 + 5 * 5 / 6, 5 * 5 / 6]
         v, wk = velocity_node(eqc, 8)                                 # node (2, 2) of the 6×6 grid
         @test v ≈ [1.0 + nodes[2], nodes[2]] && wk ≈ w[2]^2
+    end
+
+    @testset "Entropy and shock sensor of the moments (the hooks of the MOOD criteria from the literature)" begin
+        nodes, w = velocity_grid(:uniform, 16, 6.0)
+        eq = BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-5))
+        el = euler_limit(eq)
+        U  = SVector{3, Float64}(macro_state(eq, 1.2, (0.3,), 0.9))
+        f, ok = equilibrium(eq, U)
+        @test ok && moments(eq, f) ≈ U
+        @test HyperCloudCore.has_specific_entropy(eq) && HyperCloudCore.has_shock_sensor(eq)
+        @test (@inferred HyperCloudCore.specific_entropy(eq, f)) ≈ HyperCloudCore.specific_entropy(el, U) ≈ log(1.2 * 0.9 / 1.2^1.4)
+        @test isnan(HyperCloudCore.specific_entropy(eq, -f))
+        # the moments are linear in the distribution: the sensor of a gradient of the distribution is that of the
+        # gradient of its moments
+        dU = SVector(0.4, -0.2, 0.7)
+        g  = (first(equilibrium(eq, U + 1e-6 * dU)) - first(equilibrium(eq, U - 1e-6 * dU))) / 2e-6
+        c1, j1 = @inferred HyperCloudCore.shock_sensor(eq, f, SVector((g,)))
+        c2, j2 = HyperCloudCore.shock_sensor(el, moments(eq, f), SVector((moments(eq, g),)))
+        @test c1 ≈ c2 && j1 ≈ j2 && isfinite(c1) && j1 > 0
+        c3, j3 = HyperCloudCore.shock_sensor(el, U, SVector((dU,)))
+        @test isapprox(c1, c3; rtol = 1e-6) && isapprox(j1, j3; rtol = 1e-6)
     end
 
     @testset "build_equation(:bgk) ($T)" for T in (Float32, Float64)

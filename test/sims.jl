@@ -236,6 +236,35 @@
         @test maximum(u -> u[1], us) < ρ0[2] + 0.01 * (ρ0[2] - ρ0[1]) && minimum(u -> u[1], us) > ρ0[1] - 0.01 * (ρ0[2] - ρ0[1])
     end
 
+    @testset "The MOOD criteria from the literature through the runner (Sod)" begin
+        # HyperCloudCore's comparison criteria with the hooks of the Euler equations: the range-relaxed maximum
+        # principle (:NAD), the minimum principle of the specific entropy (:SMIN), an entropy-production indicator
+        # (:SPROD), and :U1 only under compression across a pressure jump (:MOOD_shock_only)
+        config = euler_1d_sod()
+        γ  = config.shared[:PDE_gamma]
+        m2 = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :U2)
+        err2, _ = l1_error(merge(config.shared, m2))
+        variants = (Dict{Symbol, Any}(:MOOD_criterion => :NAD),
+                    Dict{Symbol, Any}(:MOOD_criterion => :SMIN),
+                    Dict{Symbol, Any}(:MOOD_criterion => :SPROD, :MOOD_beta => 1.0),
+                    Dict{Symbol, Any}(:MOOD_criterion => :U1, :MOOD_shock_only => true))
+        for v in variants
+            err, sim = l1_error(merge(config.shared, m2, v))
+            @test sim !== nothing
+            sim === nothing && continue
+            us = sim.u[end]
+            @test all(u -> all(isfinite, u), us) && err < 3 * err2                    # a shock tube of the same quality class
+            @test minimum(u -> u[1], us) > 0 && minimum(u -> (γ - 1) * (u[3] - 0.5 * u[2]^2 / u[1]), us) > 0
+        end
+        # with the diagnostics the entropy criteria report their own reason
+        sim = run_sim(merge(config.shared, m2, Dict{Symbol, Any}(:MOOD_criterion => :SMIN, :MOOD_diagnostics => true, :snapshots => 2)))
+        @test sim !== nothing
+        if sim !== nothing
+            bits = reduce(|, Int.([v[1] for v in sim.stats[:mood_reasons][end]]))
+            @test bits & mood_reasons().entropy != 0 && bits & mood_reasons().dmp == 0
+        end
+    end
+
     @testset "MOOD diagnostics through the runner (:MOOD_diagnostics): what was rejected and why, per snapshot interval" begin
         config = euler_1d_sod()
         m2 = first(v for (_, v) in sort!(collect(config.methods); by = first) if get(v, :MOOD_criterion, :none) === :U2)

@@ -149,6 +149,43 @@ on the orientation of the axes).
     return State{M, T}(ntuple(m -> m == 1 ? rho : m == M ? E : ms, Val(M)))
 end
 
+"""
+    specific_entropy(eq::EulerEquation, U) -> T
+
+`log(p / ρ^γ)` of the conserved state `U`: the specific entropy of the ideal gas up to a factor and a constant, the
+quantity of the minimum principle of the Euler equations (`NaN` for a state without positive density and pressure).
+Read by HyperCloudCore's entropy criteria of MOOD (`:MOOD_criterion => :SMIN`, `:SPROD`); their tolerances are in its
+units.
+"""
+@inline function HyperCloudCore.specific_entropy(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+    rho = U[1]
+    rho > zero(T) || return T(NaN)
+    p = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * _euler_speed_sq(U, rho, Val(D)))
+    p > zero(T) || return T(NaN)
+    return log(p) - eq.gamma * log(rho)
+end
+HyperCloudCore.has_specific_entropy(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+
+"""
+    shock_sensor(eq::EulerEquation, U, G) -> (compression, pressure_jump)
+
+`(−div u / c, |∇p| / p)` of the conserved state `U` from its gradient `G` (`G[d] = ∂U/∂x_d`), per length: where both
+are large the flow is compressed across a pressure jump. `div u` and `∇p` are the combinations of
+[`nonadvective_rate`](@ref), linear in the gradients of the state: at a contact discontinuity the pressure part is zero
+to round-off. Read by HyperCloudCore's `ShockOnly` (`:MOOD_shock_only => true`).
+"""
+@inline function HyperCloudCore.shock_sensor(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
+    rho = max(U[1], _euler_floor(T))
+    usq = _euler_speed_sq(U, rho, Val(D))
+    p   = max((eq.gamma - one(T)) * (U[M] - T(0.5) * rho * usq), _euler_floor(T))
+    gp2 = zero(T)
+    @inbounds for d in 1:D
+        gp2 += _euler_pressure_gradient(eq, U, G[d], rho, usq)^2
+    end
+    return (-_euler_divergence(U, G, rho, Val(D)) / sqrt(eq.gamma * p / rho), sqrt(gp2) / p)
+end
+HyperCloudCore.has_shock_sensor(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_d = U[1+d]
