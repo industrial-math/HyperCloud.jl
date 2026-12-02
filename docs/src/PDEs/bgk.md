@@ -71,6 +71,51 @@ smears the slow velocities; on a smooth collisionless wave it costs a factor 2 t
 The PAD of MOOD (`is_admissible`) asks for positive density and temperature; individual ``f_k`` may
 dip below zero.
 
+## MOOD for a kinetic model
+
+The state MOOD checks is the distribution: every ``f_k`` (and ``h_k`` of the reduced model) is a
+component, 128 of them at ``8^2`` velocities. The criteria written for conservation laws judge a
+component against its own magnitude (`:U2`, `:U3`) and take their tolerance from the non-advective
+terms of the equation (`:U3`), of which a kinetic model has none: `nonadvective_rate` is zero, the
+tails of a distribution are orders of magnitude below its bulk, and both criteria are strict wherever
+a component varies. In the Euler limit this costs the smooth flow (the Gresho vortex at
+``\tau = 10^{-5}``, ``100^2``, `EPD2`: 72 % of the kinetic energy left at ``t = 1`` with `:U3`
+against 92 % without a criterion; the Kelvin–Helmholtz mode at ``256^2``: 0.009 against 0.14),
+because one dropped particle runs the first-order kinetic scheme, whose dissipation scales with the
+thermal speed and not with the flow speed.
+
+`:MOOD_criterion => :K` (HyperCloudCore's `MOODk`) is the criterion for these models. It judges every
+component against itself: a smooth component may leave the range of its stencil by a share of that
+range (`:MOOD_relative`, 2 %), by the collision increment of the candidate (`:MOOD_relax`; the
+relaxation is no transport) and, where it is constant up to `:MOOD_flat` of the particle's whole
+distribution, by that range; a rough component (a jump, a kink such as the head of a rarefaction) has
+no tolerance. What is noise is measured against the largest component of the particle's distribution
+(over all blocks in the block form, and over all devices), so the standard and the block form give
+the same run at every block width. Measured (MUSCL, `AlignedRusanov`, ARS, ``\tau = 10^{-5}``,
+``8^2`` velocities in 2-D, 24 in 1-D):
+
+| case | measure | `:U3` | `:K` | no criterion |
+|:--|:--|:--|:--|:--|
+| Gresho vortex, ``t = 1``, ``100^2``, second order, `EPD2` | ``L^1(\rho u)``, kinetic energy left | 0.0368, 72 % | 0.0159, 92 % | 0.0159, 93 % |
+| the same, `EPD1` | | 0.0154, 88 % | 0.0159, 92 % | 0.0159, 93 % |
+| the same, third order, `EPD1` | | 0.0352, 70 % | 0.0097, 97 % | 0.0098, 97 % |
+| Kelvin–Helmholtz, ``256^2``, ``t = 2``, second order, `EPD1` | amplitude of the seeded mode | 0.0086 | 0.145 | 0.1395 |
+| Sod tube, 330 particles, second order, `EPD1` | ``L^1(\rho)``, overshoot of ``\rho`` | 0.0111, ``3\cdot10^{-5}`` | 0.0108, ``1\cdot10^{-5}`` | 0.0084, ``1.2\cdot10^{-2}`` |
+| the same, third order | | 0.0108, ``5\cdot10^{-6}`` | 0.0101, ``8\cdot10^{-6}`` | 0.0084, ``2\cdot10^{-3}`` |
+
+Use `:K` with `:MOOD_strategy => :EPD1`. With `:EPD2` every drop lowers the edges two hops away,
+which the first-order kinetic scheme does not forgive on a marginally resolved layer: the
+Kelvin–Helmholtz mode above is 0.068 with `:EPD2` at the default `:MOOD_rough => 4` and 0.145 with
+`:MOOD_rough => 16`, which in turn lets the head of a rarefaction overshoot (a planar 2-D Sod tube:
+``3\cdot10^{-3}`` of density against ``3\cdot10^{-5}`` at the default). What counts as rough is a
+trade-off at a given resolution, see `MOODk` in HyperCloudCore's MOOD page for the measurements.
+
+The parameters are listed in the [configuration reference](../configuration.md) (`:MOOD_relative`,
+`:MOOD_relax`, `:MOOD_flat`, `:MOOD_smooth`, `:MOOD_rough`, `:MOOD_curvature_ratio`). The criterion
+reads nothing of the model but the state, so it applies to the mixture model as well (its components
+are the distributions of all species, the scale that of the particle's largest one); that has not
+been measured yet.
+
 ## Configuration
 
 ```julia

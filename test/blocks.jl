@@ -429,6 +429,30 @@ end
         if sim_s !== nothing && sim_b !== nothing
             @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-8
         end
+        # K, the criterion for kinetic models: every component against itself and against the scale of the particle's
+        # whole distribution (a reduction over all blocks), the collision increment of the candidate in its tolerance.
+        # The block form is the standard run at every width; the tube stays within its initial densities
+        pk = merge(p, Dict{Symbol, Any}(:MOOD_criterion => :K, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3, :MOOD_diagnostics => true,
+                                        :snapshots => 2))
+        err_k, sim_s = euler_l1(pk)
+        @test sim_s !== nothing
+        if sim_s !== nothing
+            for w in (4, 8)
+                sim_b = run_bgk_simulation(merge(pk, Dict{Symbol, Any}(:PDE_block_width => w)))
+                @test sim_b !== nothing && maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-8
+            end
+            ρ0 = extrema(u -> u[1], sim_s.u[1])
+            ρ  = extrema(u -> u[1], sim_s.u[end])
+            @test ρ[2] < ρ0[2] + 1e-3 * (ρ0[2] - ρ0[1]) && ρ[1] > ρ0[1] - 1e-3 * (ρ0[2] - ρ0[1])
+            err_1, _ = euler_l1(merge(p, Dict{Symbol, Any}(:MOOD_criterion => :U1, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3)))
+            @test err_k < 1.05 * err_1                                              # no less accurate than the strict principle
+            # what it rejects is rough (no tolerance) or beyond the tolerance of a smooth component; it classes no jumps
+            R = mood_reasons()
+            bits = reduce(|, Int.([v[1] for v in sim_s.stats[:mood_reasons][end]]))
+            @test bits & R.dmp != 0 && bits & R.rough != 0 && bits & R.near_jump == 0
+        end
+        @test build_mood(Dict{Symbol, Any}(:criterion => :K, :strategy => :EPD2, :delta_relax => 1e-4),
+                         Dict{Symbol, Any}(:T => Float64, :Grid => pg)).criterion isa HC.MOODk
     end
 
     @testset "Moving grids on the block form: a prescribed mover as the standard run, the Lagrangian Sod in the ALE frame" begin
