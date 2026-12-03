@@ -38,10 +38,11 @@ given as conservative variables.
   truncation error of ``\nabla\!\cdot u``, by the pressure force at a growing extremum, and by nothing at a contact
   discontinuity, where ``u`` and ``p`` are uniform and the terms vanish to round-off. Next to a jump of any component
   it allows no tolerance. With `:U2` a smooth vortex or shear layer is dissipated at first order (the Gresho vortex, the
-  Kelvin–Helmholtz layer); with `:U3` it runs as without a criterion, and shocks and contacts stay bounded. What `:U3`
-  does not bound is the velocity at a sharp slip line once the first-order scheme has smeared it over a few spacings:
-  it overshoots by a few percent of the jump there (see
-  [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in HyperCloudCore).
+  Kelvin–Helmholtz layer); with `:U3` it runs as without a criterion, and shocks and contacts stay bounded. A sharp slip
+  line does not overshoot at the layer either; the velocity excess of a few percent that such a case shows on an
+  irregular cloud lies in the plateaus: acoustic waves that the sharp initial jump emits, which `:U3` leaves alone as
+  resolved waves (see [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) in
+  HyperCloudCore).
 - **Entropy and shock sensor.** `specific_entropy` is ``\log(p/\rho^\gamma)``, `entropy_density` is
   ``-\rho \log\bigl(p / ((\gamma - 1)\rho^\gamma)\bigr)`` and `shock_sensor` returns
   ``(\nabla\!\cdot u,\ \sum_d |\partial_d p| / p)`` from the gradient of the conserved state. They serve HyperCloudCore's
