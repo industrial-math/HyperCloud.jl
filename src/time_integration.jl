@@ -189,6 +189,52 @@ function _run_result(xs, us, ts, fields, k_step::Int, elapsed::Real, pg::Particl
     for (name, store) in fields
         add_stat!(sim, name, store[taken], :all)
     end
+    _body_statistics!(sim, pg, ts)
+    return sim
+end
+
+"""
+    BODY_STATISTICS
+
+The statistics a run stores for a free body of its domain (HyperCloudCore's `free_body`), one value per snapshot:
+`:body_x`, `:body_y`, `:body_z` (the centre of mass), `:body_angle` (2-D: the angle the body has turned by, not
+wrapped), `:body_vx`, …, `:body_omega` (2-D), `:body_fx`, …, `:body_force` (the size of the fluid's force),
+`:body_torque` (2-D, about the centre of mass) and `:body_contact` (the size of the contact force). A second body's
+are `:body2_x`, … The trajectory of every time step is in the run's metadata, `sim.metadata[:bodies]` (a vector with
+one `Dict` per body: `:time`, `:center`, `:angle`, `:velocity`, `:angular_velocity`, `:force`, `:torque`,
+`:contact_force`, and the body's `:mass`, `:inertia` and `:center_of_mass` in its own frame).
+"""
+const BODY_STATISTICS = (:body_x, :body_y, :body_z, :body_angle, :body_vx, :body_vy, :body_vz, :body_omega, :body_fx, :body_fy, :body_fz,
+                         :body_force, :body_torque, :body_contact)
+
+# The free bodies of the run: their states at the snapshot times as statistics, their trajectories in the metadata
+function _body_statistics!(sim, pg::ParticleGrid{D, M, T}, ts) where {D, M, T}
+    geom = pg.geometry
+    (hasproperty(geom, :pieces) && has_free_bodies(geom)) || return sim
+    axes = (:x, :y, :z)
+    records = Dict{Symbol, Any}[]
+    for (j, b) in enumerate(free_bodies(geom))
+        name(s) = j == 1 ? Symbol(:body_, s) : Symbol(:body, j, :_, s)
+        st = [body_state(b, t) for t in ts]
+        for d in 1:D
+            add_stat!(sim, name(axes[d]), T[s.center[d] for s in st], :time)
+            add_stat!(sim, name(Symbol(:v, axes[d])), T[s.velocity[d] for s in st], :time)
+            add_stat!(sim, name(Symbol(:f, axes[d])), T[s.force[d] for s in st], :time)
+        end
+        add_stat!(sim, name(:force), T[sqrt(sum(abs2, s.force)) for s in st], :time)
+        add_stat!(sim, name(:contact), T[sqrt(sum(abs2, s.contact_force)) for s in st], :time)
+        if D == 2
+            add_stat!(sim, name(:angle), T[s.angle for s in st], :time)
+            add_stat!(sim, name(:omega), T[s.angular_velocity for s in st], :time)
+            add_stat!(sim, name(:torque), T[s.torque for s in st], :time)
+        end
+        h = body_history(b)
+        push!(records, Dict{Symbol, Any}(:time => h.time, :center => h.center, :angle => h.angle, :velocity => h.velocity,
+                                         :angular_velocity => h.angular_velocity, :force => h.force, :torque => h.torque,
+                                         :contact_force => h.contact_force, :mass => b.mass, :inertia => b.inertia,
+                                         :center_of_mass => b.com))
+    end
+    sim.metadata[:bodies] = records
     return sim
 end
 # The bounds of the domain (the dataset's extent): the geometry's box, else the canvas of the computational domain

@@ -196,9 +196,10 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D
     eq = bk.eq
     n  = wall.normal
     w  = wall.velocity + _slip_velocity(wd, Val(D), T)
-    θw = T(wd.temperature)
+    # (a wall at the gas temperature: that of the interior distribution at the wall point, from its blocks)
+    θw = _gas_wall(wd) ? _gas_theta(eq, block_moments(bk, Yw, N, nb, g)) : T(wd.temperature)
     Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * θw)
-    α, ok = equilibrium_parameters(eq, Uw)
+    α, ok = θw > zero(T) ? equilibrium_parameters(eq, Uw) : (zero(SVector{D + 2, T}), false)
     ρw = ok ? _block_wall_density(eq, α, Yw, N, g, 0, w, n, Val(W)) : zero(T)      # (the incident flux at the wall point)
     spec = _diffuse_specular(wd, eq, @inline(() -> block_moments(bk, Y, N, nb, g)), Y, N, g, 0, w, n, Val(W))
     return DiffuseBlockParams{1, D + 2, T}(SVector{1}(α), SVector{1}(ρw), ok, SVector{1}(spec))
@@ -215,13 +216,14 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
     mix = mb.mix
     n   = wall.normal
     w   = wall.velocity + _slip_velocity(wd, Val(D), T)
-    Tw  = T(wd.temperature)
+    # (a wall at the gas temperature: the mixture's at the wall point, from the blocks of the fit there)
+    Tw  = _gas_wall(wd) ? _mixture_temperature(mix, species_block_moments(mb, Yw, N, nb, g)) : T(wd.temperature)
     res = ntuple(Val(L)) do s
         boff = @inbounds mb.block_offsets[s]
         θw   = mix.kB * Tw / (@inbounds mix.masses[s])
         _select(mix.species, s) do sp
             Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θw)
-            α, ok = equilibrium_parameters(sp, Uw)
+            α, ok = θw > zero(T) ? equilibrium_parameters(sp, Uw) : (zero(SVector{D + 2, T}), false)
             spec = _diffuse_specular(wd, sp, @inline(() -> _species_moments_from_blocks(sp, Y, N, g, boff, Val(W))), Y, N, g, boff, w, n, Val(W))
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end

@@ -24,7 +24,8 @@ Both runners follow the same steps, sharing one `context` dictionary (see
    number.
 8. **Package**: `solve_equation` returns the run as an `AbstractSimData` (a PDEStudioCore `LSimData`, see
    [Return value](@ref)). It holds the snapshots and the statistics `Runtime` (wall-clock seconds), `k_step` (number
-   of steps), `final_particle_count` and `particle_count` per snapshot. It also holds the per-particle fields of
+   of steps), `final_particle_count` and `particle_count` per snapshot. A run with a free body (see [Free bodies](@ref)) also stores the body's state per snapshot
+   (`body_x`, `body_angle`, `body_force`, …) and its trajectory in the metadata (`bodies`). It also holds the per-particle fields of
    `:snapshot_fields` (default volumes and consistency orders, one value per particle and snapshot). With a
    [memory limit](@ref "Memory limit") the runner adds `reserved_particles` and `reserved_bytes`.
    The dataset's `metadata` (PDEStudioCore ≥ 0.5: information about the run that is not data and is never

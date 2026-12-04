@@ -401,4 +401,202 @@ end
             @test abs(ρ - ρ₂) / ρ₂ < 0.02 && abs(pr - p₂) / p₂ < 0.02 && abs(u + w) < 0.02
         end
     end
+
+    @testset "Free bodies: the load of the gas (stress moments, traction), Euler, BGK, mixture, blocks" begin
+        # Euler: the conserved state; the traction is the pressure along the normal, whatever the wall does
+        eqe = EulerEquation(Val(2), Float64)
+        Ue  = prim2cons(eqe, State{4, Float64}(2.0, 0.3, -0.4, 1.5))
+        wall(n, w) = WallPoint(SVector(0.0, 0.0), SVector(n...), 0.0, SVector(w...))
+        @test HyperCloudCore.stress_moments_type(eqe) === SVector{4, Float64} && HyperCloudCore.stress_moments(eqe, Ue) == Ue
+        @test HyperCloudCore.wall_traction(eqe, Ue, wall((0.6, 0.8), (0.0, 0.0))) ≈ 1.5 * SVector(0.6, 0.8)
+        @test HyperCloudCore.stress_moments_type(LinearAdvection(((1.0,),), Float64)) === nothing
+        # BGK: (ρ, ρu, Π) of an equilibrium is (ρ, ρu, ρ u⊗u + p I); the traction is the momentum flux in the wall's frame
+        nodes, wq = velocity_grid(:uniform, 24, 7.0)
+        eq = BGKEquation(Val(2), nodes, wq, 5 / 3, ConstantRelaxationTime(1e-2))
+        ρ, u, θ = 1.3, SVector(0.4, -0.2), 0.9
+        U = SVector(ρ, (ρ * u)..., 0.5ρ * sum(abs2, u) + 0.5 * (2 + eq.K) * ρ * θ)
+        f, ok = equilibrium(eq, U)
+        m = @inferred HyperCloudCore.stress_moments(eq, f)
+        @test ok && HyperCloudCore.stress_moments_type(eq) === SVector{6, Float64} === typeof(m)
+        @test m[1] ≈ ρ && SVector(m[2], m[3]) ≈ ρ * u
+        @test isapprox(SVector(m[4], m[5], m[6]), SVector(ρ * u[1]^2 + ρ * θ, ρ * u[1] * u[2], ρ * u[2]^2 + ρ * θ); rtol = 1e-8)
+        # a wall moving with the gas feels its pressure; a wall at rest also the momentum the gas carries into it
+        n = SVector(0.6, 0.8)
+        @test isapprox(HyperCloudCore.wall_traction(eq, m, wall(n, u)), ρ * θ * n; rtol = 1e-8)
+        @test isapprox(HyperCloudCore.wall_traction(eq, m, wall(n, (0.0, 0.0))), ρ * θ * n + ρ * u * sum(u .* n); rtol = 1e-8)
+        # linear in the distribution
+        g, _ = equilibrium(eq, SVector(0.7, 0.0, 0.0, 0.5 * (2 + eq.K) * 0.7 * 1.2))
+        @test HyperCloudCore.stress_moments(eq, 2f - 0.5g) ≈ 2m - 0.5 * HyperCloudCore.stress_moments(eq, g)
+        # 1-D and 3-D, single precision
+        for D in (1, 3)
+            nd, wd = velocity_grid(:uniform, 8, 5.0, Float32)
+            eqD = BGKEquation(Val(D), nd, wd, D == 1 ? 3.0 : 5 / 3, ConstantRelaxationTime(1f-2))
+            UD = SVector{D + 2, Float32}(1, ntuple(_ -> 0, D)..., 0.5f0 * (D + eqD.K) * 1.1f0)
+            fD, _ = equilibrium(eqD, UD)
+            mD = @inferred HyperCloudCore.stress_moments(eqD, fD)
+            @test mD isa SVector{1 + D + (D * (D + 1)) ÷ 2, Float32} && mD[1] ≈ 1
+            nD = SVector{D, Float32}(ntuple(d -> d == 1 ? 1 : 0, D))
+            tD = HyperCloudCore.wall_traction(eqD, mD, WallPoint(zero(SVector{D, Float32}), nD, 0f0, zero(SVector{D, Float32})))
+            @test tD isa SVector{D, Float32} && isapprox(tD, 1.1f0 * nD; rtol = 1e-3)
+        end
+        # the block form adds the blocks up to the same moments
+        bk = BGKBlocks(eq, Val(8))
+        Y  = [State{8, Float64}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:HyperCloudCore.num_blocks(bk)]
+        @test HyperCloudCore.stress_moments_type(bk) === SVector{6, Float64}
+        @test (@inferred HyperCloudCore.block_stress_moments(bk, Y, 1, length(Y), 1)) ≈ m
+        @test HyperCloudCore.wall_traction(bk, m, wall(n, u)) == HyperCloudCore.wall_traction(eq, m, wall(n, u))
+        # the mixture: the mass-weighted sum of the species; two identical species are the single gas
+        lam = [19.96 1.153; 1.153 17.52]
+        mix = BGKMixture(Val(2), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
+        Um  = mixture_state(mix, (1.0, 0.3), ((0.2, 0.1), (0.2, 0.1)), (1.0, 1.0))
+        fm  = HyperCloud._cat(ntuple(s -> first(equilibrium(mix.species[s], SVector{4}(Um[(4s - 3):(4s)]))), 2))
+        mm  = @inferred HyperCloudCore.stress_moments(mix, fm)
+        ρm  = 1.0 * 1.0 + 10.0 * 0.3
+        @test mm[1] ≈ ρm && SVector(mm[2], mm[3]) ≈ ρm * SVector(0.2, 0.1)
+        # (the pressure of the mixture: Σ n_s k_B T_s with k_B = 1)
+        @test isapprox(HyperCloudCore.wall_traction(mix, mm, wall(n, (0.2, 0.1))), (1.0 + 0.3) * 1.0 * n; rtol = 1e-4)   # (the discrete Maxwellians carry the second moments to 1e-5 on 16 nodes)
+        mb = MixtureBlocks(mix, Val(8))
+        Ym = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HyperCloudCore.num_blocks(mb)]
+        @test (@inferred HyperCloudCore.block_stress_moments(mb, Ym, 1, length(Ym), 1)) ≈ mm
+        @test HyperCloud._mixture_temperature(mix, species_moments(mix, fm)) ≈ 1.0 atol = 1e-8
+    end
+
+    @testset "A diffuse wall at the temperature of the gas (`diffuse_wall(:gas)`)" begin
+        @test_throws ArgumentError DiffuseWall(:wall)
+        @test HyperCloud._gas_wall(DiffuseWall(:gas)) && !HyperCloud._gas_wall(DiffuseWall(1.0))
+        @test diffuse_wall(:gas; accommodation = 0.5).op.accommodation == 0.5
+        # the operator: an equilibrium at any temperature is reflected into itself; a wall with its own temperature
+        # emits another distribution
+        nodes, wq = velocity_grid(:uniform, 16, 6.0)
+        eq = BGKEquation(Val(1), nodes, wq, 1.4, ConstantRelaxationTime(1e-2))
+        f, _ = equilibrium(eq, SVector(1.0, 0.0, 0.5 * (1 + eq.K) * 1.7))
+        wp = WallPoint(SVector(1.0), SVector(1.0), 0.1, SVector(0.0))
+        @test maximum(abs.(DiffuseWall(:gas)(eq, f, wp, f) - f)) < 1e-12
+        @test maximum(abs.(DiffuseWall(1.0)(eq, f, wp, f) - f)) > 1e-2
+        # through the runner: a gas at θ = 1.7 between such walls stays as it is (standard and block form), between
+        # walls at θ = 1 it does not
+        hot = (1.0, 0.0, 0.5 * 5 * 1.7)                                      # (ρ, ρu, E) with θ = 1.7, γ = 1.4: E = 5/2 ρ θ
+        base = merge(bgk_wall_base(; tmax = 0.05), Dict{Symbol, Any}(:IC_uL => hot, :IC_uR => hot))
+        for extra in ((), (:PDE_block_width => 8,))
+            sim = run_bgk_simulation(merge(base, Dict{Symbol, Any}(:Grid_bc => BCD(1 => diffuse_wall(:gas), 2 => diffuse_wall(:gas)), extra...)))
+            @test sim !== nothing
+            sim !== nothing && @test maximum(maximum(abs.(u - SVector(hot...))) for u in sim.u[end]) < 1e-11
+        end
+        cold = run_bgk_simulation(merge(base, Dict{Symbol, Any}(:Grid_bc => BCD(1 => diffuse_wall(1.0), 2 => diffuse_wall(1.0)))))
+        @test cold !== nothing && maximum(maximum(abs.(u - SVector(hot...))) for u in cold.u[end]) > 1e-2
+        # the mixture: the temperature of the mixture for every species
+        lam = [19.96 1.153; 1.153 17.52]
+        eqm = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
+        Um = mixture_state(eqm, (1.0, 0.3), (0.0, 0.0), (1.4, 1.4))
+        mbase = merge(bgk_wall_base(; tmax = 0.05), Dict{Symbol, Any}(:PDE_name => :bgk_mixture, :PDE_masses => (1.0, 10.0), :PDE_lambda => lam,
+                                                                      :PDE_epsilon => 1e-2, :PDE_Nv => 16, :PDE_vmax => (6.0, 3.0),
+                                                                      :IC_uL => Tuple(Um), :IC_uR => Tuple(Um),
+                                                                      :Grid_bc => BCD(1 => diffuse_wall(:gas), 2 => diffuse_wall(:gas))))
+        delete!(mbase, :PDE_tau); delete!(mbase, :PDE_gamma)
+        for extra in ((), (:PDE_block_width => 8,))
+            sim = run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(extra...)))
+            @test sim !== nothing
+            sim !== nothing && @test maximum(maximum(abs.(u - Um)) for u in sim.u[end]) < 1e-11
+        end
+    end
+
+    @testset "A free body between two BGK gases: the pressure difference moves it, momentum and energy balance" begin
+        # a tube [0, 2] with a slab [0.9, 1.1] of mass 1 (density 5), gas at rest with the pressure 1 on the left and 0.5 on
+        # the right, slip walls; γ = 3 (no internal energy in 1-D)
+        cons(ρ, u, p) = (ρ, ρ * u, p / 2 + 0.5ρ * u^2)
+        p = Dict{Symbol, Any}(
+            :PDE_name => :bgk, :PDE_D => 1, :PDE_gamma => 3.0, :PDE_Nv => 32, :PDE_vmax => 8.0, :PDE_tau => 1e-3,
+            :sim_func_name => :run_bgk_simulation, :tmax => 0.15, :snapshots => 4,
+            :Grid_domain => :shape, :Grid_periodic => false, :Grid_randomness_factor => (0.0,), :Grid_seed => 1, :Grid_mover => :none,
+            :Grid_shape => "Cuboid((T(0),), (T(2),)) - free_body(Tagged(Cuboid((T(0.9),), (T(1.1),)), 3); density = 5)",
+            :Grid_mins => (0.0,), :Grid_maxs => (2.0,), :Grid_Ns => (100,),
+            :Grid_bc => BCD(1 => slip_wall(), 2 => slip_wall(), 3 => slip_wall()),
+            :Weight_name => :exponential, :Weight_alpha => 1.0, :Weight_range => 2.5,
+            :IC_name => :riemann, :IC_uL => cons(1.0, 0.0, 1.0), :IC_uR => cons(0.5, 0.0, 0.5), :IC_p0 => (1.0,), :IC_n => (1.0,),
+            :Time_CFL => 0.3, :Time_stepper => :ARS222, :Scheme_name => :MUSCL, :Scheme_order => 2, :Flux_name => :Rusanov,
+            :Limiter_name => :VK, :Limiter_mode => :hard, :MOOD_criterion => :none, :snapshot_fields => (:volumes,))
+        sim = run_bgk_simulation(p)
+        @test sim !== nothing
+        if sim !== nothing
+            b = only(sim.metadata[:bodies])
+            st(n, k) = first(sim.stats[n][k])
+            @test b[:mass] ≈ 1.0 && b[:center_of_mass][1] ≈ 1.0
+            # the first load is the pressure difference exactly (the fit of a uniform gas), the first step Δt F / M
+            @test b[:force][1][1] ≈ 0.5 atol = 1e-10
+            @test b[:velocity][1][1] ≈ 0.5 * b[:time][2] rtol = 1e-9
+            @test length(b[:time]) == first(sim.stats[:k_step]) && all(k -> haskey(sim.stats, k), (:body_x, :body_vx, :body_fx, :body_force, :body_contact))
+            @test !haskey(sim.stats, :body_angle) && !haskey(sim.stats, :body_y)
+            # the body is pushed towards the low pressure and the load falls as it gives way
+            k = lastindex(sim.t)
+            @test st(:body_x, k) > 1.004 && 0.05 < st(:body_vx, k) < 0.075 && 0.25 < st(:body_fx, k) < 0.45
+            @test b[:center][1][1] ≈ 1.0 && b[:center][end][1] <= st(:body_x, k)     # (the last knot starts the last step)
+            # the end walls hold the gas with p_L − p_R = 0.5 until the waves reach them: the momentum of gas and body
+            # grows at that rate; their energy stays
+            V   = [v[1] for v in sim.stats[:volumes][k]]
+            tot(c, kk) = sum(first(sim.stats[:volumes][kk][i]) * sim.u[kk][i][c] for i in eachindex(sim.u[kk]))
+            P   = tot(2, k) + b[:mass] * st(:body_vx, k)
+            E0  = tot(3, 1)
+            E   = tot(3, k) + 0.5 * b[:mass] * st(:body_vx, k)^2
+            @test isapprox(P, 0.5 * sim.t[k]; rtol = 0.03)
+            @test abs(E - E0) < 2e-3 * E0
+            # the block form: the same trajectory
+            simb = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:PDE_block_width => 8)))
+            @test simb !== nothing
+            if simb !== nothing
+                bb = only(simb.metadata[:bodies])
+                @test length(bb[:time]) == length(b[:time])
+                @test maximum(abs(x[1] - y[1]) for (x, y) in zip(bb[:center], b[:center])) < 1e-10
+                @test maximum(abs(x[1] - y[1]) for (x, y) in zip(bb[:force], b[:force])) < 1e-8
+            end
+        end
+    end
+
+    @testset "A free piston closing an Euler tube: the first load is the pressure" begin
+        # the half space the tube is cut with as a free body of mass 4 (no volume of its own: mass and centre given)
+        p = merge(euler_wall_base(; Ns = 60, tmax = 0.05), Dict{Symbol, Any}(
+            :Grid_domain => :shape, :Grid_mins => (0.0,), :Grid_maxs => (1.5,),
+            :Grid_shape => "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,)))",
+            :Grid_bc => BCD(1 => slip_wall(), 2 => slip_wall()),
+            :IC_name => :riemann, :IC_uL => (1.0, 0.0, 2.5), :IC_uR => (1.0, 0.0, 2.5), :IC_p0 => (0.5,), :IC_n => (1.0,)))
+        sim = run_direct_simulation(p)
+        @test sim !== nothing
+        if sim !== nothing
+            b = only(sim.metadata[:bodies])
+            @test b[:force][1][1] ≈ 1.0 atol = 1e-10                      # p = (γ − 1)(E − …) = 0.4 · 2.5
+            @test b[:velocity][1][1] ≈ b[:time][2] / 4 rtol = 1e-9
+            @test first(sim.stats[:body_x][end]) > 1.0 && 0 < first(sim.stats[:body_vx][end]) < 0.05 / 4 + 1e-6
+            @test all(f -> 0 < f[1] <= 1.0 + 1e-9, b[:force])              # the gas expands behind the receding piston
+        end
+    end
+
+    @testset "A body in a mixture at rest stays at rest (2-D, blocks, the wall at the gas temperature)" begin
+        lam = [19.96 1.153; 1.153 17.52]
+        eqm = BGKMixture(Val(2), (1.0, 10.0), lam, (velocity_grid(:uniform, 8, 6.0), velocity_grid(:uniform, 8, 3.0)); epsilon = 1e-2)
+        Um  = mixture_state(eqm, (1.0, 0.3), ((0.0, 0.0), (0.0, 0.0)), (1.2, 1.2))
+        wall = diffuse_wall(1.2)
+        p = Dict{Symbol, Any}(
+            :PDE_name => :bgk_mixture, :PDE_D => 2, :PDE_masses => (1.0, 10.0), :PDE_lambda => lam, :PDE_epsilon => 1e-2,
+            :PDE_Nv => (8, 8), :PDE_vmax => (6.0, 3.0), :PDE_block_width => 8,
+            :sim_func_name => :run_bgk_simulation, :tmax => 0.02, :snapshots => 2,
+            :Grid_domain => :shape, :Grid_periodic => false, :Grid_randomness_factor => (0.1, 0.1), :Grid_seed => 3, :Grid_mover => :none,
+            :Grid_shape => "Cuboid((T(0), T(0)), (T(1), T(1))) - free_body(Tagged(Ball((T(0.45), T(0.55)), T(0.2)), 5); density = 10, " *
+                           "clearance = 0.05, contact = PointRepulsion(2e-4, 0.1; range = 0.1))",
+            :Grid_mins => (0.0, 0.0), :Grid_maxs => (1.0, 1.0), :Grid_Ns => (16, 16),
+            :Grid_bc => BCD(1 => wall, 2 => wall, 3 => wall, 4 => wall, 5 => diffuse_wall(:gas)),
+            :Weight_name => :exponential, :Weight_alpha => 1.0, :Weight_range => 3.5,
+            :IC_name => :riemann, :IC_uL => Tuple(Um), :IC_uR => Tuple(Um), :IC_p0 => (0.5, 0.5), :IC_n => (1.0, 0.0),
+            :Time_CFL => 0.3, :Time_stepper => :ARS222, :Scheme_name => :MUSCL, :Scheme_order => 2, :Flux_name => :Rusanov,
+            :Limiter_name => :VK, :Limiter_mode => :hard, :MOOD_criterion => :none)
+        sim = run_bgk_simulation(p)
+        @test sim !== nothing
+        if sim !== nothing
+            b = only(sim.metadata[:bodies])
+            pgas = 1.3 * 1.2                                               # Σ n_s k_B T
+            @test isapprox(b[:mass], 10 * π * 0.04; rtol = 1e-3) && b[:inertia] > 0
+            @test maximum(norm, b[:force]) < 1e-9 * pgas && maximum(abs, b[:torque]) < 1e-10 * pgas
+            @test norm(b[:center][end] - SVector(0.45, 0.55)) < 1e-10 && abs(b[:angle][end]) < 1e-9
+            @test all(k -> haskey(sim.stats, k), (:body_x, :body_y, :body_angle, :body_omega, :body_torque, :body_force))
+            @test maximum(maximum(abs.(u - Um)) for u in sim.u[end]) < 1e-9
+        end
+    end
 end
