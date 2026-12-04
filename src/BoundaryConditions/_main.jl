@@ -174,8 +174,10 @@ end
 # -------------------------------------------------------------------------
 """
     DiffuseWall(temperature; velocity = nothing, accommodation = 1)
+    DiffuseWall(:gas; velocity = nothing, accommodation = 1)
 
-Operator of a diffusely reflecting wall at the temperature `θ_w = p / ρ` for the BGK model, for
+Operator of a diffusely reflecting wall at the temperature `θ_w = p / ρ` for the BGK model (`:gas`: at the temperature
+of the gas at the wall, see below), for
 [`MirrorBC`](@extref HyperCloudCore HyperCloudCore.MirrorBC) ([`diffuse_wall`](@ref) builds the condition). The
 components of the ghost state whose velocity points out of the wall into the fluid (relative to the wall,
 `(v - w) ⋅ n < 0`) are the discrete Maxwellian at the wall temperature and velocity, with the density that
@@ -194,19 +196,33 @@ distribution is `α` times the diffuse one plus `1 - α` times the specular refl
 Isothermal: a wall at the gas temperature reflects an equilibrium gas at rest into itself exactly (the discrete
 flux balance is exact on the symmetric velocity grid), a colder or hotter wall drives a thermal boundary layer.
 Internal degrees of freedom (`h`) are emitted at the wall temperature as well.
+
+`DiffuseWall(:gas)` is a wall without a temperature of its own: every point of it emits at the temperature of the gas
+there, that of the interior distribution at the wall point (for a mixture the thermodynamic temperature of the
+mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It exchanges momentum with the gas but
+no heat on average: the wall of a body whose temperature is not prescribed (the free bodies of Tiwari, Klar and
+Russo take it from the surrounding gas).
 """
 struct DiffuseWall{T, V}
-    temperature::T
+    temperature::T                 # NaN: the temperature of the gas at the wall point
     velocity::V
     accommodation::T
 end
 function DiffuseWall(temperature::Real; velocity = nothing, accommodation::Real = 1)
-    temperature > 0 || throw(ArgumentError("DiffuseWall: the wall temperature must be positive"))
+    temperature > 0 || throw(ArgumentError("DiffuseWall: the wall temperature must be positive (`:gas` for the temperature of the gas)"))
     0 <= accommodation <= 1 || throw(ArgumentError("DiffuseWall: the accommodation coefficient must be in [0, 1]"))
     T = float(typeof(temperature))
     vel = velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)
     return DiffuseWall{T, typeof(vel)}(T(temperature), vel, T(accommodation))
 end
+function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Real = 1)
+    temperature === :gas || throw(ArgumentError("DiffuseWall: the temperature is a positive number or `:gas`, got $(repr(temperature))"))
+    0 <= accommodation <= 1 || throw(ArgumentError("DiffuseWall: the accommodation coefficient must be in [0, 1]"))
+    vel = velocity === nothing ? nothing : SVector{length(velocity), Float64}(velocity...)
+    return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation))
+end
+# Whether the wall takes the temperature of the gas
+@inline _gas_wall(wd::DiffuseWall) = isnan(wd.temperature)
 @inline _slip_velocity(::DiffuseWall{Tw, Nothing}, ::Val{D}, ::Type{T}) where {Tw, D, T} = zero(Space{D, T})
 @inline _slip_velocity(w::DiffuseWall{Tw, <:SVector{D}}, ::Val{D}, ::Type{T}) where {Tw, D, T} = Space{D, T}(w.velocity)
 
@@ -217,7 +233,8 @@ HyperCloudCore.uses_wall_state(::DiffuseWall) = true
 @inline function (wd::DiffuseWall)(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T, NV1, NV}
     n  = wall.normal
     w  = wall.velocity + _slip_velocity(wd, Val(D), T)
-    θw = T(wd.temperature)
+    θw = _gas_wall(wd) ? _gas_theta(eq, moments(eq, fw)) : T(wd.temperature)
+    θw > zero(T) || return f           # (a wall point without a gas temperature: the mirrored state)
     α  = T(wd.accommodation)
     # Unit-density discrete Maxwellian of the wall
     Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * θw)
@@ -254,13 +271,16 @@ end
 
 @inline (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
 @inline function (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T}
+    # (a wall at the gas temperature: that of the mixture at the wall point, for every species)
+    Tw = _gas_wall(wd) ? _mixture_temperature(eq, species_moments(eq, fw)) : T(wd.temperature)
+    Tw > zero(T) || return f
     return _cat(map(eq.species, _blocks(eq, f), _blocks(eq, fw), Tuple(eq.masses)) do s, b, bw, m
-        _species_wall(wd, eq, m)(s, b, wall, bw)
+        _species_wall(wd, eq, m, Tw)(s, b, wall, bw)
     end)
 end
 
-@inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T) where {Tw, V, D, M, T} =
-    DiffuseWall{T, V}(eq.kB * T(wd.temperature) / m, wd.velocity, T(wd.accommodation))
+@inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, D, M, T} =
+    DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
 
 # -------------------------------------------------------------------------
 # Host-side checks before a run
@@ -288,6 +308,7 @@ function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where 
     wd.velocity === nothing || length(wd.velocity) == D ||
         throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
     invoke(_check_wall_op, Tuple{Any, HyperbolicPDE{D, M, T}, Any}, wd, eq, tag)
+    _gas_wall(wd) && return nothing             # (its Maxwellians are those of the gas, which the grid carries)
     w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
     Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * T(wd.temperature))
     # `equilibrium` reports success also where the grid cannot carry the wall's Maxwellian (θ_w = 1e-4 on 8 nodes:
@@ -303,6 +324,7 @@ end
 
 # Every species needs its wall Maxwellian on its own grid
 function _check_wall_op(wd::DiffuseWall, eq::BGKMixture{D, M, T}, tag) where {D, M, T}
+    _gas_wall(wd) && return nothing
     for (s, m) in zip(eq.species, eq.masses)
         _check_wall_op(_species_wall(wd, eq, m), s, tag)
     end
@@ -325,9 +347,10 @@ slip_wall(; degree::Int = 1, bounded::Bool = true) = MirrorBC(SlipWall(); degree
     diffuse_wall(temperature; velocity = nothing, accommodation = 1, degree = 1, bounded = true) -> MirrorBC
 
 A diffusely reflecting kinetic wall: `MirrorBC(DiffuseWall(temperature; velocity, accommodation); degree, bounded)`,
-see [`DiffuseWall`](@ref).
+see [`DiffuseWall`](@ref). `diffuse_wall(:gas)` is the wall at the temperature of the gas next to it (the surface of a
+free body).
 """
-diffuse_wall(temperature::Real; velocity = nothing, accommodation::Real = 1, degree::Int = 1, bounded::Bool = true) =
+diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, accommodation::Real = 1, degree::Int = 1, bounded::Bool = true) =
     MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation); degree = degree, bounded = bounded)
 
 include("blocks.jl")
