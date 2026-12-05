@@ -48,7 +48,14 @@
 #   temperature 2.83) → −0.02 % (0.957, 1.80). The lab pass is not exact there: a particle MOOD lowered takes the weights of
 #   a lower-degree fit in the kernel, the lab pass the cached ones.
 #   Without a limiter and without a criterion, and with the admissibility check alone, this single-gas vessel goes
-#   non-finite with and without the fix; so does `:K` with a share at boundaries (`:MOOD_relative_wall`) at 8² velocities.
+#   non-finite with and without the fix; so does `:K` with a share at boundaries (`:MOOD_relative_wall`, HyperCloudCore's
+#   branch `claude/mood-walls`, merged into the lab branch) at 8² and at 12² velocities. Whether such a criterion is safe
+#   on this wall has to be seen on the mixture.
+#   Three clouds at dx = 1/60, (89, 60) / (90, 60) / (91, 60): −2.73 % (0.929) / +0.71 % (0.962) / +2.12 % (0.974) before,
+#   +0.011 % (0.959) / +0.008 % (0.973) / +0.015 % (0.973) now: the content is the wall's no more, the drain still depends
+#   on how the cloud meets an opening of six particles.
+#   1-D with the VK limiter: −6.7e-5 / −2.0e-5 / −6.0e-6 / −1.7e-6; with the first-order scheme −6.0e-5 / … / −1.4e-6.
+#   A gas at rest at the wall temperature stays at rest (2-D vessel: content change 0, factors 1e-17).
 #
 #   julia -t 2 --project=<env> benchmark/wall_closure/tube.jl none 2 mls all false
 #   julia -t 6 --project=<env> benchmark/wall_closure/box2d.jl 83 55 corner=:all normal=false
