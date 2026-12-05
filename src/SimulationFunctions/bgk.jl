@@ -77,7 +77,7 @@ function run_bgk_simulation(params::ParamDict)::Union{AbstractSimData, Nothing}
         adaptivity = build_adaptivity(adapt_conf, context)
 
         # 5. Spatial Schemes
-        context[:Flux]    = build_flux(flux_conf, context)
+        context[:Flux]    = _run_flux(flux_conf, context)
         context[:Limiter] = build_limiter(lim_conf, context)
         context[:MOOD]    = build_mood(mood_conf, context)
         context[:Scheme]  = build_scheme(scheme_conf, context)
@@ -187,7 +187,7 @@ function _run_bgk_blocks(params::ParamDict, context::Dict, eq, W::Int)
     pg = devices !== nothing && device_storage !== Array ? with_backend(() -> build_run_grid(grid_conf, context), PolyesterBackend()) :
                                                            build_run_grid(grid_conf, context)
     adaptivity = build_adaptivity(adapt_conf, context)
-    context[:Flux]    = build_flux(flux_conf, context)
+    context[:Flux]    = _run_flux(flux_conf, context)
     context[:Limiter] = build_limiter(lim_conf, context)
     context[:MOOD]    = build_mood(mood_conf, context)
     context[:Scheme]  = build_scheme(scheme_conf, context)
@@ -239,6 +239,8 @@ function _run_bgk_devices(params::ParamDict, context::Dict, eq, bk, IC, pg, geom
     D = get_D(eq)
     storage = storage_type(context)
     adaptivity === nothing || error("the particle adaptivity is not available on a state split over devices")
+    context[:Flux] isa HyperCloudCore.WallFaces &&
+        error("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet")
     limit === nothing || error("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))")
     nb = HyperCloudCore.num_blocks(bk)
     length(devices) <= nb || error(":PDE_devices names $(length(devices)) devices for $nb blocks")
