@@ -9,6 +9,19 @@ HyperCloudCore treats a boundary through ghost particles: a [`MirrorBC`](@extref
 | `diffuse_wall(θ_w; velocity, accommodation)` (`MirrorBC(DiffuseWall(…))`) | BGK, BGK mixture (species by species: `θ_w` is the thermodynamic wall temperature, species `s` is emitted at `k_B θ_w / m_s`) | velocities out of the wall: the discrete Maxwellian at `θ_w` and the wall velocity, with the density that returns the incident mass flux; velocities into the wall: the mirrored interior values. `accommodation < 1` mixes in the specular reflection |
 | `diffuse_wall(:gas; velocity, accommodation)` | BGK, BGK mixture | the same with the temperature of the gas at the wall point instead of a wall temperature (for a mixture its thermodynamic temperature, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`): a wall that exchanges momentum but, on average, no heat; the surface of a body whose temperature is not prescribed |
 
+**Conservative walls.** `diffuse_wall(θ_w; conservative = true)` makes every pair of an interior particle with a ghost of the wall a wall face of its own (HyperCloudCore's page "Wall Faces"): the ghost's side of the pair is the wall's Maxwellian with the density that returns what the particle sends through *this* pair, and the pair defects of the interior pairs next to the wall are handed back through the wall's emission. A closed vessel then keeps its content. With the ghost states alone it does not: a ghost carries one state, the mirror image across its face with an emission balanced along that face's normal, while the flux through a pair has the pair's own direction and weight, and next to a corner a ghost is also the neighbour of particles on the other face's side, where its state means nothing (on the orifice below 86 % of the scheme's mass rate went through the 4 % of the ghost pairs whose connecting line crosses another face than the ghost's). Measured with `:Grid_volumes => :mls`, which the option needs (the content it conserves is that of the cloud's volumes, and the default Shepard volumes are no quadrature at a wall):
+
+| case | with the ghost states | `conservative = true` |
+|:--|:--|:--|
+| hot-wall tube (below), mass change at 50 / 100 / 200 / 400 particles | 6.97e-3 / 3.60e-3 / 1.89e-3 / 9.8e-4 | −6.9e-5 / −2.1e-5 / −6.4e-6 / −1.9e-6 |
+| the same, temperature at the hot wall (limit about 1.905) | 1.823 / 1.850 / 1.869 / 1.881 | 1.861 / 1.874 / 1.883 / 1.889 |
+| He–Ar orifice (Δx = 1/55, 12² velocities, limiter): helium content, helium left in the chamber (reference 0.979) | −2.07 %, 0.931 | −0.012 %, 0.961 |
+| the same with `:K`, `EPD1` | −1.36 %, 0.935 | −0.005 %, 0.959 |
+| the same without a limiter (`:PAD`) | **+4.18 %**, 0.993 | +0.10 %, 0.963 |
+| single-gas orifice vessel on two clouds that differ by one column of particles | −2.01 % / +2.82 % | −0.013 % / +0.016 % |
+
+The block form gives the standard run. For walls at rest with full accommodation and a temperature of their own (a sliding `velocity` is fine); not yet for `diffuse_wall(:gas)`, moving walls and free bodies, or a state split over devices (`:PDE_devices`). The limiter run of the orifice takes 35 % longer at this resolution, where a quarter of the particles lie next to a wall.
+
 Ghosts behind the corners and edges of a box are reflected in the face whose tag they carry (HyperCloudCore's ghost geometry), so a uniform flow along slip walls survives the corners with an inflow and an outflow exactly. All of them need a shape-based domain (`:Grid_domain => :rectangular`, `:spherical` or `:shape`); the walls of a box are tagged `2d − 1` / `2d` per axis, so `:Grid_bc => Dict(1 => FixedDirichlet(), 2 => slip_wall())` is a tube with an inflow on the left and a wall on the right. `degree` and `bounded` of the underlying `MirrorBC` are keyword arguments of both constructors.
 
 ## Moving walls
