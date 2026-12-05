@@ -173,8 +173,8 @@ end
 # Diffuse (Maxwell) wall for the BGK model
 # -------------------------------------------------------------------------
 """
-    DiffuseWall(temperature; velocity = nothing, accommodation = 1)
-    DiffuseWall(:gas; velocity = nothing, accommodation = 1)
+    DiffuseWall(temperature; velocity = nothing, accommodation = 1, first_order = false)
+    DiffuseWall(:gas; velocity = nothing, accommodation = 1, first_order = false)
 
 Operator of a diffusely reflecting wall at the temperature `θ_w = p / ρ` for the BGK model (`:gas`: at the temperature
 of the gas at the wall, see below), for
@@ -202,25 +202,38 @@ there, that of the interior distribution at the wall point (for a mixture the th
 mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It exchanges momentum with the gas but
 no heat on average: the wall of a body whose temperature is not prescribed (the free bodies of Tiwari, Klar and
 Russo take it from the surrounding gas).
+
+`first_order = true` lets the wall's ghost particles take part at first order (HyperCloudCore's `boundary_order`):
+with the MOOD strategy `EPD1` every pair of an interior particle with a ghost of the wall then runs at first order,
+whatever MOOD decides for the interior. The emitted half of the ghost state jumps against the gas wherever gas and
+wall are not in equilibrium, and the second-order reconstruction of the wall pairs across that jump is the scheme's
+flux through the wall: it is neither bounded nor conservative. A limiter or a strict MOOD criterion hides this by
+lowering the particles next to the wall all the time; with a criterion that leaves them alone (`:K` with a share for
+rough components at boundaries, `:MOOD_relative_wall`) the He–Ar orifice gained 5.5 % of helium until the wall pairs
+were first order. Not for `EPD2`, whose pairs take the lowest order within the stencils of both particles: the whole
+layer within the stencil radius of the wall would be first order.
 """
 struct DiffuseWall{T, V}
     temperature::T                 # NaN: the temperature of the gas at the wall point
     velocity::V
     accommodation::T
+    first_order::Bool
 end
-function DiffuseWall(temperature::Real; velocity = nothing, accommodation::Real = 1)
+DiffuseWall{T, V}(temperature, velocity, accommodation) where {T, V} = DiffuseWall{T, V}(temperature, velocity, accommodation, false)
+function DiffuseWall(temperature::Real; velocity = nothing, accommodation::Real = 1, first_order::Bool = false)
     temperature > 0 || throw(ArgumentError("DiffuseWall: the wall temperature must be positive (`:gas` for the temperature of the gas)"))
     0 <= accommodation <= 1 || throw(ArgumentError("DiffuseWall: the accommodation coefficient must be in [0, 1]"))
     T = float(typeof(temperature))
     vel = velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)
-    return DiffuseWall{T, typeof(vel)}(T(temperature), vel, T(accommodation))
+    return DiffuseWall{T, typeof(vel)}(T(temperature), vel, T(accommodation), first_order)
 end
-function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Real = 1)
+function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Real = 1, first_order::Bool = false)
     temperature === :gas || throw(ArgumentError("DiffuseWall: the temperature is a positive number or `:gas`, got $(repr(temperature))"))
     0 <= accommodation <= 1 || throw(ArgumentError("DiffuseWall: the accommodation coefficient must be in [0, 1]"))
     vel = velocity === nothing ? nothing : SVector{length(velocity), Float64}(velocity...)
-    return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation))
+    return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation), first_order)
 end
+HyperCloudCore.boundary_order(wd::DiffuseWall) = wd.first_order ? 1 : 0
 # Whether the wall takes the temperature of the gas
 @inline _gas_wall(wd::DiffuseWall) = isnan(wd.temperature)
 @inline _slip_velocity(::DiffuseWall{Tw, Nothing}, ::Val{D}, ::Type{T}) where {Tw, D, T} = zero(Space{D, T})
@@ -280,7 +293,7 @@ end
 end
 
 @inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, D, M, T} =
-    DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
+    DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.first_order)
 
 # -------------------------------------------------------------------------
 # Host-side checks before a run
@@ -344,13 +357,14 @@ A reflecting wall (Euler: slip, adiabatic; BGK: specular): `MirrorBC(SlipWall();
 slip_wall(; degree::Int = 1, bounded::Bool = true) = MirrorBC(SlipWall(); degree = degree, bounded = bounded)
 
 """
-    diffuse_wall(temperature; velocity = nothing, accommodation = 1, degree = 1, bounded = true) -> MirrorBC
+    diffuse_wall(temperature; velocity = nothing, accommodation = 1, first_order = false, degree = 1, bounded = true) -> MirrorBC
 
-A diffusely reflecting kinetic wall: `MirrorBC(DiffuseWall(temperature; velocity, accommodation); degree, bounded)`,
-see [`DiffuseWall`](@ref). `diffuse_wall(:gas)` is the wall at the temperature of the gas next to it (the surface of a
-free body).
+A diffusely reflecting kinetic wall:
+`MirrorBC(DiffuseWall(temperature; velocity, accommodation, first_order); degree, bounded)`, see [`DiffuseWall`](@ref).
+`diffuse_wall(:gas)` is the wall at the temperature of the gas next to it (the surface of a free body).
 """
-diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, accommodation::Real = 1, degree::Int = 1, bounded::Bool = true) =
-    MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation); degree = degree, bounded = bounded)
+diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, accommodation::Real = 1, first_order::Bool = false,
+             degree::Int = 1, bounded::Bool = true) =
+    MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation, first_order = first_order); degree = degree, bounded = bounded)
 
 include("blocks.jl")

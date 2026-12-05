@@ -599,4 +599,44 @@ end
             @test maximum(maximum(abs.(u - Um)) for u in sim.u[end]) < 1e-9
         end
     end
+
+    @testset "Diffuse walls whose pairs run at first order (`first_order = true`)" begin
+        w1 = diffuse_wall(1.0; first_order = true)
+        @test HyperCloudCore.boundary_order(w1) == 1 && HyperCloudCore.boundary_order(diffuse_wall(1.0)) == 0
+        @test HyperCloudCore.boundary_order(slip_wall()) == 0 && HyperCloudCore.boundary_order(diffuse_wall(:gas; first_order = true)) == 1
+        @test w1.op.first_order && !DiffuseWall(1.0).first_order && !DiffuseWall(:gas).first_order
+        @test DiffuseWall{Float64, Nothing}(1.0, nothing, 1.0).first_order == false
+        lam = [19.96 1.153; 1.153 17.52]
+        eqm = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
+        @test HyperCloud._species_wall(w1.op, eqm, 10.0).first_order
+        # the stored form of a wall without the option is what it was; with it the option is part of the identity
+        if isdefined(HyperCloud.PDEStudioCore, :param_identity)
+            id = HyperCloud.PDEStudioCore.param_identity
+            @test keys(id(DiffuseWall(1.0))) == (:temperature, :velocity, :accommodation)
+            @test id(w1.op).first_order === true
+        end
+        # an equilibrium gas between such walls stays in equilibrium (standard and block form)
+        for extra in ((), (:PDE_block_width => 8,))
+            sim = run_bgk_simulation(merge(bgk_wall_base(), Dict{Symbol, Any}(:Grid_bc => BCD(1 => w1, 2 => w1), extra...)))
+            @test sim !== nothing
+            sim !== nothing && @test maximum(maximum(abs.(u - SVector(1.0, 0.0, 2.5))) for u in sim.u[end]) < 1e-12
+        end
+        # the hot wall without a limiter: the ghost side of the wall pairs piecewise constant halves the mass the wall
+        # lets through (6.97e-3 → 3.85e-3 at 50 particles, 3.60e-3 → 1.92e-3 at 100)
+        function drift(first_order, Ns)
+            sim = run_bgk_simulation(merge(bgk_wall_base(; Ns, tmax = 0.5), Dict{Symbol, Any}(
+                :Grid_bc => BCD(1 => diffuse_wall(1.0; first_order), 2 => diffuse_wall(2.0; first_order)))))
+            return sim === nothing ? NaN : mass_change(sim)
+        end
+        d0, d1 = drift(false, 50), drift(true, 50)
+        @test 0 < d1 < 0.65 * d0 && d1 < 4.5e-3
+        # with MOOD (EPD1, `:K` with its share at boundaries) the wall pairs are first order whatever the criterion
+        # decides, and the gas is heated as before
+        sim = run_bgk_simulation(merge(bgk_wall_base(; Ns = 50, tmax = 0.2), Dict{Symbol, Any}(
+            :Grid_bc => BCD(1 => diffuse_wall(1.0; first_order = true), 2 => diffuse_wall(2.0; first_order = true)),
+            :MOOD_criterion => :K, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-4, :MOOD_relative_wall => 0.02,
+            :Flux_name => :AlignedRusanov)))
+        @test sim !== nothing
+        sim !== nothing && @test maximum(u -> 2 * (u[3] - 0.5 * u[2]^2 / u[1]) / (5 * u[1]), sim.u[end]) > 1.2
+    end
 end

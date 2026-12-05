@@ -124,8 +124,20 @@ page "MOOD criteria from the literature".
 The parameters are listed in the [configuration reference](../configuration.md) (`:MOOD_relative`,
 `:MOOD_relax`, `:MOOD_flat`, `:MOOD_smooth`, `:MOOD_rough`, `:MOOD_curvature_ratio`). The criterion
 reads nothing of the model but the state, so it applies to the mixture model as well (its components
-are the distributions of all species, the scale that of the particle's largest one); that has not
-been measured yet.
+are the distributions of all species, the scale that of the particle's largest one).
+
+**At diffuse walls.** In front of a diffuse wall almost every component of the distribution is rough (the emitted values jump against the gas, the mirrored ones kink at the wall), and `:K` has no tolerance for rough components: it lowers the wall layer in nearly every stage. On the He–Ar orifice flow of the mixture model (Tiwari, Klar and Russo's Example 5; a jittered cloud of 83 × 55 particles, ``\Delta x = 1/55``, ``12^2`` velocities per species, ARS222, MUSCL2) that left MOOD behind the limiter. The error is the relative ``L^1`` difference of the argon velocity on the centre line from a semi-Lagrangian reference, the content the change of the helium in the closed vessel:
+
+| method | walls | error | helium content |
+|:--|:--|:--|:--|
+| Venkatakrishnan limiter | `diffuse_wall(300.0)` | 20.2 % | −0.95 % |
+| `:K`, `:EPD2` | `diffuse_wall(300.0)` | 36.4 % | −1.87 % |
+| `:K`, `:EPD1` | `diffuse_wall(300.0)` | 31.6 % | −0.21 % |
+| `:K`, `:EPD1`, `:MOOD_relative_wall => 0.02` | `diffuse_wall(300.0)` | 8.4 % | **+5.45 %**, densities 15 % above the initial one |
+| Venkatakrishnan limiter | `diffuse_wall(300.0; first_order = true)` | 23.6 % | −1.39 % |
+| `:K`, `:EPD1`, `:MOOD_relative_wall => 0.02` | `diffuse_wall(300.0; first_order = true)` | 17.5 % | −2.07 % |
+
+Use `:MOOD_criterion => :K`, `:MOOD_strategy => :EPD1` and `:MOOD_relative_wall => 0.02` together with walls built with `first_order = true`: the share alone lets the wall create mass, because the second-order reconstruction of the wall pairs is neither bounded nor conservative (see [Walls and Moving Boundaries](@ref)). `:MOOD_relative_rough` extends the share to the interior; on this flow the run then equals the one with the admissibility check alone (15.7 %, with the argon temperature undershooting to 84 K against the reference's 121 K). The content is the walls' and not MOOD's: the diffuse wall is not conservative on a cloud, first-order wall pairs enlarge its loss, and on a cloud with one column less every method gains 3 to 4 % instead. HyperCloudCore's page "MOOD at Boundaries" lists all runs.
 
 ## Configuration
 
