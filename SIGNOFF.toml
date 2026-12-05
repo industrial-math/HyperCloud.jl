@@ -14,7 +14,6 @@ AI-Generation = "G3"
 Human-Review = "H1"
 Reviewed-by = "blhackslash <dev@blackslash.win>"
 Assisted-by = "Claude Opus 5 (Anthropic), claude-opus-5-5, claude-fable-5-1"
-AI-Review = "A0"
 
 [[annotations]]
 path = "src/**"
@@ -72,7 +71,6 @@ AI-Generation = "G3"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H1"
 Reviewed-by = ["Pascal Jung <dev@blackslash.win>"]
-AI-Review = "A0"
 
 [[commits]]
 commit = "3ea2561"
@@ -80,7 +78,6 @@ AI-Generation = "G2"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H1"
 Reviewed-by = ["Pascal Jung <dev@blackslash.win>"]
-AI-Review = "A0"
 
 [[commits]]
 commit = "8ec6a61"
