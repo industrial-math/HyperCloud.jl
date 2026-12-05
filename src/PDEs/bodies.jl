@@ -98,11 +98,12 @@ HyperCloudCore.wall_traction(::Union{BGKBlocks{D}, MixtureBlocks{D}}, m::SVector
 # for three degrees of freedom).
 @inline _gas_theta(eq::BGKEquation{D, M, T}, U::SVector) where {D, M, T} = _primitives(eq, U)[3]
 @inline function _mixture_temperature(mix::BGKMixture{D, M, T, L}, sm::NTuple{L, SVector{P, T}}) where {D, M, T, L, P}
-    n = zero(T); acc = zero(SVector{P, T})
-    @inbounds for s in 1:L
-        n   += sm[s][1]
-        acc += mix.masses[s] * sm[s]
-    end
-    mom = Space{D, T}(ntuple(d -> acc[1 + d], Val(D)))
-    return T(2) * (acc[P] - T(0.5) * sum(abs2, mom) / acc[1]) / ((T(D) + mix.K) * n * mix.kB)
+    # (no closure over a variable that is assigned more than once: it would be boxed, the result untyped, and the wall's
+    # kernel would not compile for a device)
+    n   = sum(map(first, sm))                             # Σ_s n_s
+    acc = sum(map(*, Tuple(mix.masses), sm))              # (ρ, ρ U, E) of the mixture
+    return T(2) * (acc[P] - T(0.5) * _momentum_sq(acc, Val(D)) / acc[1]) / ((T(D) + mix.K) * n * mix.kB)
 end
+@inline _momentum_sq(m::SVector{P, T}, ::Val{1}) where {P, T} = @inbounds m[2] * m[2]
+@inline _momentum_sq(m::SVector{P, T}, ::Val{2}) where {P, T} = @inbounds m[2] * m[2] + m[3] * m[3]
+@inline _momentum_sq(m::SVector{P, T}, ::Val{3}) where {P, T} = @inbounds m[2] * m[2] + m[3] * m[3] + m[4] * m[4]

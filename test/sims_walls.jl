@@ -458,7 +458,27 @@ end
         mb = MixtureBlocks(mix, Val(8))
         Ym = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HyperCloudCore.num_blocks(mb)]
         @test (@inferred HyperCloudCore.block_stress_moments(mb, Ym, 1, length(Ym), 1)) ≈ mm
-        @test HyperCloud._mixture_temperature(mix, species_moments(mix, fm)) ≈ 1.0 atol = 1e-8
+        @test (@inferred HyperCloud._mixture_temperature(mix, species_moments(mix, fm))) ≈ 1.0 atol = 1e-8
+        # The walls' reductions on blocks run in device kernels: nothing in them may be left to run time. (In 0.8.6 a
+        # boxed variable in the mixture's temperature left the wall temperature untyped, and no diffuse wall of a
+        # mixture on blocks compiled for a GPU. `@inferred` of the reduction alone does not see that, its result is
+        # converted: the allocation does.)
+        wp = wall(n, (0.2, 0.1))
+        reduce_allocs(op, eqb, Yb, wp) = (HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp);
+                                          @allocated HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp))
+        for op in (DiffuseWall(1.0), DiffuseWall(:gas), DiffuseWall(1.0; accommodation = 0.5), DiffuseWall(1.0; velocity = (0.3, 0.0)), SlipWall()),
+            (eqb, Yb) in ((bk, Y), (mb, Ym))
+            @test (@inferred HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp)) isa HyperCloudCore.wall_reduction_type(op, eqb)
+            @test reduce_allocs(op, eqb, Yb, wp) == 0
+        end
+        # (the operators of the standard form: 0.8.6 allocated 36 kB per ghost of a mixture)
+        op_allocs(op, e, g, wp) = (op(e, g, wp, g); @allocated op(e, g, wp, g))
+        for op in (DiffuseWall(1.0), DiffuseWall(:gas), DiffuseWall(1.0; accommodation = 0.5)), (e, g) in ((eq, f), (mix, fm))
+            @test op_allocs(op, e, g, wp) == 0
+        end
+        # (the same for the load's moments, which the stepper gathers in a kernel)
+        moments_allocs(eqb, Yb) = (HyperCloudCore.block_stress_moments(eqb, Yb, 1, length(Yb), 1); @allocated HyperCloudCore.block_stress_moments(eqb, Yb, 1, length(Yb), 1))
+        @test moments_allocs(bk, Y) == 0 && moments_allocs(mb, Ym) == 0
     end
 
     @testset "A diffuse wall at the temperature of the gas (`diffuse_wall(:gas)`)" begin
