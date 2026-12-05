@@ -619,4 +619,134 @@ end
             @test maximum(maximum(abs.(u - Um)) for u in sim.u[end]) < 1e-9
         end
     end
+
+    @testset "Conservative diffuse walls (`conservative = true`): every wall pair a wall face, the content of a closed vessel" begin
+        HCC = HyperCloudCore
+        w1 = diffuse_wall(1.0; conservative = true)
+        @test HCC.closes_wall_pairs(w1) && !HCC.closes_wall_pairs(diffuse_wall(1.0)) && !HCC.closes_wall_pairs(slip_wall())
+        @test w1.op.conservative && !DiffuseWall(1.0).conservative && !DiffuseWall(:gas).conservative
+        @test DiffuseWall{Float64, Nothing}(1.0, nothing, 1.0).conservative == false
+        # the stored form of a wall without the option is what it was; with it the option is part of the identity
+        if isdefined(HyperCloud.PDEStudioCore, :param_identity)
+            id = HyperCloud.PDEStudioCore.param_identity
+            @test keys(id(DiffuseWall(1.0))) == (:temperature, :velocity, :accommodation)
+            @test id(w1.op).conservative === true
+        end
+        # --- the pieces, single gas: half fluxes, the density that closes a pair, the mass
+        nodes, wq = velocity_grid(:uniform, 16, 6.0)
+        eq = BGKEquation(Val(1), nodes, wq, 1.4, ConstantRelaxationTime(1e-2))
+        fw, _ = equilibrium(eq, SVector(1.0, 0.0, 2.5))                       # the wall's Maxwellian (θ = 1)
+        f, _  = equilibrium(eq, SVector(1.3, 0.4, 0.5 * 1.3 * 0.4^2 + 2.5 * 1.3 * 1.6))
+        half = @inferred HCC.wall_half_fluxes(eq, f)
+        @test half[1] > 0 > half[2] && half[1] + half[2] ≈ moments(eq, f)[2]              # (the two halves of the mass flux)
+        @test HCC.wall_half_zero(eq) == zero(half) && HCC.wall_species(eq) == 1
+        @test HCC.wall_mass(eq, f)[1] ≈ 1.3
+        face = HCC.wall_face(w1.op, eq)
+        @test face isa HyperCloud.DiffuseFace{1} && face.half[1] ≈ HCC.wall_half_fluxes(eq, fw)
+        function pair_mass(fi, g, c, dir)                                                # the mass flux of the pair, c ⋅ F*
+            fL, fR = dir[1] > 0 ? (fi, g) : (g, fi)
+            F = RusanovFlux()(Flux{1, 32, Float64}((fL,)), Flux{1, 32, Float64}((fR,)), HCC.flux(eq, fL), HCC.flux(eq, fR), eq)
+            return c[1] * HCC.wall_mass(eq, F[1])[1]
+        end
+        for (c, dir) in ((SVector(0.7), SVector(1.0)), (SVector(-0.4), SVector(-1.0)))
+            g = @inferred HCC.wall_pair_state(face, eq, f, half, c, dir)
+            @test abs(pair_mass(f, g, c, dir)) < 1e-13 && g != f                          # the pair returns what it is sent
+            @test HCC.wall_pair_outflow(face, eq, half, c, dir)[1] ≈ c[1] * (dir[1] > 0 ? half[1] : half[2])
+            e = HCC.wall_pair_emission(face, eq, f, half, c, dir, SVector(0.25))
+            @test e ≈ 0.25 * g
+            # the wall's own gas is returned as it is
+            @test HCC.wall_pair_state(face, eq, fw, HCC.wall_half_fluxes(eq, fw), c, dir) ≈ fw
+        end
+        # (a weight against the sorting direction sends nothing: no exchange, no emission)
+        @test HCC.wall_pair_state(face, eq, f, half, SVector(-0.7), SVector(1.0)) == f
+        @test iszero(HCC.wall_pair_emission(face, eq, f, half, SVector(-0.7), SVector(1.0), SVector(1.0)))
+        @test HCC.wall_pair_outflow(face, eq, half, SVector(-0.7), SVector(1.0))[1] == 0
+        @test_throws ArgumentError HCC.wall_face(DiffuseWall(1.0; accommodation = 0.5, conservative = true), eq)
+        # the block form: the blocks of the same state and the same density
+        bk = BGKBlocks(eq, Val(8))
+        Y  = [State{8, Float64}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(bk)]
+        @test (@inferred HCC.wall_half_fluxes(bk, Y, 1, length(Y), 1)) ≈ half
+        g = HCC.wall_pair_state(face, eq, f, half, SVector(0.7), SVector(1.0))
+        for b in 1:HCC.num_blocks(bk)
+            gb = @inferred HCC.wall_pair_state(face, BlockOf(bk, b), Y[b], half, SVector(0.7), SVector(1.0))
+            @test gb ≈ State{8, Float64}(ntuple(j -> g[(b - 1) * 8 + j], 8))
+        end
+        @test sum(HCC.wall_mass(BlockOf(bk, b), Y[b]) for b in 1:HCC.num_blocks(bk)) ≈ 1.3
+        # the mixture: every species with its own Maxwellian and its own density
+        lam = [19.96 1.153; 1.153 17.52]
+        mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
+        Um  = mixture_state(mix, (1.0, 0.3), (0.2, 0.2), (1.2, 1.2))
+        fm  = HyperCloud._cat(ntuple(s -> first(equilibrium(mix.species[s], SVector{3}(Um[(3s - 2):(3s)]))), 2))
+        hm  = @inferred HCC.wall_half_fluxes(mix, fm)
+        @test length(hm) == 4 && HCC.wall_species(mix) == 2 && HCC.wall_mass(mix, fm) ≈ SVector(1.0, 0.3)
+        fmx = HCC.wall_face(w1.op, mix)
+        @test fmx isa HyperCloud.DiffuseFace{2}
+        gm = @inferred HCC.wall_pair_state(fmx, mix, fm, hm, SVector(0.7), SVector(1.0))
+        Fm = RusanovFlux()(Flux{1, 64, Float64}((fm,)), Flux{1, 64, Float64}((gm,)), HCC.flux(mix, fm), HCC.flux(mix, gm), mix)
+        @test maximum(abs, HCC.wall_mass(mix, Fm[1])) < 1e-13                             # (species by species)
+        mb = MixtureBlocks(mix, Val(8))
+        Ym = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(mb)]
+        @test (@inferred HCC.wall_half_fluxes(mb, Ym, 1, length(Ym), 1)) ≈ hm
+        @test all(b -> HCC.wall_pair_state(fmx, BlockOf(mb, b), Ym[b], hm, SVector(0.7), SVector(1.0)) ≈
+                       State{8, Float64}(ntuple(j -> gm[(b - 1) * 8 + j], 8)), 1:HCC.num_blocks(mb))
+        @test HCC.wall_pair_outflow(fmx, mb, hm, SVector(0.7), SVector(1.0)) == HCC.wall_pair_outflow(fmx, mix, hm, SVector(0.7), SVector(1.0))
+        @test [HCC.wall_block_species(mb, b) for b in 1:HCC.num_blocks(mb)] == [1, 1, 1, 1, 2, 2, 2, 2]
+        # nothing of this may be left to run time: it runs in device kernels (see the note at the load's tests)
+        allocs(f::F, args...) where {F} = (f(args...); @allocated f(args...))
+        c, dir = SVector(0.7), SVector(1.0)
+        @test allocs(HCC.wall_half_fluxes, eq, f) == 0 && allocs(HCC.wall_half_fluxes, mix, fm) == 0
+        @test allocs(HCC.wall_pair_state, face, eq, f, half, c, dir) == 0 && allocs(HCC.wall_pair_state, fmx, mix, fm, hm, c, dir) == 0
+        @test allocs(HCC.wall_pair_state, face, BlockOf(bk, 2), Y[2], half, c, dir) == 0
+        @test allocs(HCC.wall_pair_state, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir) == 0
+        @test allocs(HCC.wall_pair_emission, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir, SVector(0.1, 0.2)) == 0
+        @test allocs(HCC.wall_half_fluxes, mb, Ym, 1, length(Ym), 1) == 0 && allocs(HCC.wall_mass, BlockOf(mb, 6), Ym[6]) == 0
+        @test allocs(HCC.wall_pair_outflow, fmx, mb, hm, c, dir) == 0
+
+        # --- runs. An equilibrium gas between such walls stays in equilibrium (standard and block form)
+        cons(θ) = diffuse_wall(θ; conservative = true)
+        for extra in ((), (:PDE_block_width => 8,))
+            sim = run_bgk_simulation(merge(bgk_wall_base(), Dict{Symbol, Any}(:Grid_bc => BCD(1 => cons(1.0), 2 => cons(1.0)), :Grid_volumes => :mls, extra...)))
+            @test sim !== nothing
+            sim !== nothing && @test maximum(maximum(abs.(u - SVector(1.0, 0.0, 2.5))) for u in sim.u[end]) < 1e-12
+        end
+        # The hot-wall tube (the mass by the trapezoid rule, independent of the cloud's volumes): the mirrored ghosts lose
+        # mass at first order (6.97e-3 / 3.60e-3 at 50 / 100 particles), the wall faces at second (−6.9e-5 / −2.1e-5)
+        function drift(conservative, Ns; extra...)
+            sim = run_bgk_simulation(merge(bgk_wall_base(; Ns, tmax = 0.5), Dict{Symbol, Any}(:Grid_volumes => :mls,
+                :Grid_bc => BCD(1 => diffuse_wall(1.0; conservative), 2 => diffuse_wall(2.0; conservative)), extra...)))
+            return sim === nothing ? (NaN, nothing) : (mass_change(sim), sim)
+        end
+        d0, _ = drift(false, 50)
+        d1, s1 = drift(true, 50)
+        d2, _ = drift(true, 100)
+        @test d0 > 5e-3 && abs(d1) < 1e-4 && abs(d2) < abs(d1) / 3
+        @test maximum(u -> 2 * (u[3] - 0.5 * u[2]^2 / u[1]) / (5 * u[1]), s1.u[end]) > 1.8          # heated next to the hot wall
+        # the block form is the same run
+        db, sb = drift(true, 50; PDE_block_width = 8)
+        @test abs(db - d1) < 1e-10 && maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sb.u[end], s1.u[end])) < 1e-9
+        # with MOOD (partial passes) the wall keeps its mass as well
+        dm, _ = drift(true, 50; MOOD_criterion = :K, MOOD_strategy = :EPD1, MOOD_delta_relax = 1e-4, Flux_name = :AlignedRusanov)
+        @test abs(dm) < 2e-4
+        # A mixture between a cold and a hot conservative wall: the content of every species, with the cloud's volumes,
+        # to round-off (the volumes of a lattice differ only next to the walls, where the closure hands the defects back)
+        U0 = mixture_state(mix, (1.0, 0.3), (0.0, 0.0), (1.0, 1.0))
+        mbase = merge(bgk_wall_base(; tmax = 0.2), Dict{Symbol, Any}(:PDE_name => :bgk_mixture, :PDE_masses => (1.0, 10.0), :PDE_lambda => lam,
+                      :PDE_epsilon => 1e-2, :PDE_Nv => 16, :PDE_vmax => (6.0, 3.0), :IC_uL => Tuple(U0), :IC_uR => Tuple(U0),
+                      :Grid_volumes => :mls, :snapshot_fields => (:volumes,)))
+        delete!(mbase, :PDE_tau); delete!(mbase, :PDE_gamma)
+        content(sim, k, s) = sum(first(sim.stats[:volumes][k][i]) * sim.u[k][i][3s - 2] for i in eachindex(sim.u[k]))
+        change(sim, s) = content(sim, lastindex(sim.t), s) / content(sim, 1, s) - 1
+        ref = run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(:Grid_bc => BCD(1 => diffuse_wall(1.0), 2 => diffuse_wall(2.0)))))
+        @test ref !== nothing && abs(change(ref, 1)) > 1e-3
+        sims = map(((), (:PDE_block_width => 8,))) do extra
+            sim = run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(:Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)), extra...)))
+            @test sim !== nothing
+            @test abs(change(sim, 1)) < 1e-11 && abs(change(sim, 2)) < 1e-11
+            sim
+        end
+        @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sims[2].u[end], sims[1].u[end])) < 1e-9
+        # not on a state split over devices yet
+        @test run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(:Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)), :PDE_block_width => 8,
+                                                                :PDE_devices => 2))) === nothing
+    end
 end
