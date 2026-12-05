@@ -21,7 +21,9 @@ if isdefined(PDEStudioCore, :param_identity)
     # An unset field (`nothing`) is listed as the type `Nothing`: PDEStudioCore refuses `nothing` inside an identity
     # (it is written as the type there, so the two would be one value), and the stored form stays `velocity=Nothing`
     _unset(x) = x === nothing ? Nothing : x
-    PDEStudioCore.param_identity(w::DiffuseWall) =
+    # (`conservative` only when set, so that the stored form of the walls before it stays as it was)
+    PDEStudioCore.param_identity(w::DiffuseWall) = w.conservative ?
+        (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation, conservative = true) :
         (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation)
 
     # The degree and boundedness of a `MirrorBC` are type parameters: listed when they differ from the defaults

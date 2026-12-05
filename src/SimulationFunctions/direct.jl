@@ -55,7 +55,7 @@ function run_direct_simulation(params::ParamDict)::Union{AbstractSimData, Nothin
         adaptivity = build_adaptivity(adapt_conf, context)
         
         # 4. Spatial Schemes
-        context[:Flux]    = build_flux(flux_conf, context)
+        context[:Flux]    = _run_flux(flux_conf, context)
         context[:Limiter] = build_limiter(lim_conf, context)
         context[:MOOD]    = build_mood(mood_conf, context)
         context[:Scheme]  = build_scheme(scheme_conf, context)
