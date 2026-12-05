@@ -124,8 +124,20 @@ page "MOOD criteria from the literature".
 The parameters are listed in the [configuration reference](../configuration.md) (`:MOOD_relative`,
 `:MOOD_relax`, `:MOOD_flat`, `:MOOD_smooth`, `:MOOD_rough`, `:MOOD_curvature_ratio`). The criterion
 reads nothing of the model but the state, so it applies to the mixture model as well (its components
-are the distributions of all species, the scale that of the particle's largest one); that has not
-been measured yet.
+are the distributions of all species, the scale that of the particle's largest one).
+
+**At diffuse walls.** In front of a diffuse wall almost every component of the distribution is rough (the emitted values jump against the gas, the mirrored ones kink at the wall), and `:K` has no tolerance for rough components: it lowers the wall layer in nearly every stage. On the He–Ar orifice flow of the mixture model (Tiwari, Klar and Russo's Example 5; a jittered cloud of 83 × 55 particles, ``\Delta x = 1/55``, ``12^2`` velocities per species, ARS222, MUSCL2, `:Grid_volumes => :mls`) that left MOOD behind the limiter. `:MOOD_relative_wall` is the share of its range a rough component may leave it by next to a boundary. The error is the relative ``L^1`` difference of the argon velocity on the centre line from a semi-Lagrangian reference, the content the change of the helium in the closed vessel:
+
+| method | walls | error | helium content |
+|:--|:--|:--|:--|
+| Venkatakrishnan limiter | `diffuse_wall(300.0)` | 20.2 % | −2.07 % |
+| | `diffuse_wall(300.0; conservative = true)` | 20.3 % | −0.012 % |
+| `:K`, `:EPD1` | `diffuse_wall(300.0)` | 31.6 % | −1.35 % |
+| | `diffuse_wall(300.0; conservative = true)` | 31.3 % | −0.005 % |
+| `:K`, `:EPD1`, `:MOOD_relative_wall => 0.02` | `diffuse_wall(300.0)` | 8.4 % | **+4.16 %** |
+| | `diffuse_wall(300.0; conservative = true)` | **10.6 %** | +0.10 % |
+
+Use `:MOOD_criterion => :K`, `:MOOD_strategy => :EPD1` and `:MOOD_relative_wall => 0.02` together with conservative walls (see [Walls and Moving Boundaries](@ref)): on the ghost states alone the constant lowering of the wall layer is also what limits the wall's mass defect, and the share lets the wall feed the vessel (the hot-wall tube of the walls page gains 7.5e-3 instead of 6.2e-3 with it; between conservative walls it changes nothing, −3e-6 either way). With `:EPD2` the share does not help (36.4 %). Left open: without a limiter the argon temperature undershoots at trace densities next to the wall that faces the vacuum (single particles at a few kelvin where the density is above ``10^{-3} n_0``; the limiter stays within 174 to 310 K there). HyperCloudCore's page "MOOD at Boundaries" lists all runs.
 
 ## Configuration
 

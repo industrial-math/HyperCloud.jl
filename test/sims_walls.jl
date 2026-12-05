@@ -727,6 +727,15 @@ end
         # with MOOD (partial passes) the wall keeps its mass as well
         dm, _ = drift(true, 50; MOOD_criterion = :K, MOOD_strategy = :EPD1, MOOD_delta_relax = 1e-4, Flux_name = :AlignedRusanov)
         @test abs(dm) < 2e-4
+        # MOODk's share for rough components next to a boundary (`:MOOD_relative_wall`) leaves the wall layer alone: on
+        # the mirrored ghosts the wall then lets more mass through (+6.2e-3 → +7.5e-3), between conservative walls it
+        # costs nothing (−3.2e-6 → −3.3e-6)
+        kw = (; MOOD_criterion = :K, MOOD_strategy = :EPD1, MOOD_delta_relax = 1e-4, Flux_name = :AlignedRusanov)
+        dw, _ = drift(true, 50; kw..., MOOD_relative_wall = 0.02)
+        g0, _ = drift(false, 50; kw...)
+        gw, _ = drift(false, 50; kw..., MOOD_relative_wall = 0.02)
+        @test abs(dw) < 2e-5
+        @test g0 > 5e-3 && gw > 1.1 * g0
         # A mixture between a cold and a hot conservative wall: the content of every species, with the cloud's volumes,
         # to round-off (the volumes of a lattice differ only next to the walls, where the closure hands the defects back)
         U0 = mixture_state(mix, (1.0, 0.3), (0.0, 0.0), (1.0, 1.0))
