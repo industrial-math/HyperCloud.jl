@@ -7,7 +7,7 @@ kinetic relaxation approximation, and [`run_bgk_simulation`](@ref) for the discr
 
 ## Pipeline
 
-Both runners follow the same steps, sharing one `context` dictionary (see
+The three runners follow the same steps, sharing one `context` dictionary (see
 [Builder API](builder.md); the numerical builders are HyperCloudCore's
 [config-driven builders](@extref HyperCloudCore Config-Driven-Builders)):
 
@@ -43,7 +43,7 @@ The returned object holds one entry per snapshot: `sim.x[k]` are the positions, 
 the states and `sim.t[k]` the time of snapshot `k`.
 
 !!! warning "Errors are caught"
-    Both runners catch every exception, log it with `@error` (including the backtrace), and
+    All three runners catch every exception, log it with `@error` (including the backtrace), and
     return `nothing`. Always check the result, e.g. `@assert sim !== nothing`, when calling them
     directly.
 

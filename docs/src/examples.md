@@ -38,7 +38,8 @@ string, so the speed is part of the parameter hash). See [Walls and Moving Bound
 The classic Riemann problem for the Euler equations with ``\gamma = 1.4``.
 
 - **Data:** ``(\rho, u, p) = (1, 0, 1)`` for ``x < 0`` and ``(0.125, 0, 0.1)`` for ``x > 0``,
-  given to the IC as conservative states. `SOD_LEFT` and `SOD_RIGHT` hold them.
+  given to the IC as conservative states. The constants `HyperCloud.SOD_LEFT` and
+  `HyperCloud.SOD_RIGHT` (not exported) hold them.
 - **Grid:** 330 jittered particles on ``[-0.5, 0.5]``, fixed Dirichlet on the left and outflow
   on the right, `tmax = 0.2`.
 - **Methods:** the exact solution, first-order `RK2Upwind1`, `RK2MUSCL2_VK` (Venkatakrishnan

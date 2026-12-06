@@ -16,7 +16,7 @@ it is enabled, reports progress, and stores snapshots.
 
 The last step is shortened so the run ends exactly at `tmax`.
 
-If the step collapses (below ``10^{-12}\,t_{max}``, relative, so no time scale is assumed) or is not finite (NaN states or unbounded wave speeds after a
+If the step collapses (to ``\max(10^{-12}, 4\varepsilon)\,t_{max}`` or less, with the machine epsilon ``\varepsilon`` of the run's float type: ``10^{-12}\,t_{max}`` in `Float64`, about ``5\cdot10^{-7}\,t_{max}`` in `Float32`; relative, so no time scale is assumed) or is not finite (NaN states or unbounded wave speeds after a
 blow-up, or an infinite CFL number or fixed step), or a stored intermediate snapshot is not finite, the loop stops
 before `tmax` with a warning that gives the time reached; a non-finite final snapshot (at `tmax`) gives a warning
 too. Each blow-up is reported once. The snapshot check also catches blow-ups the step doesn't see: fixed time steps,

@@ -50,7 +50,7 @@ function my_advection()
     )
 
     return SimulationConfig(shared, methods, [:analytical_solution, :RK2MUSCL2, :RK4MUSCL4];
-                            ref_func_name = :analytical_solution)
+                            reference = :analytical_solution)
 end
 
 @sim my_advection     # run and cache
@@ -65,21 +65,23 @@ Every available key is listed in the [Configuration Reference](configuration.md)
    `name.jl` in one of the `CONFIG_SEARCH_PATHS` folders (see [Execution Macros](macros.md)).
 2. **Run.** `@sim name` builds and runs every active method and caches the results.
 3. **Visualize.** `@plot name` loads the configuration into the PDEStudio GUI.
-4. **Archive.** `@backup name` copies the configuration file into a timestamped `backups` folder.
+4. **Archive.** `@backup name` copies the configuration file, with a timestamp in its name, into the `backups`
+   folder of the first search path.
 
 ## Package layout
 
 | Folder / file | Content |
 |:--------------|:--------|
-| `PDEs/` | Equation definitions (linear advection, Burgers, Euler) and their exact solutions. |
-| `SourceTerms/` | Source terms, currently the kinetic relaxation term. |
+| `PDEs/` | Equation definitions (linear advection, Burgers, Euler, the discrete-velocity BGK model and its mixtures) and their exact solutions. |
+| `SourceTerms/` | Source terms: the kinetic relaxation term and the BGK collision terms. |
 | `ICs/` | Initial conditions: Gaussian pulse, box, sine wave and three Riemann variants. |
+| `BoundaryConditions/` | The wall operators [`SlipWall`](@ref) and [`DiffuseWall`](@ref) (see [Walls and Moving Boundaries](@ref)). |
 | `Builder/` | The physics builders (`build_equation`, `build_kinetic_system`) and the exact references; the numerical builders come from HyperCloudCore (see [Builder API](builder.md)). |
 | `device.jl` | GPU placement and memory limit of the runners ([`storage_for`](@ref), [`set_memory_limit!`](@ref)). |
 | `checkpoint.jl` | Checkpoints of runs for exact restarts after a preemption ([`set_checkpointing!`](@ref), [`Checkpointing`](@ref)). |
 | `inbuilt_methods.jl` | [`create_method`](@ref), [`get_master_method_dict`](@ref), [`generate_relax_params`](@ref). |
-| `SimulationFunctions/` | The pipelines [`run_direct_simulation`](@ref) and [`run_kinetic_simulation`](@ref). |
+| `SimulationFunctions/` | The pipelines [`run_direct_simulation`](@ref), [`run_kinetic_simulation`](@ref) and [`run_bgk_simulation`](@ref). |
 | `time_integration.jl` | The time loop [`solve_equation`](@ref) and snapshot storage. |
 | `Builder/reference.jl` | [`analytical_solution`](@ref) and the [`analytic_closure`](@ref) interface. |
 | `macros.jl` | [`@sim`](@ref), [`@plot`](@ref), [`@backup`](@ref). |
-| `Examples/` | Ready-to-run benchmarks: `euler_1d_sod`, `burgers_kinetic`, `advection_2d`. |
+| `Examples/` | Ready-to-run benchmarks: `euler_1d_sod`, `euler_1d_piston`, `burgers_kinetic`, `bgk_1d_sod`, `advection_2d`. |

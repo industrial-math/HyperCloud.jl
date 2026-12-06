@@ -87,9 +87,11 @@ The backend is chosen from what is loaded in the calling module:
 @backup name
 ```
 
-Copies the file that defines `name` into a `backups` folder next to it, with a timestamp in the
-file name (`name_YYYYMMDD_HHMMSS.jl`). Use it to archive the exact configuration behind a
-result.
+Copies the file that defines `name` into the `backups` folder of the first of the `CONFIG_SEARCH_PATHS`
+below the project root (`configs/backups` with the default settings, wherever the file itself lies), with a
+timestamp in the file name (`name_YYYYMMDD_HHMMSS.jl`). `name` is resolved as in `@sim`: for a function of
+the calling module, the file of its first method is copied. Use it to archive the exact configuration
+behind a result.
 
 ## API
 
