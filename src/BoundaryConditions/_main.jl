@@ -211,7 +211,8 @@ has the pair's own direction and weight: next to a corner a ghost is also the ne
 side, and through such pairs the gas leaks (most of the mass a vessel with corners gains or loses with the ghost
 states). The ghost states still enter the gradients and the stencils of the limiter and of MOOD. Use it with volumes
 that are a quadrature up to the wall, `:Grid_volumes => :mls`: with the default Shepard volumes what is conserved is
-not the mass. For walls at rest with full accommodation and a temperature of their own (a sliding `velocity` is fine).
+not the mass. For walls with full accommodation, at rest or moving (`Moving` pieces, free bodies: the pair is then closed
+in the frame of the wall and carries the flux of its motion), with a temperature of their own or `:gas`.
 """
 struct DiffuseWall{T, V}
     temperature::T                 # NaN: the temperature of the gas at the wall point
@@ -227,11 +228,11 @@ function DiffuseWall(temperature::Real; velocity = nothing, accommodation::Real 
     vel = velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)
     return DiffuseWall{T, typeof(vel)}(T(temperature), vel, T(accommodation), conservative)
 end
-function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Real = 1)
+function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Real = 1, conservative::Bool = false)
     temperature === :gas || throw(ArgumentError("DiffuseWall: the temperature is a positive number or `:gas`, got $(repr(temperature))"))
     0 <= accommodation <= 1 || throw(ArgumentError("DiffuseWall: the accommodation coefficient must be in [0, 1]"))
     vel = velocity === nothing ? nothing : SVector{length(velocity), Float64}(velocity...)
-    return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation))
+    return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation), conservative)
 end
 # Whether the wall takes the temperature of the gas
 @inline _gas_wall(wd::DiffuseWall) = isnan(wd.temperature)
@@ -364,8 +365,8 @@ A diffusely reflecting kinetic wall:
 """
 diffuse_wall(temperature::Real; velocity = nothing, accommodation::Real = 1, conservative::Bool = false, degree::Int = 1, bounded::Bool = true) =
     MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation, conservative = conservative); degree = degree, bounded = bounded)
-diffuse_wall(temperature::Symbol; velocity = nothing, accommodation::Real = 1, degree::Int = 1, bounded::Bool = true) =
-    MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation); degree = degree, bounded = bounded)
+diffuse_wall(temperature::Symbol; velocity = nothing, accommodation::Real = 1, conservative::Bool = false, degree::Int = 1, bounded::Bool = true) =
+    MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation, conservative = conservative); degree = degree, bounded = bounded)
 
 include("blocks.jl")
 include("wall_faces.jl")
