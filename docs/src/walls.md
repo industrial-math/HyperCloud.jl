@@ -20,7 +20,18 @@ HyperCloudCore treats a boundary through ghost particles: a [`MirrorBC`](@extref
 | the same without a limiter (`:PAD`) | **+4.18 %**, 0.993 | +0.10 %, 0.963 |
 | single-gas orifice vessel on two clouds that differ by one column of particles | −2.01 % / +2.82 % | −0.013 % / +0.016 % |
 
-The block form gives the standard run. For walls at rest with full accommodation and a temperature of their own (a sliding `velocity` is fine); not yet for `diffuse_wall(:gas)`, moving walls and free bodies, or a state split over devices (`:PDE_devices`). The limiter run of the orifice takes 35 % longer at this resolution, where a quarter of the particles lie next to a wall.
+The block form gives the standard run. The limiter run of the orifice takes 35 % longer at this resolution, where a quarter of the particles lie next to a wall.
+
+**Moving walls and free bodies.** The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls"). Measured with `:Grid_volumes => :mls`:
+
+| case | with the ghost states | `conservative = true` |
+|:--|:--|:--|
+| a piston closing a tube at 0.2 until the shock is back from the end wall (1-D, no limiter), mass change at 50 / 100 / 200 particles per unit length | −9.2e-3 / −5.0e-3 / −2.6e-3 | +1.3e-3 / +4.3e-4 / +1.9e-4 |
+| the same at 100: a receding piston; a piston at twice the gas temperature; a piston at the temperature of the gas | +4.3e-3; −2.6e-3; −4.5e-3 | +1.1e-3; +7e-5; +4.1e-4 |
+| the free L body in the lid-driven cavity (the configuration below with a single gas, Δx = 1/40, the body's wall `:gas`): mass of the gas at t = 1 / 2 / 3 / 4 / 5 | +0.47 % / +1.10 % / +1.81 % / +2.70 % / +3.73 % | −0.025 % / −0.036 % / −0.19 % / −0.34 % / −0.51 % |
+| the same cavity without the body, t = 1 / 2 | +0.28 % / +0.63 % | −0.028 % / −0.066 % (lattice: 4e-14) |
+
+In 1-D what is left at a moving wall is first order and bounded (an offset of 0.03 spacings in where the wall is for the gas). In the cavity the gain is gone; while the body moves slowly (until t = 2) the content stays within ±0.04 % (the sweep's volumes follow the region in steps), and once it travels a loss of about 0.15 % per unit time is left, a seventh of the rate of the gain before. A fifth of that is the scheme's pair defects in the bulk of the jittered cloud (the cavity without the body, last row); the rest is not attributed (the candidate: the sweep drops the state of a particle the body covers). The free body's path depends on the walls: with the option it is slower, at (0.406, 0.483) at t = 2 and (0.193, 0.728), −0.53 rad, at t = 5, against (0.378, 0.491) and (0.208, 0.828), −0.86 rad, without: the same path about half a time unit later. The run takes a third longer. Not yet: an accommodation below 1, a state split over devices (`:PDE_devices`).
 
 Ghosts behind the corners and edges of a box are reflected in the face whose tag they carry (HyperCloudCore's ghost geometry), so a uniform flow along slip walls survives the corners with an inflow and an outflow exactly. All of them need a shape-based domain (`:Grid_domain => :rectangular`, `:spherical` or `:shape`); the walls of a box are tagged `2d − 1` / `2d` per axis, so `:Grid_bc => Dict(1 => FixedDirichlet(), 2 => slip_wall())` is a tube with an inflow on the left and a wall on the right. `degree` and `bounded` of the underlying `MirrorBC` are keyword arguments of both constructors.
 
@@ -68,6 +79,8 @@ params[:Grid_bc]     = Dict(1 => diffuse_wall(300.0), 2 => diffuse_wall(300.0), 
                             4 => diffuse_wall(300.0; velocity = (1.0, 0.0)),      # the lid
                             5 => diffuse_wall(:gas))                               # the body: at the temperature of the gas
 ```
+
+With these walls the gas of the closed cavity gains mass (1 % by `t = 2` and 3.7 % by `t = 5` at `Δx = 1/40`), and the load on the body inherits it: build every wall with `conservative = true` and set `:Grid_volumes => :mls` (see "Conservative walls" above).
 
 Give the shape as a string, as for a `Moving` piece: the body's parameters are then part of the parameter hash. The run stores the body's state at every snapshot as statistics ([`HyperCloud.BODY_STATISTICS`](@ref): `:body_x`, `:body_y`, `:body_angle`, `:body_vx`, …, `:body_force`, `:body_torque`, `:body_contact`; a second body's as `:body2_x`, …) and the trajectory of every time step in the metadata (`sim.metadata[:bodies]`: `:time`, `:center`, `:angle`, `:velocity`, `:angular_velocity`, `:force`, `:torque`, `:contact_force` per step, with the body's `:mass`, `:inertia` and `:center_of_mass`). A checkpoint holds the trajectory, so a resumed run continues it.
 
