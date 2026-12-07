@@ -27,6 +27,11 @@ end
 
 const _BGKBlockCollision = Union{BGKBlockRelaxation, ExplicitBGKBlockRelaxation}
 
+# The collision term of a block run (see `bgk_sources`), with its parameter arrays on the run's storage
+_gas(bk::BGKBlocks) = bk.eq
+_collision_term(bk::BGKBlocks, ::Val{true}, storage) = BlockSourceTerm(BGKBlockRelaxation(bk); storage = storage)
+_collision_term(bk::BGKBlocks, ::Val{false}, storage) = BlockSourceTerm(ExplicitBGKBlockRelaxation(bk); storage = storage)
+
 # The reduced parameters of a particle: α of the Maxwellian, τ, λ = dt_coeff / τ, and whether the state is physical
 struct BGKBlockParams{P, T}
     alpha::SVector{P, T}

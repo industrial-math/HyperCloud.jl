@@ -179,18 +179,10 @@ end
     return _cat(map(first, parts))
 end
 
-"""
-    bgk_sources(eq::BGKMixture, tableau::IMEXButcherTableau) -> (explicit, implicit)
-
-The source tuples of a mixture run: [`MixtureRelaxation`](@ref) for an IMEX tableau,
-[`ExplicitMixtureRelaxation`](@ref) for an explicit one, none if the mixture is collisionless (every
-`λ_sr = 0`, or `ε = κ = Inf`).
-"""
-function bgk_sources(eq::BGKMixture, tableau::IMEXButcherTableau)
-    _is_collisionless(eq) && return (), ()
-    all(iszero, tableau.a) || return (), (MixtureRelaxation(eq),)
-    return (ExplicitMixtureRelaxation(eq),), ()
-end
+# The collision term of a mixture run (see `bgk_sources`): the mixture has no zero relaxation time to refuse
+_is_zero_relaxation(::BGKMixture) = false
+_collision_term(eq::BGKMixture, ::Val{true}, storage) = MixtureRelaxation(eq)
+_collision_term(eq::BGKMixture, ::Val{false}, storage) = ExplicitMixtureRelaxation(eq)
 
 # =========================================================================
 # INITIAL CONDITIONS

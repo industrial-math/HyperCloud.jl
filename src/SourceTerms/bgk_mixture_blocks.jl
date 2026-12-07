@@ -28,6 +28,11 @@ end
 
 const _MixtureBlockCollision = Union{MixtureBlockRelaxation, ExplicitMixtureBlockRelaxation}
 
+# The collision term of a block run of the mixture (see `bgk_sources`)
+_gas(mb::MixtureBlocks) = mb.mix
+_collision_term(mb::MixtureBlocks, ::Val{true}, storage) = BlockSourceTerm(MixtureBlockRelaxation(mb); storage = storage)
+_collision_term(mb::MixtureBlocks, ::Val{false}, storage) = BlockSourceTerm(ExplicitMixtureBlockRelaxation(mb); storage = storage)
+
 # The reduced parameters of a particle: α of M_sr at index (s − 1) L + r, the rates ν_sr / ε_sr, and the flag
 struct MixtureBlockParams{L2, P, T}
     alpha::SVector{L2, SVector{P, T}}

@@ -269,7 +269,7 @@ end
         @test (@test_logs (:error, r"Error during Direct") match_mode = :any run_sim(p_lin)) === nothing
         # the collision's parameter arrays follow the storage; a memory limit reserves the block stepper and the state
         bk8 = BGKBlocks(BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-2)), Val(8))
-        @test parent(HC._block_sources(bk8, IMEX_ARS222_Tableau(Float64), Array)[1].params) isa Vector
+        @test parent(last(HC.bgk_sources(bk8, IMEX_ARS222_Tableau(Float64); storage = Array))[1].params) isa Vector
         try
             set_memory_limit!(64 * 2^20; tolerance = 0.1)
             sim_m = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:PDE_block_width => 8)))

@@ -729,6 +729,11 @@ end
         @test HC.bgk_sources(eq, RK2_SSP_Tableau(Float64)) == ((ExplicitBGKRelaxation(eq),), ())
         eq_free = BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(Inf))
         @test HC.bgk_sources(eq_free, IMEX_ARS222_Tableau(Float64)) == ((), ())
+        # ... the same for the block form: block sources (`BlockSourceTerm`), their parameters on `storage`
+        bk = BGKBlocks(eq, Val(8))
+        @test only(last(HC.bgk_sources(bk, IMEX_ARS222_Tableau(Float64)))).term == BGKBlockRelaxation(bk)
+        @test only(first(HC.bgk_sources(bk, RK2_SSP_Tableau(Float64)))).term == ExplicitBGKBlockRelaxation(bk)
+        @test HC.bgk_sources(BGKBlocks(eq_free, Val(8)), IMEX_ARS222_Tableau(Float64)) == ((), ())
 
         # τ = 0: the implicit collision is the projection onto the equilibrium (it was Inf / Inf = NaN);
         # the explicit form cannot divide by τ = 0, and τ < 0 is rejected at construction.
@@ -742,6 +747,7 @@ end
             @test all(isfinite, f0) && f0 ≈ MfT
             @test HC.bgk_sources(eq0, IMEX_ARS222_Tableau(T)) == ((), (BGKRelaxation(eq0),))
             @test_throws ArgumentError HC.bgk_sources(eq0, RK2_SSP_Tableau(T))
+            @test_throws ArgumentError HC.bgk_sources(BGKBlocks(eq0, Val(8)), RK2_SSP_Tableau(T))
             eqμ0 = BGKEquation(Val(1), nodesT, wT, 1.4, ViscosityRelaxationTime(0.0, 0.5))
             @test_throws ArgumentError HC.bgk_sources(eqμ0, RK2_SSP_Tableau(T))
         end
@@ -978,6 +984,10 @@ end
         none = BGKMixture(Val(1), (1.0, 10.0), zeros(2, 2), ((nodes1, w1), (nodes2, w2)))
         @test HC.bgk_sources(none, IMEX_ARS222_Tableau(Float64)) == ((), ())
         @test HC.bgk_sources(free, IMEX_ARS222_Tableau(Float64)) == ((), (MixtureRelaxation(free),))
+        mb = MixtureBlocks(mix, Val(8))
+        @test only(last(HC.bgk_sources(mb, IMEX_ARS222_Tableau(Float64)))).term == MixtureBlockRelaxation(mb)
+        @test only(first(HC.bgk_sources(mb, RK2_SSP_Tableau(Float64)))).term == ExplicitMixtureBlockRelaxation(mb)
+        @test HC.bgk_sources(MixtureBlocks(none, Val(8)), IMEX_ARS222_Tableau(Float64)) == ((), ())
         # a non-physical state is left alone
         bad = State{56, Float64}(ntuple(k -> k <= 32 ? -f[k] : f[k], 56))
         @test HC.implicit_solve(imp, bad, Δ, 1, pg, 0.0) == bad
