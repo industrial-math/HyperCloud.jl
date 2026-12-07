@@ -1,4 +1,4 @@
-export EquationRepresentation, NCRepresentation, Conservative, analytical_solution
+export EquationRepresentation, Conservative, analytical_solution
 
 """
     EquationRepresentation
@@ -6,17 +6,13 @@ export EquationRepresentation, NCRepresentation, Conservative, analytical_soluti
 Abstract base type for categorizing the mathematical formulation of a PDE system.
 
 # Subtypes
-- `Conservative`: Concrete type indicating the system evaluates standard conservative fluxes and eigenvalues.
-- `NCRepresentation`: Abstract type for non-conservative evaluations (e.g., primitive or Lagrangian representations).
+- `Conservative`: the conservative form, the only one implemented.
 """
 abstract type EquationRepresentation end
-abstract type NCRepresentation <: EquationRepresentation end
 struct Conservative <: EquationRepresentation end
 
 # --- Representation Parsing ---
-# Only the conservative form is implemented. `NCRepresentation` is the extension point for non-conservative
-# (e.g. primitive or Lagrangian) forms, but no such representation exists yet, so `:primitive` and
-# `:lagrangian` are rejected like any other unknown name.
+# Only the conservative form is implemented: `:primitive`, `:lagrangian` and any other name are rejected.
 function parse_representation(pde_conf::Dict)
     rep_sym = get(pde_conf, :representation, :conservative)::Symbol
     return _parse_representation(Val(rep_sym), pde_conf)

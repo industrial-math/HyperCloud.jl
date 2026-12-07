@@ -39,9 +39,7 @@ end
 
 Equations carry a representation tag, a subtype of `EquationRepresentation`, and methods such as
 `flux` and `max_eigenvalue` dispatch on it. `Conservative` is the conservative form and the only
-one implemented. `NCRepresentation` is the abstract type reserved for non-conservative (e.g.
-primitive) forms; no concrete subtype exists yet, so `parse_representation` accepts only
-`:representation => :conservative` and raises an `ArgumentError` for `:primitive`, `:lagrangian`
+one implemented, so `parse_representation` accepts only `:representation => :conservative` and raises an `ArgumentError` for `:primitive`, `:lagrangian`
 or any other name.
 
 ## Exact solutions
