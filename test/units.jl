@@ -340,7 +340,10 @@ end
         @test last(create_method(:RK2, :MUSCL, 2; sim_func_name = :custom))[:sim_func_name] === :custom
 
         d = last(create_method(:RK2, :Upwind, 1; Scheme_upwind_alg_nd = "Classic", MOOD_delta_relax = 1e-4))
-        @test d[:Scheme_upwind_alg_nd] === :Classic   # strings are converted to Symbols
+        @test d[:Scheme_upwind_alg_nd] === :Classic   # strings that are names are converted to Symbols
+        # any other string stays one: a shape as code (`:Grid_shape`), which the conversion turned into a Symbol
+        d2 = last(create_method(:RK2, :MUSCL, 2; Grid_shape = "Ball((T(0), T(0)), T(1))", Limiter_name = "VK"))
+        @test d2[:Grid_shape] == "Ball((T(0), T(0)), T(1))" && d2[:Limiter_name] === :VK
         @test d[:MOOD_delta_relax] == 1e-4
         @test d[:Time_stepper] === :RK2
         @test d[:Scheme_order] == 1
@@ -484,6 +487,14 @@ end
 # -------------------------------------------------------------------------
 # 6. KINETIC RELAXATION
 # -------------------------------------------------------------------------
+@testset "HyperCloudCore's signed_distance is not hidden" begin
+    # (the Riemann initial condition defined a function of this name in HyperCloud, which hid the export of the shapes)
+    @test HyperCloud.signed_distance === HyperCloudCore.signed_distance
+    @test signed_distance(Ball((0.0, 0.0), 1.0), SVector(0.5, 0.0)) ≈ -0.5
+    ic = Riemann(State{1, Float64}(1.0), State{1, Float64}(0.0), Space{1, Float64}(0.5), Space{1, Float64}(1.0))
+    @test ic(SVector(0.4)) == SVector(1.0) && ic(SVector(0.5)) == SVector(0.0)
+end
+
 @testset "Kinetic relaxation" begin
     @testset "Kin2Macro" begin
         km = HC.Kin2Macro([1, 3, 6])
@@ -507,6 +518,10 @@ end
         # `:indices` as a tuple, as every other key (was a `Vector{Int}` type assertion)
         _, st_t = build_kinetic_system(Dict{Symbol, Any}(:velocities => vels, :epsilon => ε, :indices => Tuple(idx)), ctx)
         @test st_t.km == st.km
+        # edges that do not fit the components and the velocities (a list of another length was a bare BoundsError)
+        for bad in (idx[1:end-1], vcat(idx, last(idx) + 1), idx .+ 1, reverse(idx))
+            @test_throws ArgumentError build_kinetic_system(Dict{Symbol, Any}(:velocities => vels, :epsilon => ε, :indices => bad), ctx)
+        end
 
         pg, _ = test_grid(ntuple(_ -> 0.0, D), ntuple(_ -> 1.0, D), ntuple(_ -> 8, D); M = NK)
         ic = Gauss(State{1, Float64}(0.8), Space{D, Float64}(ntuple(_ -> 0.5, D)), 0.3)
@@ -581,6 +596,10 @@ end
             @test HC.max_eigenvalue(eq, zero(State{M, Float64}), 1) ≈ 5 * 5 / 6   # outermost midpoint node
         end
         @test_throws ArgumentError BGKEquation(Val(1), nodes, w, 4.0, ConstantRelaxationTime(1.0))
+        # γ ≤ 1 (γ = 1 gave K = Inf and γ = NaN in the equation, γ < 1 the message "too large")
+        for γ in (1.0, 0.9, NaN)
+            @test_throws "BGK needs 1 < γ" BGKEquation(Val(1), nodes, w, γ, ConstantRelaxationTime(1.0))
+        end
         eqc = BGKEquation(Val(2), nodes, w, 2.0, ConstantRelaxationTime(1.0); center = (1.0, 0.0))
         @test eqc.max_speed ≈ [1 + 5 * 5 / 6, 5 * 5 / 6]
         v, wk = velocity_node(eqc, 8)                                 # node (2, 2) of the 6×6 grid
@@ -1008,6 +1027,24 @@ end
         @test HC._check_wall_op(SlipWall(), mix, 1) === nothing
         @test_throws ArgumentError HC._check_wall_op(DiffuseWall(1e-4), mix, 1)                 # too cold for He's grid
         @test_throws ArgumentError HC._check_wall_op(DiffuseWall(1.5; velocity = (0.0, 0.0)), mix, 1)
+        # (also a wall at the gas temperature, which returned before the check: a MethodError inside the ghost kernel)
+        @test_throws ArgumentError HC._check_wall_op(DiffuseWall(:gas; velocity = (0.0, 0.0)), mix, 1)
+        @test HC._check_wall_op(DiffuseWall(:gas; velocity = (0.0,)), mix, 1) === nothing
+        # the specular reflection flips the node index: refused on node sets that are not symmetric about the grid's
+        # centre (the constructors take any nodes); a fully diffuse wall reflects nothing and is accepted
+        skew  = SVector{6, Float64}(-3.0, -2.0, -1.0, 0.5, 1.5, 2.5)
+        eqs   = BGKEquation(Val(1), skew, SVector{6, Float64}(fill(1.0, 6)), 3.0, ConstantRelaxationTime(1.0))
+        mixs  = BGKMixture(Val(1), (1.0, 10.0), lam, ((nodes1, w1), (skew, SVector{6, Float64}(fill(1.0, 6)))); epsilon = 1e-2)
+        @test_throws "symmetric" HC._check_wall_op(SlipWall(), eqs, 1)
+        @test_throws "symmetric" HC._check_wall_op(SlipWall(), mixs, 1)
+        @test_throws "symmetric" HC._check_wall_op(DiffuseWall(:gas; accommodation = 0.5), eqs, 1)
+        @test_throws "symmetric" HC._check_wall_op(DiffuseWall(:gas; accommodation = 0.5), mixs, 1)
+        @test HC._check_wall_op(DiffuseWall(:gas), eqs, 1) === nothing
+        @test HC._check_wall_op(DiffuseWall(1.5; accommodation = 0.5), mix, 1) === nothing
+        for T in (Float32, Float64), kind in (:uniform, :gauss_hermite)      # (the grids of `velocity_grid` are symmetric)
+            nd, wt = velocity_grid(kind, 12, T(5))
+            @test HC._check_wall_op(SlipWall(), BGKEquation(Val(1), nd, wt, 3.0, ConstantRelaxationTime(one(T))), 1) === nothing
+        end
     end
 
     @testset "build_equation(:bgk_mixture)" begin

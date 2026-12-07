@@ -72,7 +72,7 @@ function run_direct_simulation(params::ParamDict)::Union{AbstractSimData, Nothin
         # 7. Time Settings
         is_cfl = haskey(time_conf, :CFL)
         dt = is_cfl ? T(time_conf[:CFL]) : T(time_conf[:dt])
-        tmax = T(get(time_conf, :tmax, params[:tmax]))
+        tmax = T(_tmax(time_conf, params))
         
         # 8. Execution
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
@@ -92,6 +92,7 @@ function run_direct_simulation(params::ParamDict)::Union{AbstractSimData, Nothin
         return sim_data
 
     catch e
+        e isa InterruptException && rethrow()             # Ctrl-C ends the session's work, it is not a failed run
         @error "Error during Direct Simulation!" exception=(e, catch_backtrace())
         return nothing
     end

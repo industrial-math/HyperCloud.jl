@@ -365,7 +365,7 @@ The primary simulation orchestrator governing the main time-stepping loop.
   resumed run, `:final_particle_count` (numbers), `:particle_count` (the particles stored per snapshot) and every name
   of `snapshot_fields` (one value per particle and snapshot, aligned with `sim.x[k]`).
 
-The loop stops early with a warning that gives the time reached if the time step collapses (below `1e-12 tmax`)
+The loop stops early with a warning that gives the time reached if the time step collapses (below `max(1e-12, 4 eps(T)) tmax`)
 or is not finite, or if a stored snapshot is not finite (a blown-up state; this also covers fixed time steps
 and equations with constant wave speeds, whose step never collapses). Every stored snapshot is checked,
 the final one included. The last stored state is the one at that time, and the snapshots that were not
@@ -535,9 +535,11 @@ end
 # The block-major state on the host (a view of a host array, a copy of a device array)
 _host_blocks(bs::BlockState) = host_view(parent(bs.data), bs.nb * bs.N[])
 
-# A test hook: the time loop throws an `InterruptException` right after the step with this number (counted over all
-# attempts of a resumed run), before that step's snapshot and checkpoint, as a run that is killed there (0: never)
+# A test hook: the time loop throws right after the step with this number (counted over all attempts of a resumed run),
+# before that step's snapshot and checkpoint, as a run that is killed there (0: never). What it throws: an error the
+# runners catch (they return `nothing`, as for a failed run) unless a test sets an `InterruptException`, which they pass on.
 const _INTERRUPT_AT_STEP = Ref(0)
+const _INTERRUPT_EXCEPTION = Ref{Exception}(ErrorException("the run was killed (test hook _INTERRUPT_AT_STEP)"))
 
 # The time loop itself: `step!(t, dt)` advances, `cfl_step()` is the CFL step, `save!(k, t)` stores snapshot `k` and
 # returns the stored states, `state_finite()` says whether the current state is finite. Returns `(k_step, elapsed)`.
@@ -605,10 +607,14 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
 
         t += dt_val
         k_step += 1
-        k_step == _INTERRUPT_AT_STEP[] && throw(InterruptException())      # (tests: killed before the snapshot and checkpoint)
+        k_step == _INTERRUPT_AT_STEP[] && throw(_INTERRUPT_EXCEPTION[])    # (tests: killed before the snapshot and checkpoint)
 
         blown_up = false
-        while snap_counter <= snapshots && t >= t_snap[snap_counter]
+        # (a snapshot time counts as reached up to round-off of the summed steps: within a thousandth of the step, and
+        # the resolution of the time. Without it a run with a fixed step that divides the snapshot interval stored a
+        # snapshot one step late whenever the sum fell an ulp short: 8 steps of 0.1 are 0.7999999999999999)
+        snap_tol = max(4 * eps(T) * tmax_val, dt_val / 1000)
+        while snap_counter <= snapshots && t >= t_snap[snap_counter] - snap_tol
             state = save!(snap_counter, t)
             blown_up, growth_warned = _check_snapshot(state, t, tmax_val, k_step, u0_scale, growth_warned)
             snap_counter += 1

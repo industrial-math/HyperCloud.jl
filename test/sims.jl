@@ -94,6 +94,50 @@
         end
     end
 
+    @testset "Snapshot times of a fixed step: reached up to round-off ($T)" for (T, dt) in ((Float64, 0.1), (Float32, 0.01f0))
+        # the summed time of a step that divides the snapshot interval falls short of a snapshot time by round-off (8 steps
+        # of 0.1 are 0.7999999999999999; 100 steps of 0.01f0 are 0.99999934): the snapshot was stored one step late (no
+        # snapshot at 0.8 and the final time twice in Float64, every snapshot a step late in Float32)
+        p = merge(linear_1d_gauss(20; tmax = 1.0), UPWIND1, Dict{Symbol, Any}(:PDE_velocities => ((0.1,),), :snapshots => 10,
+                                                                               :Time_dt => dt, :T => T, :Weight_range => 2.5))
+        delete!(p, :Time_CFL)
+        sim = run_direct_simulation(p)
+        @test sim !== nothing
+        sim === nothing || @test maximum(abs.(sim.t .- (0:0.1:1))) < (T === Float64 ? 1e-12 : 1e-5)
+    end
+
+    @testset "The runners: the final time from either key, the block keys, an interrupt" begin
+        # `:Time_tmax` alone (the plain `:tmax` was looked up although the namespaced key overrides it: a KeyError)
+        p = merge(linear_1d_gauss(20; tmax = 0.1), UPWIND1)
+        only_ns = merge(p, Dict{Symbol, Any}(:Time_tmax => 0.05))
+        sim = run_direct_simulation(only_ns)
+        @test sim !== nothing && sim.t[end] ≈ 0.05                      # (the namespaced key wins)
+        delete!(only_ns, :tmax)
+        sim = run_direct_simulation(only_ns)
+        @test sim !== nothing && sim.t[end] ≈ 0.05
+        @test HC._tmax(Dict{Symbol, Any}(), Dict{Symbol, Any}(:tmax => 2)) == 2
+        @test_throws ArgumentError HC._tmax(Dict{Symbol, Any}(), Dict{Symbol, Any}())
+        # the keys of the block form are refused by the kinetic runner as by the direct one (they were ignored)
+        vels, idx = generate_relax_params(2.0, 1, 1)
+        kin = merge(burgers_1d_gauss(40; tmax = 0.01), last(create_method(:ARS222, :MUSCL, 2)),
+                    Dict{Symbol, Any}(:Kinetic_velocities => vels, :Kinetic_indices => idx, :Kinetic_epsilon => 1e-6))
+        for (key, val) in ((:PDE_block_width, 8), (:PDE_devices, (0,)), (:PDE_blocks_per_launch, 2))
+            bad = @test_logs (:error, r"Kinetic Simulation") match_mode = :any run_kinetic_simulation(merge(kin, Dict{Symbol, Any}(key => val)))
+            @test bad === nothing
+        end
+        # Ctrl-C is not a failed run: the runners pass an InterruptException on (it ended only the current run of a sweep)
+        old = HC._INTERRUPT_EXCEPTION[]
+        try
+            # (step 1: the kinetic run here takes a single step, 0.4 Δx / 2 = tmax)
+            HC._INTERRUPT_AT_STEP[], HC._INTERRUPT_EXCEPTION[] = 1, InterruptException()
+            @test_throws InterruptException run_direct_simulation(p)
+            @test_throws InterruptException run_kinetic_simulation(kin)
+            @test_throws InterruptException run_bgk_simulation(bgk_wave_params(16; tau = 1e-2, stepper = :ARS222, order = 2))
+        finally
+            HC._INTERRUPT_AT_STEP[], HC._INTERRUPT_EXCEPTION[] = 0, old
+        end
+    end
+
     @testset "Early stop is reported, snapshots = 0 is rejected" begin
         # Sod with MUSCL2 and no limiter at CFL 4 blows up in the first step: the loop stops with a warning
         # (instead of silently), records no NaN time and the runner still returns the data up to that point.

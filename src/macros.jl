@@ -12,7 +12,8 @@ const CONFIG_ROOT_OVERWRITE = Ref{String}("")
     _launch_and_display_plotter(mod::Module)
 
 Internal helper function to check backends in the calling module, configure 
-Bonito (if loaded), and trigger the main plot display. Returns `true` if successful.
+Bonito (if loaded), and trigger the main plot display. Returns the figure, or `nothing` if the calling
+module has no plotter loaded.
 """
 function _launch_and_display_plotter(mod::Module)
     if isdefined(mod, :launch_plotter) && isdefined(mod, :set_sim_config!)
