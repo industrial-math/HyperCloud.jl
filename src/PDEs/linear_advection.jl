@@ -44,8 +44,8 @@ end
     return eq.max_eigs[d]
 end
 
-# API implementation returning the strict M x M matrix
-@inline velocity(eq::LinearAdvection, U::State, d::Int) = eq.vel[d]
+# The signed speed of scalar advection (the upwind schemes, WENO, UpwindFlux; systems need none)
+@inline wave_speed(eq::LinearAdvection{D, 1}, U::State, d::Int) where {D} = eq.vel[d][1, 1]
 
 # Moving grids (scalar systems only: the transport velocity is unambiguous)
 @inline fluid_velocity(eq::LinearAdvection{D, 1, T}, U::State) where {D, T} = Space{D, T}(ntuple(d -> eq.vel[d][1, 1], Val(D)))

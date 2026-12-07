@@ -179,7 +179,8 @@ is in these units (times a length with the default scaling).
     p > zero(T) || return T(NaN)
     return -rho * (log(p / (eq.gamma - one(T))) - eq.gamma * log(rho))
 end
-HyperCloudCore.has_entropy(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+HyperCloudCore.has_specific_entropy(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
+HyperCloudCore.has_entropy_density(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
 
 """
     shock_sensor(eq::EulerEquation, U, G) -> (div_u, grad_p)

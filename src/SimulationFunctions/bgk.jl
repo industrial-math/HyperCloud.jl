@@ -111,22 +111,11 @@ _scheme_conf(::_BlockForm, params::ParamDict) = _block_scheme_conf(params)
 _build_grid(run::_DeviceRun, grid_conf::Dict, context::Dict) =
     run.storage !== Array ? with_backend(() -> build_run_grid(grid_conf, context), PolyesterBackend()) : build_run_grid(grid_conf, context)
 
-# The context of the standard stepper for one block, which carries the options of the block stepper (the volume
-# estimator of a moving grid, the MOOD substeps, …): no sources (the block stepper has them) and no memory limit (a
-# limit reserves the block stepper and the block state: the inner stepper alone, reserved for one block, failed at the
-# first step)
-function _block_context(context::Dict, bk)
-    inner = copy(context)
-    inner[:Equation] = BlockOf(bk, 1)
-    _set_sources!(inner, ((), ()))
-    delete!(inner, :MemoryLimit)
-    return inner
-end
-
 function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict, pg, IC, adaptivity)
     bk = run.bk
-    inner = build_run_timestepper(_block_context(context, bk); time_conf = conf.Time)
-    method = BlockTimeStepper(bk, inner, _flat(run.sources); blocks_per_launch = _blocks_per_launch(conf.PDE))
+    # (HyperCloudCore's builder takes the options of the standard stepper; a memory limit reserves the block stepper and
+    # the block state below)
+    method = build_block_timestepper(context, _flat(run.sources); time_conf = conf.Time, blocks_per_launch = _blocks_per_launch(conf.PDE))
     bs = BlockState(bk, pg; storage = context[:Storage])
     if haskey(context, :MemoryLimit)
         rkw = (; limit = context[:MemoryLimit]::Integer)
@@ -159,15 +148,14 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
     parts = map(zip(devices, ranges)) do (dev, r)
         activate = _device_activator(dev, storage)
         activate === nothing || activate()
-        part = _block_context(context, bk)
+        part = copy(context)                       # (every part its own grid and scheme)
         pg_d = storage === Array ? deepcopy(pg_host) : HyperCloudCore.device_grid(storage, pg_host)
         part[:Grid] = pg_d
         # a scheme per part, built on its device: the scheme's caches (the MLS and slot weights) are device arrays, and
         # the one built before the split lives on the default device (every other part's kernels read it there)
         part[:Scheme] = build_scheme(scheme_conf, part)
-        inner = build_run_timestepper(part; time_conf = conf.Time)
         sources = bgk_sources(bk, context[:Tableau]; storage = storage)
-        ts = BlockTimeStepper(bk, inner, _flat(sources); blocks_per_launch = bpl, blocks = r)
+        ts = build_block_timestepper(part, _flat(sources); time_conf = conf.Time, blocks_per_launch = bpl, blocks = r)
         bs = BlockState(bk, pg_d; storage = storage, blocks = r)
         set_initial_conditions!(bs, bk, pg_d, IC)
         BlockPart(pg_d, ts, bs; activate = activate)

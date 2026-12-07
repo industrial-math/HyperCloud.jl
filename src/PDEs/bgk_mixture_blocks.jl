@@ -65,30 +65,11 @@ end
 @inline HyperCloudCore.block_flux(mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T} =
     Flux{D, W, T}(ntuple(@inline(d -> _block_speeds(mb, b, d) .* U), Val(D)))
 @inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks, U::State, d::Int, b::Int) = @inbounds mb.mix.max_speed[d]
-# (the node speeds as the block's constants, see the BGK blocks)
-HyperCloudCore.block_data(mb::MixtureBlocks{D, W, T}, b::Int) where {D, W, T} =
-    SVector{D, State{W, T}}(ntuple(d -> _block_speeds(mb, b, d), Val(D)))
-@inline HyperCloudCore.block_flux(mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, v::SVector{D, State{W, T}}) where {D, W, T} =
-    Flux{D, W, T}(ntuple(@inline(d -> (@inbounds v[d]) .* U), Val(D)))
+# (the node speeds as the block's transport speeds, see the BGK blocks)
+@inline HyperCloudCore.block_transport_speeds(mb::MixtureBlocks, d::Int, b::Int) = _block_speeds(mb, b, d)
 
-@inline function (::RusanovFlux)(f_L::Flux{D, W, T}, f_R::Flux{D, W, T}, F_L::Flux{D, W, T}, F_R::Flux{D, W, T},
-                                 w::BlockOf{D, W, T, <:MixtureBlocks}) where {D, W, T}
-    return Flux{D, W, T}(ntuple(Val(D)) do d
-        @inline
-        v = _speeds(w.data, w.eq, w.b, d)
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v) .* (f_R[d] - f_L[d]))
-    end)
-end
-
-# The diagonal transport matrix of a block and the one-component UpwindFlux (see the BGK blocks)
-@inline function HyperCloudCore.block_velocity(mb::MixtureBlocks{D, W, T}, U::State, d::Int, b::Int) where {D, W, T}
-    v = _block_speeds(mb, b, d)
-    return SMatrix{W, W, T}(ntuple(i -> (i - 1) % W == (i - 1) ÷ W ? v[(i - 1) % W + 1] : zero(T), Val(W * W)))
-end
-@inline (::UpwindFlux)(f_L::Flux{D, 1, T}, f_R::Flux{D, 1, T}, F_L::Flux{D, 1, T}, F_R::Flux{D, 1, T},
-                       w::BlockOf{D, 1, T, <:MixtureBlocks}) where {D, T} = RusanovFlux()(f_L, f_R, F_L, F_R, w)
-@inline (::UpwindFlux)(f_L::Flux{D, 1, T}, f_R::Flux{D, 1, T}, F_L::Flux{D, 1, T}, F_R::Flux{D, 1, T},
-                       a::ALEFrame{D, 1, T, <:BlockOf{D, 1, T, <:MixtureBlocks}}) where {D, T} = RusanovFlux()(f_L, f_R, F_L, F_R, a)
+# The node speed of a block of one velocity (see the BGK blocks)
+@inline HyperCloudCore.block_wave_speed(mb::MixtureBlocks{D, 1}, U::State, d::Int, b::Int) where {D} = _block_speeds(mb, b, d)[1]
 
 # Number moments of species `s` (the `moments` of its BGKEquation, summed in the same order) from the block-major array;
 # `blocks`: the velocities whose `f` lies in those blocks (global block indices) only (the additive form)
@@ -193,15 +174,6 @@ HyperCloudCore.admissible_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D
         ok &= n > zero(T) && θ > zero(T)
     end
     return ok
-end
-
-@inline function (::RusanovFlux)(f_L::Flux{D, W, T}, f_R::Flux{D, W, T}, F_L::Flux{D, W, T}, F_R::Flux{D, W, T},
-                                 a::ALEFrame{D, W, T, <:BlockOf{D, W, T, <:MixtureBlocks}}) where {D, W, T}
-    return Flux{D, W, T}(ntuple(Val(D)) do d
-        @inline
-        v = _speeds(a.eq.data, a.eq.eq, a.eq.b, d)
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v .- a.w[d]) .* (f_R[d] - f_L[d]))
-    end)
 end
 
 # The PAD of MOOD across the blocks: every species with finite moments, positive density and temperature

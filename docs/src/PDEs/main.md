@@ -13,8 +13,8 @@ HyperCloudCore's [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE
 |:---------|:---------|:--------|
 | `flux(eq, U)` | yes | `Flux{D, M, T}`: the physical flux ``F_d(U)`` for every direction `d`. |
 | `max_eigenvalue(eq, U, d)` | yes | Largest absolute wave speed in direction `d` (used for the CFL step and Rusanov flux). |
-| `prim2cons(eq, V)`, `cons2prim(eq, U)` | yes | Conversion between primitive and conservative variables (identity for scalar laws). |
-| `velocity(eq, U, d)` | upwind schemes, WENO, `UpwindFlux` | Flux Jacobian ``\partial F_d / \partial U`` as an `M × M` static matrix. |
+| `prim2cons(eq, V)`, `cons2prim(eq, U)` | optional | Conversion between primitive and conservative variables (default: the identity, right for scalar laws). |
+| `wave_speed(eq, U, d)` | upwind schemes, WENO, `UpwindFlux` (scalar equations) | The signed characteristic speed ``\partial F_d / \partial U`` of a scalar equation (`M = 1`). |
 | `fluid_velocity(eq, U)` | Lagrangian grid movers | Velocity the particles move with, a `Space{D, T}`. |
 | `is_admissible(eq, U)` | optional | Physical admissibility for MOOD (default: all components finite). |
 | `nonadvective_rate(eq, U, G)`, `state_scale(eq, U)` | optional | What the equation does to a state besides transporting it, and the scale of each component: the tolerance of the `MOODu3` criterion (defaults: zero, `abs.(U)`). |

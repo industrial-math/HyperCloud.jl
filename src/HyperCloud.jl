@@ -5,7 +5,7 @@ using Reexport
 @reexport using PDEStudioCore
 @reexport using HyperCloudCore
 
-import HyperCloudCore: flux, max_eigenvalue, is_admissible, prim2cons, cons2prim, velocity, fluid_velocity, implicit_solve, evaluate_source
+import HyperCloudCore: flux, max_eigenvalue, is_admissible, prim2cons, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
 
 using StaticArrays
 using LinearAlgebra

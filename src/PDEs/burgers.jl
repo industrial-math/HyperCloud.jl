@@ -19,8 +19,8 @@ end
     return abs(u[1])
 end
 
-# Returns the localized Jacobian (u) as a strict 1x1 SMatrix
-@inline velocity(eq::BurgersEquation, u::State{1, T}, d::Int) where {T} = SMatrix{1, 1, T, 1}(u[1])
+# The signed characteristic speed f'(u) = u (the upwind schemes, WENO, UpwindFlux)
+@inline wave_speed(eq::BurgersEquation, u::State{1}, d::Int) = u[1]
 
 # Moving grids: transport velocity (u in every direction) and exact relative wave speed
 @inline fluid_velocity(eq::BurgersEquation{D, T}, u::State{1, T}) where {D, T} = Space{D, T}(ntuple(_ -> u[1], Val(D)))

@@ -122,8 +122,8 @@ end
 Kinetic equations whose particle state is a distribution sampled at discrete velocities, with the diagonal
 transport `∂_t f_k + v_k·∇f_k = …` ([`BGKEquation`](@ref), [`BGKMixture`](@ref)). A subtype provides the
 velocity of every state component along an axis (`_component_speeds(eq, Val(d))`), `moments`,
-`is_admissible`, `fluid_velocity` and `max_eigenvalue`; the flux, the per-velocity Rusanov fluxes (static and
-in the moving frames) are shared.
+`is_admissible`, `fluid_velocity` and `max_eigenvalue`; the flux and HyperCloudCore's `transport_speeds` (the
+per-velocity upwind dissipation of its numerical fluxes, static and in the moving frames) are shared.
 """
 abstract type DiscreteVelocityEquation{D, M, T} <: HyperbolicPDE{D, M, T} end
 
@@ -473,45 +473,31 @@ standard form.
 """
 @inline HyperCloudCore.entropy_density(eq::BGKEquation{D, M, T}, f::State{M, T}) where {D, M, T} =
     HyperCloudCore.entropy_density(euler_limit(eq), moments(eq, f))
-HyperCloudCore.has_entropy(::BGKEquation) = true
+HyperCloudCore.has_specific_entropy(::BGKEquation) = true
+HyperCloudCore.has_entropy_density(::BGKEquation) = true
 "`(div u, Σ_d |∂_d p| / p)` of the moments of the distribution `f` with the gradient `G` (see the method of `EulerEquation`)."
 @inline HyperCloudCore.shock_sensor(eq::BGKEquation{D, M, T}, f::State{M, T}, G) where {D, M, T} =
     HyperCloudCore.shock_sensor(euler_limit(eq), moments(eq, f), ntuple(d -> moments(eq, @inbounds(G[d])), Val(D)))
 HyperCloudCore.has_shock_sensor(::BGKEquation) = true
 
-# The transport is diagonal, so the Rusanov flux of every velocity is its exact upwind flux: dissipation
-# |v_{k,d}| per component, not the largest node speed for all of them (which smears the slow velocities and
-# dominates the error near equilibrium). `UpwindFlux` and `AlignedRusanovFlux` fall back to this method.
-@inline function (::RusanovFlux)(f_L::Flux{D, M, T}, f_R::Flux{D, M, T}, F_L::Flux{D, M, T}, F_R::Flux{D, M, T},
-                                 eq::DiscreteVelocityEquation{D, M, T}) where {D, M, T}
-    return _per_axis(eq) do v, d
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v) .* (f_R[d] - f_L[d]))
+# The transport is linear and diagonal: HyperCloudCore's `transport_speeds` hook (the velocities of all components along
+# `d`). With it Core's `RusanovFlux` (and `UpwindFlux`, `AlignedRusanovFlux`) is the exact upwind flux of every velocity,
+# dissipation |v_{k,d}| per component instead of the largest node speed for all of them (which smears the slow velocities
+# and dominates the error near equilibrium); in the moving frames the relative |v_{k,d} − w_d| (`ALEFrame`: the particle's
+# velocity, `LagrangianFrame`: `w(U) = α u(U)` of the mean interface state; the generic frame dissipated every velocity
+# with the largest relative speed, v_max + |w| ≈ 7 on the Sod, which smeared the contact on Lagrangian particles: width
+# 0.135 against 0.036 on the static cloud at N = 800 with EPD2, study/bgk-lagrangian-contact of the simulations); and the
+# shifted wave speed bound of the frames, `max_eigenvalue(eq, U, d, shift)`, is the exact largest relative node speed.
+@inline HyperCloudCore.transport_speeds(eq::DiscreteVelocityEquation, d::Int) = _speeds_along(eq, d)
+@generated function _speeds_along(eq::DiscreteVelocityEquation{D}, d::Int) where {D}
+    ex = :(_component_speeds(eq, Val($D)))
+    for dd in (D - 1):-1:1
+        ex = :(d == $dd ? _component_speeds(eq, Val($dd)) : $ex)
     end
+    return Expr(:block, Expr(:meta, :inline), ex)
 end
 
-# On a moving grid the scheme sees the equation in a frame: `ALEFrame` (the particle's velocity `w`) or `LagrangianFrame`
-# (`w(U) = α u(U)`, the conservative form). The generic Rusanov of a frame dissipated every velocity with the largest
-# relative speed (v_max + |w| ≈ 7 on the Sod), which smeared the contact on Lagrangian particles (width 0.135 against
-# 0.036 on the static cloud at N = 800 with EPD2, study/bgk-lagrangian-contact of the simulations); the per-velocity
-# upwind dissipation of the frame is |v_k,d − w_d|. `UpwindFlux` and `AlignedRusanovFlux` fall back to these too.
-@inline function (::RusanovFlux)(f_L::Flux{D, M, T}, f_R::Flux{D, M, T}, F_L::Flux{D, M, T}, F_R::Flux{D, M, T},
-                                 a::ALEFrame{D, M, T, <:DiscreteVelocityEquation}) where {D, M, T}
-    return _per_axis(a.eq) do v, d
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v .- a.w[d]) .* (f_R[d] - f_L[d]))
-    end
-end
-@inline function (::RusanovFlux)(f_L::Flux{D, M, T}, f_R::Flux{D, M, T}, F_L::Flux{D, M, T}, F_R::Flux{D, M, T},
-                                 fr::LagrangianFrame{D, M, T, <:DiscreteVelocityEquation}) where {D, M, T}
-    return _per_axis(fr.eq) do v, d
-        w_d = HyperCloudCore.frame_velocity(fr, T(0.5) * (f_L[d] + f_R[d]))[d]
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v .- w_d) .* (f_R[d] - f_L[d]))
-    end
-end
-
-# The largest relative node speed along `d` in a frame moving at `shift` (the frames' `max_eigenvalue`; the default bound
-# v_max + |shift| over-estimated it)
-@inline max_eigenvalue(eq::BGKEquation{D, M, T}, U::State{M, T}, d::Int, shift::Real) where {D, M, T} =
-    _max_relative_speed(eq, d, T(shift))
+# The largest relative node speed along `d` in a frame moving at `shift` (the block forms' bound over all velocities)
 @inline _max_relative_speed(eq::BGKEquation{D, M, T}, d::Int, shift::T) where {D, M, T} =
     @inbounds max(abs(eq.center[d] + eq.nodes[1] - shift), abs(eq.center[d] + eq.nodes[end] - shift))
 
