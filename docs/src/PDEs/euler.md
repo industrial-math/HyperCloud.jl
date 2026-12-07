@@ -24,8 +24,7 @@ given as conservative variables.
   is its inverse and floors density and pressure at ``10^{-9}``.
 - **Flux.** Defined for the `Conservative` representation.
 - **Wave speed.** `max_eigenvalue` returns ``|u_d| + c`` with ``c = \sqrt{\gamma p / \rho}``, using
-  a ``10^{-9}`` floor on density and pressure. For `Conservative` it expects conservative
-  variables; for an `NCRepresentation` it expects primitive variables.
+  a ``10^{-9}`` floor on density and pressure, from conservative variables.
 
 - **Admissibility.** [`is_admissible`](@ref) accepts finite conservative states with positive
   density and pressure. MOOD flags every candidate that fails it, whatever its criterion says
