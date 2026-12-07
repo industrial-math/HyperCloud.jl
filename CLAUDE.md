@@ -19,8 +19,8 @@ julia -t auto --project=test/gpu test/gpu/runtests.jl                # device ch
 julia -t auto --project=test/gpu benchmark/runners.jl                # CPU vs GPU runner benchmark
 ```
 
-`test/runtests.jl` runs its test groups (`units`, `sims-bgk`, `sweep-a`, `sweep-b`, `sims`, `examples`, files
-in `test/`) in parallel child processes with the same julia flags and environment;
+`test/runtests.jl` runs its test groups (`walls-conservative`, `sims-bgk`, `walls`, `sims`, `examples`, `sweep-a`,
+`sweep-b`, `units`: files in `test/`, longest first) in parallel child processes with the same julia flags and environment;
 `HYPERCLOUD_TEST_GROUP=<group>` runs one group in the current process, `HYPERCLOUD_TEST_JOBS=1` all of them one
 after the other. The suite is dominated by compilation (each method is a new type combination of the stepper).
 
