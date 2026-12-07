@@ -156,7 +156,6 @@ See HyperCloudCore's [Numerical Flux Functions](@extref HyperCloudCore Numerical
 | `:CFL` | CFL number; the step is recomputed every iteration. It is not a classical Courant number, see [what the CFL number means on a point cloud](@extref HyperCloudCore What-the-CFL-number-means-on-a-point-cloud). |
 | `:dt` | Fixed time step, used when `:CFL` is absent. |
 | `:tmax` | Optional override of the global `:tmax`. |
-| `:reset_orders_per_stage` | `true` restores the maximum order before every stage (default `false`: orders lowered by MOOD stay lowered for the step). |
 | `:full_search_per_stage` | `true` rebuilds the neighbour lists at every stage of a moving grid (default `false`). |
 | `:mood_substeps` | `true` (default, HyperCloudCore ≥ 0.7.7): with an explicit SSP tableau MOOD checks the forward Euler substeps `Y + (Δt/C) K` of the canonical Shu–Osher form instead of the stage values, so the admissibility of every substep carries over to every stage and the result (also for `:RK4SSP`, whose final update reuses earlier substeps). `false` checks the stage values. |
 

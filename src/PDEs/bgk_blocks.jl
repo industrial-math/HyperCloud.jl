@@ -44,37 +44,15 @@ end
     Flux{D, W, T}(ntuple(@inline(d -> _block_speeds(bk, b, d) .* U), Val(D)))
 @inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks, U::State, d::Int, b::Int) = @inbounds bk.eq.max_speed[d]
 
-# The node speeds of a block are its constants (HyperCloudCore's `block_data`): the stepper tabulates them once and the flux
-# pass reads them from that table; computed in the kernel, the run-time index into the node tables copied the whole
-# equation to local memory in every GPU thread. `_speeds` takes the tabulated ones, or computes them (`nothing`: the other
-# passes)
-HyperCloudCore.block_data(bk::BGKBlocks{D, W, T}, b::Int) where {D, W, T} =
-    SVector{D, State{W, T}}(ntuple(d -> _block_speeds(bk, b, d), Val(D)))
-@inline HyperCloudCore.block_flux(bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, v::SVector{D, State{W, T}}) where {D, W, T} =
-    Flux{D, W, T}(ntuple(@inline(d -> (@inbounds v[d]) .* U), Val(D)))
-@inline _speeds(::Nothing, eq, b::Int, d::Int) = _block_speeds(eq, b, d)
-@inline _speeds(v::SVector, eq, b::Int, d::Int) = @inbounds v[d]
+# The node speeds of a block are its transport speeds (HyperCloudCore's `block_transport_speeds`): Core's numerical fluxes
+# dissipate every velocity of the block with its own speed (also through UpwindFlux, AlignedRusanovFlux and in the ALE
+# frame), and the stepper tabulates them once for the flux pass, which reads them from that table (computed in the
+# kernel, the run-time index into the node tables copied the whole equation to local memory in every GPU thread)
+@inline HyperCloudCore.block_transport_speeds(bk::BGKBlocks, d::Int, b::Int) = _block_speeds(bk, b, d)
 
-# The per-velocity upwind flux of a block (UpwindFlux and AlignedRusanovFlux fall back to RusanovFlux)
-@inline function (::RusanovFlux)(f_L::Flux{D, W, T}, f_R::Flux{D, W, T}, F_L::Flux{D, W, T}, F_R::Flux{D, W, T},
-                                 w::BlockOf{D, W, T, <:BGKBlocks}) where {D, W, T}
-    return Flux{D, W, T}(ntuple(Val(D)) do d
-        @inline
-        v = _speeds(w.data, w.eq, w.b, d)
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v) .* (f_R[d] - f_L[d]))
-    end)
-end
-
-# The transport matrix of a block, diagonal in the node speeds (the velocity-based schemes and fluxes); for one
-# component per block `UpwindFlux` took HyperCloudCore's scalar Murman–Roe path and failed on the missing velocity
-@inline function HyperCloudCore.block_velocity(bk::BGKBlocks{D, W, T}, U::State, d::Int, b::Int) where {D, W, T}
-    v = _block_speeds(bk, b, d)
-    return SMatrix{W, W, T}(ntuple(i -> (i - 1) % W == (i - 1) ÷ W ? v[(i - 1) % W + 1] : zero(T), Val(W * W)))
-end
-@inline (::UpwindFlux)(f_L::Flux{D, 1, T}, f_R::Flux{D, 1, T}, F_L::Flux{D, 1, T}, F_R::Flux{D, 1, T},
-                       w::BlockOf{D, 1, T, <:BGKBlocks}) where {D, T} = RusanovFlux()(f_L, f_R, F_L, F_R, w)
-@inline (::UpwindFlux)(f_L::Flux{D, 1, T}, f_R::Flux{D, 1, T}, F_L::Flux{D, 1, T}, F_R::Flux{D, 1, T},
-                       a::ALEFrame{D, 1, T, <:BlockOf{D, 1, T, <:BGKBlocks}}) where {D, T} = RusanovFlux()(f_L, f_R, F_L, F_R, a)
+# The node speed of a block of one velocity (the speed-based schemes: Upwind, WENO; the numerical fluxes take the
+# speeds from `block_transport_speeds`)
+@inline HyperCloudCore.block_wave_speed(bk::BGKBlocks{D, 1}, U::State, d::Int, b::Int) where {D} = _block_speeds(bk, b, d)[1]
 
 """
     block_moments(bk::BGKBlocks, Y, N, nb, p[, blocks::UnitRange]) -> State{D + 2}
@@ -140,16 +118,6 @@ end
 # over-estimated it)
 @inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
     _max_relative_speed(bk.eq, d, T(shift))
-
-# The per-velocity upwind dissipation of a block in the moving frame, |v_k − w_d|
-@inline function (::RusanovFlux)(f_L::Flux{D, W, T}, f_R::Flux{D, W, T}, F_L::Flux{D, W, T}, F_R::Flux{D, W, T},
-                                 a::ALEFrame{D, W, T, <:BlockOf{D, W, T, <:BGKBlocks}}) where {D, W, T}
-    return Flux{D, W, T}(ntuple(Val(D)) do d
-        @inline
-        v = _speeds(a.eq.data, a.eq.eq, a.eq.b, d)
-        T(0.5) * (F_L[d] + F_R[d] - abs.(v .- a.w[d]) .* (f_R[d] - f_L[d]))
-    end)
-end
 
 # The PAD of MOOD across the blocks: positive density and temperature of the moments (the per-block check of the
 # pipeline covers finiteness; individual f_k may dip below zero, as for the single state)

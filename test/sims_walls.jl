@@ -632,141 +632,124 @@ end
             @test keys(id(DiffuseWall(1.0))) == (:temperature, :velocity, :accommodation)
             @test id(w1.op).conservative === true
         end
-        # --- the pieces, single gas: half fluxes, the density that closes a pair, the mass
+        # --- the pieces, single gas: the emission, the mass, and the closure HyperCloudCore makes of them with the run's
+        #     flux (the ghost side of a pair with the density that returns what the particle sends)
         nodes, wq = velocity_grid(:uniform, 16, 6.0)
         eq = BGKEquation(Val(1), nodes, wq, 1.4, ConstantRelaxationTime(1e-2))
         fw, _ = equilibrium(eq, SVector(1.0, 0.0, 2.5))                       # the wall's Maxwellian (θ = 1)
         f, _  = equilibrium(eq, SVector(1.3, 0.4, 0.5 * 1.3 * 0.4^2 + 2.5 * 1.3 * 1.6))
-        half = @inferred HCC.wall_half_fluxes(eq, f)
-        @test half[1] > 0 > half[2] && half[1] + half[2] ≈ moments(eq, f)[2]              # (the two halves of the mass flux)
-        @test half[3] > 0 && half[4] > 0 && half[3] + half[4] ≈ 1.3                       # (and of the density)
-        @test HCC.wall_half_zero(eq) == zero(half) && HCC.wall_species(eq) == 1
-        @test HCC.wall_mass(eq, f)[1] ≈ 1.3
+        @test HCC.wall_species(eq) == 1 && HCC.wall_mass(eq, f)[1] ≈ 1.3
         face = HCC.wall_face(w1.op, eq)
-        @test face isa HyperCloud.DiffuseFace{1} && face.half[1] ≈ HCC.wall_half_fluxes(eq, fw)[SVector(1, 2)]
-        function pair_mass(fi, g, c, dir)                                                # the mass flux of the pair, c ⋅ F*
+        @test face isa HyperCloud.DiffuseFace{1}
+        E = @inferred HCC.wall_emission(face, eq, nothing)
+        @test E ≈ fw                                                                     # (unit density)
+        # the half mass fluxes the closure takes from the flux: the two halves of the mass flux of the state
+        half = HCC._halves(RusanovFlux(), eq, eq, f, Val(1))
+        @test half[1] > 0 > half[2] && half[1] + half[2] ≈ moments(eq, f)[2]
+        function pair_mass(fi, g, c, dir; e = eq)                                         # the mass flux of the pair, c ⋅ F*
             fL, fR = dir[1] > 0 ? (fi, g) : (g, fi)
-            F = RusanovFlux()(Flux{1, 32, Float64}((fL,)), Flux{1, 32, Float64}((fR,)), HCC.flux(eq, fL), HCC.flux(eq, fR), eq)
+            F = RusanovFlux()(Flux{1, 32, Float64}((fL,)), Flux{1, 32, Float64}((fR,)), HCC.flux(e, fL), HCC.flux(e, fR), e)
             return c[1] * HCC.wall_mass(eq, F[1])[1]
         end
         for (c, dir) in ((SVector(0.7), SVector(1.0)), (SVector(-0.4), SVector(-1.0)))
-            g = @inferred HCC.wall_pair_state(face, eq, f, half, c, dir)
-            @test abs(pair_mass(f, g, c, dir)) < 1e-13 && g != f                          # the pair returns what it is sent
-            @test HCC.wall_pair_outflow(face, eq, half, c, dir)[1] ≈ c[1] * (dir[1] > 0 ? half[1] : half[2])
-            e = HCC.wall_pair_emission(face, eq, f, half, c, dir, SVector(0.25))
-            @test e ≈ 0.25 * g
-            # the wall's own gas is returned as it is
-            @test HCC.wall_pair_state(face, eq, fw, HCC.wall_half_fluxes(eq, fw), c, dir) ≈ fw
+            g, λ, a = HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, c, dir)
+            @test abs(pair_mass(f, g, c, dir)) < 1e-13 && g ≈ λ[1] * fw                 # the pair returns what it is sent
+            @test a[1] ≈ c[1] * (dir[1] > 0 ? half[1] : half[2])
+            @test HCC._wall_pair_ghost(RusanovFlux(), eq, face, fw, c, dir)[1] ≈ fw     # the wall's own gas is returned as it is
         end
-        # (a weight against the sorting direction sends nothing: no exchange, no emission)
-        @test HCC.wall_pair_state(face, eq, f, half, SVector(-0.7), SVector(1.0)) == f
-        @test iszero(HCC.wall_pair_emission(face, eq, f, half, SVector(-0.7), SVector(1.0), SVector(1.0)))
-        @test HCC.wall_pair_outflow(face, eq, half, SVector(-0.7), SVector(1.0))[1] == 0
+        # (a weight against the sorting direction sends nothing: no exchange)
+        g, λ, a = HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, SVector(-0.7), SVector(1.0))
+        @test g == f && iszero(λ) && iszero(a)
         @test_throws ArgumentError HCC.wall_face(DiffuseWall(1.0; accommodation = 0.5, conservative = true), eq)
-        # the block form: the blocks of the same state and the same density
+        # the block form: the blocks of the same emission and mass
         bk = BGKBlocks(eq, Val(8))
         Y  = [State{8, Float64}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(bk)]
-        @test (@inferred HCC.wall_half_fluxes(bk, Y, 1, length(Y), 1)) ≈ half
-        g = HCC.wall_pair_state(face, eq, f, half, SVector(0.7), SVector(1.0))
-        for b in 1:HCC.num_blocks(bk)
-            gb = @inferred HCC.wall_pair_state(face, BlockOf(bk, b), Y[b], half, SVector(0.7), SVector(1.0))
-            @test gb ≈ State{8, Float64}(ntuple(j -> g[(b - 1) * 8 + j], 8))
-        end
+        @test all(b -> (@inferred HCC.wall_emission(face, BlockOf(bk, b), nothing)) ≈ State{8, Float64}(ntuple(j -> fw[(b - 1) * 8 + j], 8)), 1:4)
         @test sum(HCC.wall_mass(BlockOf(bk, b), Y[b]) for b in 1:HCC.num_blocks(bk)) ≈ 1.3
+        @test sum(HCC._halves(RusanovFlux(), BlockOf(bk, b), BlockOf(bk, b), Y[b], Val(1)) for b in 1:4) ≈ half
         # the mixture: every species with its own Maxwellian and its own density
         lam = [19.96 1.153; 1.153 17.52]
         mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
         Um  = mixture_state(mix, (1.0, 0.3), (0.2, 0.2), (1.2, 1.2))
         fm  = HyperCloud._cat(ntuple(s -> first(equilibrium(mix.species[s], SVector{3}(Um[(3s - 2):(3s)]))), 2))
-        hm  = @inferred HCC.wall_half_fluxes(mix, fm)
-        @test length(hm) == 8 && HCC.wall_species(mix) == 2 && HCC.wall_mass(mix, fm) ≈ SVector(1.0, 0.3)
+        @test HCC.wall_species(mix) == 2 && HCC.wall_mass(mix, fm) ≈ SVector(1.0, 0.3)
+        @test HCC.wall_scale(mix, fm, SVector(2.0, 3.0)) ≈ HyperCloud._cat((2 * fm[SVector{32}(1:32)], 3 * fm[SVector{32}(33:64)]))
         fmx = HCC.wall_face(w1.op, mix)
-        @test fmx isa HyperCloud.DiffuseFace{2}
-        gm = @inferred HCC.wall_pair_state(fmx, mix, fm, hm, SVector(0.7), SVector(1.0))
+        @test fmx isa HyperCloud.DiffuseFace{2} && HCC.wall_mass(mix, HCC.wall_emission(fmx, mix, nothing)) ≈ SVector(1.0, 1.0)
+        gm, λm, _ = HCC._wall_pair_ghost(RusanovFlux(), mix, fmx, fm, SVector(0.7), SVector(1.0))
         Fm = RusanovFlux()(Flux{1, 64, Float64}((fm,)), Flux{1, 64, Float64}((gm,)), HCC.flux(mix, fm), HCC.flux(mix, gm), mix)
-        @test maximum(abs, HCC.wall_mass(mix, Fm[1])) < 1e-13                             # (species by species)
+        @test maximum(abs, HCC.wall_mass(mix, Fm[1])) < 1e-13 && all(>(0), λm)           # (species by species)
         mb = MixtureBlocks(mix, Val(8))
-        Ym = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(mb)]
-        @test (@inferred HCC.wall_half_fluxes(mb, Ym, 1, length(Ym), 1)) ≈ hm
-        @test all(b -> HCC.wall_pair_state(fmx, BlockOf(mb, b), Ym[b], hm, SVector(0.7), SVector(1.0)) ≈
-                       State{8, Float64}(ntuple(j -> gm[(b - 1) * 8 + j], 8)), 1:HCC.num_blocks(mb))
-        @test HCC.wall_pair_outflow(fmx, mb, hm, SVector(0.7), SVector(1.0)) == HCC.wall_pair_outflow(fmx, mix, hm, SVector(0.7), SVector(1.0))
+        Em = HCC.wall_emission(fmx, mix, nothing)
+        @test all(b -> HCC.wall_emission(fmx, BlockOf(mb, b), nothing) ≈ State{8, Float64}(ntuple(j -> Em[(b - 1) * 8 + j], 8)), 1:HCC.num_blocks(mb))
         @test [HCC.wall_block_species(mb, b) for b in 1:HCC.num_blocks(mb)] == [1, 1, 1, 1, 2, 2, 2, 2]
         # nothing of this may be left to run time: it runs in device kernels (see the note at the load's tests)
         allocs(f::F, args...) where {F} = (f(args...); @allocated f(args...))
-        c, dir = SVector(0.7), SVector(1.0)
-        @test allocs(HCC.wall_half_fluxes, eq, f) == 0 && allocs(HCC.wall_half_fluxes, mix, fm) == 0
-        @test allocs(HCC.wall_pair_state, face, eq, f, half, c, dir) == 0 && allocs(HCC.wall_pair_state, fmx, mix, fm, hm, c, dir) == 0
-        @test allocs(HCC.wall_pair_state, face, BlockOf(bk, 2), Y[2], half, c, dir) == 0
-        @test allocs(HCC.wall_pair_state, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir) == 0
-        @test allocs(HCC.wall_pair_emission, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir, SVector(0.1, 0.2)) == 0
-        @test allocs(HCC.wall_half_fluxes, mb, Ym, 1, length(Ym), 1) == 0 && allocs(HCC.wall_mass, BlockOf(mb, 6), Ym[6]) == 0
-        @test allocs(HCC.wall_pair_outflow, fmx, mb, hm, c, dir) == 0
+        @test allocs(HCC.wall_emission, face, eq, nothing) == 0 && allocs(HCC.wall_emission, fmx, mix, nothing) == 0
+        @test allocs(HCC.wall_emission, face, BlockOf(bk, 2), nothing) == 0 && allocs(HCC.wall_emission, fmx, BlockOf(mb, 6), nothing) == 0
+        @test allocs(HCC.wall_mass, mix, fm) == 0 && allocs(HCC.wall_mass, BlockOf(mb, 6), State{8, Float64}(ntuple(j -> fm[40 + j], 8))) == 0
+        @test allocs(HCC.wall_scale, mix, fm, SVector(2.0, 3.0)) == 0
 
         # --- a wall that moves, and a wall at the temperature of the gas: the Maxwellian per particle, the pair closed in
         #     the frame of the wall
         gasw = DiffuseWall(:gas; conservative = true)
         @test HCC.wall_face_local(gasw) && !HCC.wall_face_local(w1.op) && HCC.closes_wall_pairs(diffuse_wall(:gas; conservative = true))
-        @test !HCC.wall_local_zero(eq).ok && !HCC.wall_local_zero(mix).ok && HCC.wall_local_zero(bk) === HCC.wall_local_zero(eq)
-        # the density of the two halves of a pair: the particle's for the velocities that leave it, the ghost side's for the others
-        function pair_density(fi, g, dir)
+        # the flux relative to the wall: per velocity the upwind flux of v − w
+        function frame_mass(fi, g, c, dir, wv)
             n = 0.0
             for k in 1:16
                 v, wk = HyperCloud.velocity_node(eq, k)
-                n += wk * ((dir[1] > 0) == (v[1] >= 0) ? fi[k] : g[k])
+                u = v[1] - wv[1]
+                n += wk * u * ((dir[1] > 0) == (u >= 0) ? fi[k] : g[k])
             end
-            return n
+            return c[1] * n
         end
         for wv in (SVector(-0.3), SVector(0.25))
-            loc = @inferred HCC.wall_local_face(face, eq, f, half, wv)
+            loc = @inferred HCC.wall_local_face(face, eq, f, wv)
             @test loc.ok && loc isa HyperCloud.DiffuseLocal{1}
+            fwv, _ = equilibrium(eq, SVector(1.0, wv[1], 0.5 * wv[1]^2 + 2.5))
+            @test HCC.wall_emission(face, eq, loc) ≈ fwv                                  # the Maxwellian at the wall's velocity
             for (c, dir) in ((SVector(0.7), SVector(1.0)), (SVector(-0.4), SVector(-1.0)))
-                g   = @inferred HCC.wall_pair_state(face, eq, f, half, c, dir, loc, wv)
-                tgt = HCC.wall_pair_target(face, eq, half, c, dir, loc, wv)[1]
-                @test g != f && abs(pair_mass(f, g, c, dir) - tgt) < 1e-13               # the pair carries the flux of the wall's motion,
-                @test tgt ≈ c[1] * wv[1] * pair_density(f, g, dir)                        # c ⋅ w n with the density of its two halves
-                @test HCC.wall_pair_emission(face, eq, f, half, c, dir, SVector(0.25), loc, wv) ≈ 0.25 * g
-                @test HCC.wall_pair_outflow(face, eq, half, c, dir, loc, wv)[1] > 0
-                gb = HCC.wall_pair_state(face, BlockOf(bk, 2), Y[2], half, c, dir, HCC.wall_local_face(face, bk, Y, 1, length(Y), 1, half, wv), wv)
-                @test gb ≈ State{8, Float64}(ntuple(j -> g[8 + j], 8))                    # (the block form)
+                g, λ, a = HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, c, dir, loc, wv)
+                @test g != f && abs(frame_mass(f, g, c, dir, wv)) < 1e-13 && a[1] > 0     # nothing passes relative to the wall
+                @test g ≈ λ[1] * fwv
             end
-            # (a pair that sends nothing relative to the wall: no exchange; it has to carry c ⋅ w n of the particle)
-            @test HCC.wall_pair_state(face, eq, f, half, SVector(-0.7), SVector(1.0), loc, wv) == f
-            @test HCC.wall_pair_target(face, eq, half, SVector(-0.7), SVector(1.0), loc, wv)[1] ≈ -0.7 * wv[1] * 1.3
-            @test HCC.wall_pair_outflow(face, eq, half, SVector(-0.7), SVector(1.0), loc, wv)[1] == 0
+            # (a pair that sends nothing relative to the wall: no exchange)
+            g, λ, a = HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, SVector(-0.7), SVector(1.0), loc, wv)
+            @test g == f && iszero(a)
+            # the block form of the local face
+            @test HCC.wall_local_face(face, bk, Y, 1, length(Y), 1, wv) == loc
+            @test all(b -> HCC.wall_emission(face, BlockOf(bk, b), loc) ≈ State{8, Float64}(ntuple(j -> fwv[(b - 1) * 8 + j], 8)), 1:4)
         end
         # a wall at rest in this form is the wall at rest
-        loc0 = HCC.wall_local_face(face, eq, f, half, SVector(0.0))
-        @test HCC.wall_pair_state(face, eq, f, half, SVector(0.7), SVector(1.0), loc0, SVector(0.0)) ≈ HCC.wall_pair_state(face, eq, f, half, SVector(0.7), SVector(1.0))
-        @test HCC.wall_pair_target(face, eq, half, SVector(0.7), SVector(1.0), loc0, SVector(0.0))[1] == 0
+        loc0 = HCC.wall_local_face(face, eq, f, SVector(0.0))
+        @test HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, SVector(0.7), SVector(1.0), loc0, SVector(0.0))[1] ≈
+              HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, SVector(0.7), SVector(1.0))[1]
         # the wall at the temperature of the gas returns a gas at rest in equilibrium as it is, whatever its temperature
         fgas = HCC.wall_face(gasw, eq)
         fe, _ = equilibrium(eq, SVector(1.3, 0.0, 2.5 * 1.3 * 1.6))
-        he   = HCC.wall_half_fluxes(eq, fe)
-        loce = @inferred HCC.wall_local_face(fgas, eq, fe, he, SVector(0.0))
-        @test loce.ok && HCC.wall_pair_state(fgas, eq, fe, he, SVector(0.7), SVector(1.0), loce, SVector(0.0)) ≈ fe
+        loce = @inferred HCC.wall_local_face(fgas, eq, fe, SVector(0.0))
+        @test loce.ok && HCC._wall_pair_ghost(RusanovFlux(), eq, fgas, fe, SVector(0.7), SVector(1.0), loce, SVector(0.0))[1] ≈ fe
+        # (a zero state, as the faces evaluate it for the type: no Maxwellian, no emission)
+        z0 = HCC.wall_local_face(fgas, eq, zero(f), SVector(0.0))
+        @test !z0.ok && iszero(HCC.wall_emission(fgas, eq, z0))
         # the mixture: species by species, at the temperature of the mixture
         fmg  = HCC.wall_face(gasw, mix)
         Ue   = mixture_state(mix, (1.0, 0.3), (0.0, 0.0), (1.2, 1.2))
         fme  = HyperCloud._cat(ntuple(s -> first(equilibrium(mix.species[s], SVector{3}(Ue[(3s - 2):(3s)]))), 2))
-        hme  = HCC.wall_half_fluxes(mix, fme)
-        locm = @inferred HCC.wall_local_face(fmg, mix, fme, hme, SVector(0.0))
-        @test locm.ok && HCC.wall_pair_state(fmg, mix, fme, hme, SVector(0.7), SVector(1.0), locm, SVector(0.0)) ≈ fme
+        locm = @inferred HCC.wall_local_face(fmg, mix, fme, SVector(0.0))
+        @test locm.ok && HCC._wall_pair_ghost(RusanovFlux(), mix, fmg, fme, SVector(0.7), SVector(1.0), locm, SVector(0.0))[1] ≈ fme
         wv   = SVector(-0.3)
-        locw = HCC.wall_local_face(fmx, mix, fm, hm, wv)
-        gmw  = @inferred HCC.wall_pair_state(fmx, mix, fm, hm, SVector(0.7), SVector(1.0), locw, wv)
-        Fmw  = RusanovFlux()(Flux{1, 64, Float64}((fm,)), Flux{1, 64, Float64}((gmw,)), HCC.flux(mix, fm), HCC.flux(mix, gmw), mix)
-        @test 0.7 .* HCC.wall_mass(mix, Fmw[1]) ≈ HCC.wall_pair_target(fmx, mix, hm, SVector(0.7), SVector(1.0), locw, wv)
-        locb = @inferred HCC.wall_local_face(fmx, mb, Ym, 1, length(Ym), 1, hm, wv)
-        @test all(b -> HCC.wall_pair_state(fmx, BlockOf(mb, b), Ym[b], hm, SVector(0.7), SVector(1.0), locb, wv) ≈
-                       State{8, Float64}(ntuple(j -> gmw[(b - 1) * 8 + j], 8)), 1:HCC.num_blocks(mb))
-        @test HCC.wall_pair_target(fmx, mb, hm, SVector(0.7), SVector(1.0), locb, wv) == HCC.wall_pair_target(fmx, mix, hm, SVector(0.7), SVector(1.0), locw, wv)
-        @test allocs(HCC.wall_local_face, face, eq, f, half, wv) == 0 && allocs(HCC.wall_local_face, fmg, mix, fme, hme, wv) == 0
-        @test allocs(HCC.wall_local_face, face, bk, Y, 1, length(Y), 1, half, wv) == 0 && allocs(HCC.wall_local_face, fmx, mb, Ym, 1, length(Ym), 1, hm, wv) == 0
-        @test allocs(HCC.wall_pair_state, face, eq, f, half, c, dir, loc0, wv) == 0 && allocs(HCC.wall_pair_state, fmx, mix, fm, hm, c, dir, locw, wv) == 0
-        @test allocs(HCC.wall_pair_state, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir, locb, wv) == 0
-        @test allocs(HCC.wall_pair_emission, fmx, BlockOf(mb, 6), Ym[6], hm, c, dir, SVector(0.1, 0.2), locb, wv) == 0
-        @test allocs(HCC.wall_pair_target, fmx, mb, hm, c, dir, locb, wv) == 0 && allocs(HCC.wall_pair_outflow, fmx, mb, hm, c, dir, locb, wv) == 0
+        locw = HCC.wall_local_face(fmx, mix, fm, wv)
+        Ym   = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(mb)]
+        @test HCC.wall_local_face(fmx, mb, Ym, 1, length(Ym), 1, wv) == locw
+        gmw, λw, _ = HCC._wall_pair_ghost(RusanovFlux(), mix, fmx, fm, SVector(0.7), SVector(1.0), locw, wv)
+        Fmw = RusanovFlux()(Flux{1, 64, Float64}((fm,)), Flux{1, 64, Float64}((gmw,)), HCC.flux(HCC.ALEFrame(mix, wv), fm),
+                            HCC.flux(HCC.ALEFrame(mix, wv), gmw), HCC.ALEFrame(mix, wv))
+        @test maximum(abs, HCC.wall_mass(mix, Fmw[1])) < 1e-13 && all(>(0), λw)
+        @test allocs(HCC.wall_local_face, face, eq, f, wv) == 0 && allocs(HCC.wall_local_face, fmg, mix, fme, wv) == 0
+        @test allocs(HCC.wall_local_face, face, bk, Y, 1, length(Y), 1, wv) == 0 && allocs(HCC.wall_local_face, fmx, mb, Ym, 1, length(Ym), 1, wv) == 0
+        @test allocs(HCC.wall_emission, fmx, BlockOf(mb, 6), locw) == 0 && allocs(HCC.wall_emission, fmx, mix, locw) == 0
 
         # --- runs. An equilibrium gas between such walls stays in equilibrium (standard and block form)
         cons(θ) = diffuse_wall(θ; conservative = true)

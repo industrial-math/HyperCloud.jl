@@ -8,8 +8,8 @@ Placeholder used by [`solve_equation`](@ref) when the time stepper exposes no
 maximum consistency order is 1.
 """
 struct NoFallbackGrad <: DivergenceInterpolator end
-HyperCloudCore._extract_order(::NoFallbackGrad) = 1
-HyperCloudCore._divergence_degree(::NoFallbackGrad) = 1
+HyperCloudCore.scheme_order(::NoFallbackGrad) = 1
+HyperCloudCore.divergence_degree(::NoFallbackGrad) = 1
 HyperCloudCore.update_size!(::NoFallbackGrad, ::Int) = nothing
 
 # =========================================================================
@@ -408,7 +408,7 @@ function solve_equation(
     # replace them all with the estimator's)
     own_volumes = adaptivity !== nothing && keeps_own_volumes(timestepper, pg)
     step!(t, d) = (timestepper(eq, pg, t, d);
-                   adaptivity === nothing || adapt_particles!(pg, adaptivity, _extract_order(div_interp); own_volumes = own_volumes); nothing)
+                   adaptivity === nothing || adapt_particles!(pg, adaptivity, scheme_order(div_interp); own_volumes = own_volumes); nothing)
     save!(k, t) = (saveData!(xs, us, ts, k, pg, t, remove_ghosts; fields, snapshot_state, diagnostics = recorder); us[k])
     resume = _resume!(ck -> restore_checkpoint!(pg, ck), checkpoint, xs, us, ts, fields)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp), save!,
@@ -474,7 +474,7 @@ function solve_equation(
     end
 
     step!(t, d) = (timestepper(eq, pg, bs, t, d);
-                   adaptivity === nothing || adapt_particles!(pg, adaptivity, _extract_order(div_interp), bs); nothing)
+                   adaptivity === nothing || adapt_particles!(pg, adaptivity, scheme_order(div_interp), bs); nothing)
     save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!(), recorder); us[k])
     finite()    = all(m -> all(isfinite, m), reduce_all!())
     resume = _resume!(ck -> restore_checkpoint!(pg, bs, ck), checkpoint, xs, us, ts, fields)

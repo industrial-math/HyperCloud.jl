@@ -102,25 +102,28 @@ end
             end
         end
         @test closure_calls(BlockOf(bk, 2)) == (0, 0, 0)
-        # the node speeds as the blocks' constants (`block_data`, tabulated by the stepper for the flux pass): the same flux
-        # and dissipation as from the node tables
+        # the node speeds as the blocks' transport speeds (`block_transport_speeds`, tabulated by the stepper for the flux
+        # pass): the same flux and dissipation from the table as from the node tables
+        tab = HyperCloudCore._block_table(bk, Array)
         for b in 1:4
-            v = HyperCloudCore.block_data(bk, b)
+            v = tab[b]
             @test v isa SVector{1, State{8, Float64}} && v[1] == State{8, Float64}(ntuple(j -> velocity_node(eq, (b - 1) * 8 + j)[1][1], 8))
+            @test v[1] == HyperCloudCore.block_transport_speeds(bk, 1, b) == transport_speeds(BlockOf(bk, b), 1)
             w_t, w_b = BlockOf(bk, b, v), BlockOf(bk, b)
             @test HC.flux(w_t, fL[1]) == HC.flux(w_b, fL[1])
             FL = Flux{1, 8, Float64}((HC.flux(w_b, fL[1])[1],)); FR = Flux{1, 8, Float64}((HC.flux(w_b, fR[1])[1],))
             @test RusanovFlux()(fL, fR, FL, FR, w_t) == RusanovFlux()(fL, fR, FL, FR, w_b)
         end
-        @test HyperCloudCore._block_table(bk, Array) == [HyperCloudCore.block_data(bk, b) for b in 1:4]
+        # the single state: its transport speeds are the speeds of all blocks one after the other
+        @test transport_speeds(eq, 1) == vcat((tab[b][1] for b in 1:4)...)
         # one component per block: UpwindFlux is the per-velocity flux too (it took the scalar Murman–Roe path, which
-        # needs the velocity, and failed), and the transport matrix is the node speed
+        # needs the speed, and failed), and the block's wave speed is the node speed
         bk1 = BGKBlocks(eq, Val(1))
         w1 = BlockOf(bk1, 5)
         g = Flux{1, 1, Float64}((State{1, Float64}(1.0),))
         G = Flux{1, 1, Float64}((HC.flux(w1, g[1])[1],))
         @test UpwindFlux()(g, g, G, G, w1) == RusanovFlux()(g, g, G, G, w1)
-        @test HyperCloudCore.velocity(w1, g[1], 1)[1, 1] == velocity_node(eq, 5)[1][1]
+        @test HyperCloudCore.wave_speed(w1, g[1], 1) == velocity_node(eq, 5)[1][1]
         # the reduction and the solve are kernel functions: no allocation, inferred
         st = BGKBlockRelaxation(bk)
         Y  = parent(bs.data)
@@ -298,7 +301,8 @@ end
         slice(b) = State{8, Float64}(f[(8b - 7):(8b)])
         for b in 1:7
             @test HyperCloudCore.block_flux(mb, slice(b), b)[1] == State{8, Float64}(HC.flux(mix, f)[1][(8b - 7):(8b)])
-            v = HyperCloudCore.block_data(mb, b)                                                 # (the tabulated node speeds)
+            v = HyperCloudCore._block_table(mb, Array)[b]                                       # (the tabulated node speeds)
+            @test v[1] == State{8, Float64}(transport_speeds(mix, 1)[(8b - 7):(8b)])
             @test HC.flux(BlockOf(mb, b, v), slice(b)) == HyperCloudCore.block_flux(mb, slice(b), b)
         end
         # the block state of f and its moments

@@ -387,7 +387,7 @@ end
         @test F[2][1] ≈ -4.5
         @test (@inferred HC.max_eigenvalue(eq, U, 2)) ≈ 3.0
         @test HC.kinetic_wave_speed(eq, 2, 1) ≈ -3.0
-        @test HC.velocity(eq, U, 1) ≈ SMatrix{1, 1}(2.0)
+        @test HC.wave_speed(eq, U, 1) == 2.0
         @test HC.prim2cons(eq, U) == U
         @test HC.cons2prim(eq, U) == U
     end
@@ -399,7 +399,7 @@ end
         @test F[1][1] ≈ 4.5
         @test F[2][1] ≈ 4.5
         @test (@inferred HC.max_eigenvalue(eq, u, 1)) ≈ 3.0
-        @test HC.velocity(eq, u, 2) == SMatrix{1, 1}(-3.0)
+        @test HC.wave_speed(eq, u, 2) == -3.0
         @test HC.get_D(eq) == 2
         @test HC.get_M(eq) == 1
     end
@@ -469,7 +469,7 @@ end
         # The hooks of HyperCloudCore's entropy criteria (:SMIN, :SPROD) and of ShockOnly (:MOOD_shock_only):
         # log(p / ρ^γ), the entropy per volume of eMOOD, and GP-MOOD's (div u, Σ_d |∂_d p| / p) from the gradient of
         # the conserved state
-        @test HyperCloudCore.has_entropy(eq) && HyperCloudCore.has_shock_sensor(eq)
+        @test HyperCloudCore.has_specific_entropy(eq) && HyperCloudCore.has_entropy_density(eq) && HyperCloudCore.has_shock_sensor(eq)
         @test (@inferred HyperCloudCore.specific_entropy(eq, U)) ≈ log(p / ρ^γ)
         @test (@inferred HyperCloudCore.entropy_density(eq, U)) ≈ -ρ * log(p / ((γ - 1) * ρ^γ))
         @test isnan(HyperCloudCore.entropy_density(eq, S(-1.0, 0.0, 0.0, 1.0))) && isnan(HyperCloudCore.entropy_density(eq, S(1.0, 2.0, 0.0, 1.0)))
@@ -613,7 +613,7 @@ end
         U  = SVector{3, Float64}(macro_state(eq, 1.2, (0.3,), 0.9))
         f, ok = equilibrium(eq, U)
         @test ok && moments(eq, f) ≈ U
-        @test HyperCloudCore.has_entropy(eq) && HyperCloudCore.has_shock_sensor(eq)
+        @test HyperCloudCore.has_specific_entropy(eq) && HyperCloudCore.has_entropy_density(eq) && HyperCloudCore.has_shock_sensor(eq)
         @test (@inferred HyperCloudCore.specific_entropy(eq, f)) ≈ HyperCloudCore.specific_entropy(el, U) ≈ log(1.2 * 0.9 / 1.2^1.4)
         @test (@inferred HyperCloudCore.entropy_density(eq, f)) ≈ HyperCloudCore.entropy_density(el, U) ≈ -1.2 * log(1.2 * 0.9 / (0.4 * 1.2^1.4))
         @test isnan(HyperCloudCore.specific_entropy(eq, -f)) && isnan(HyperCloudCore.entropy_density(eq, -f))
