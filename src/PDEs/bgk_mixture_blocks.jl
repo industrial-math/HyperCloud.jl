@@ -61,15 +61,12 @@ end
     return _select(@inline(sp -> State{W, T}(ntuple(@inline(j -> _velocity_component(sp, off + j, d)), Val(W)))), mb.mix.species, s)
 end
 
-# (`@inline` closures in the kernel functions: see the BGK blocks)
-@inline HyperCloudCore.block_flux(mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T} =
-    Flux{D, W, T}(ntuple(@inline(d -> _block_speeds(mb, b, d) .* U), Val(D)))
+# (`@inline` closures in the kernel functions: see the BGK blocks; the block flux is Core's default from the transport speeds)
 @inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks, U::State, d::Int, b::Int) = @inbounds mb.mix.max_speed[d]
-# (the node speeds as the block's transport speeds, see the BGK blocks)
+# (the node speeds as the block's transport speeds, see the BGK blocks; Core derives the block flux and the speed of a
+# block of one velocity from them)
 @inline HyperCloudCore.block_transport_speeds(mb::MixtureBlocks, d::Int, b::Int) = _block_speeds(mb, b, d)
 
-# The node speed of a block of one velocity (see the BGK blocks)
-@inline HyperCloudCore.block_wave_speed(mb::MixtureBlocks{D, 1}, U::State, d::Int, b::Int) where {D} = _block_speeds(mb, b, d)[1]
 
 """
     species_block_moments(mb::MixtureBlocks, Y, N, nb, p[, blocks::UnitRange]) -> NTuple{L, SVector{D + 2}}
@@ -97,15 +94,13 @@ particle `p`.
 @inline block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) = _cat(species_block_moments(mb, Y, N, nb, p, blocks))
 block_moments(mb::MixtureBlocks, bs::BlockState, p::Int) = block_moments(mb, parent(bs.data), bs.N[], bs.nb, p)
 
-# The Lagrangian movers move the particle with the mass-averaged mixture velocity
-@inline HyperCloudCore.block_fluid_velocity(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) =
-    _mixture_velocity(mb.mix, species_block_moments(mb, Y, N, nb, p))
-
 @inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
     maximum(map(@inline(sp -> _max_relative_speed(sp, d, T(shift))), mb.mix.species))
 
-# The additive forms for a state split over devices: the species' moments of a block range (flattened), the
-# mass-averaged velocity and the admissibility of every species from the sums
+# The Lagrangian movers move the particle with the mass-averaged mixture velocity, and the PAD of MOOD across the blocks
+# asks every species for finite moments, positive density and temperature. Both in the additive form for a state split
+# over devices, from which Core's `block_fluid_velocity` and `block_admissible` follow: the species' moments of a block
+# range (flattened), the mass-averaged velocity and the admissibility of every species from the sums
 HyperCloudCore.fluid_velocity_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = SVector{L * (D + 2), T}
 @inline HyperCloudCore.block_fluid_velocity_partial(mb::MixtureBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
     block_moments(mb, Y, N, nb, p, blocks)
@@ -114,10 +109,6 @@ HyperCloudCore.admissible_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D
 @inline HyperCloudCore.block_admissible_partial(mb::MixtureBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
     block_moments(mb, Y, N, nb, p, blocks)
 @inline HyperCloudCore.finalize_admissible(mb::MixtureBlocks, v::SVector) = _admissible_species(mb.mix, _split_species(mb, v))
-
-# The PAD of MOOD across the blocks: every species with finite moments, positive density and temperature
-@inline HyperCloudCore.block_admissible(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) =
-    _admissible_species(mb.mix, species_block_moments(mb, Y, N, nb, p))
 
 # The species' moments of a flattened `L (D + 2)` vector (the summed partial reductions of a state split over devices)
 @inline function _split_species(::MixtureBlocks{D, W, T, NB, L}, v::SVector{Q, T}) where {D, W, T, NB, L, Q}

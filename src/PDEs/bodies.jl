@@ -9,9 +9,9 @@
 #   in the frame of the wall, φ n with φ_ab = Σ_s m_s ∫ (v_a − w_a)(v_b − w_b) f_s dv (a wall that neither absorbs nor
 #   emits mass takes exactly this momentum). For the Chu-reduced distribution the in-plane second moments are those of
 #   `f` alone.
+# (HyperCloudCore derives `stress_moments_type` from the type of the moments these methods return.)
 
 # --- Euler ---------------------------------------------------------------------------------------------------------
-HyperCloudCore.stress_moments_type(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = SVector{M, T}
 """
     stress_moments(eq::EulerEquation, U) -> SVector
 
@@ -35,7 +35,6 @@ end
 @inline _stress_tensor(m::SVector{6, T}, ::Val{2}) where {T} = SMatrix{2, 2, T, 4}(m[4], m[5], m[5], m[6])
 @inline _stress_tensor(m::SVector{10, T}, ::Val{3}) where {T} = SMatrix{3, 3, T, 9}(m[5], m[6], m[7], m[6], m[8], m[9], m[7], m[9], m[10])
 
-HyperCloudCore.stress_moments_type(::BGKEquation{D, M, T}) where {D, M, T} = SVector{_n_stress(Val(D)), T}
 """
     stress_moments(eq::BGKEquation, f) -> SVector
     stress_moments(eq::BGKMixture, f) -> SVector
@@ -54,7 +53,6 @@ the particles can be fitted at a wall point and those of a block state add up ov
     return s
 end
 
-HyperCloudCore.stress_moments_type(::BGKMixture{D, M, T}) where {D, M, T} = SVector{_n_stress(Val(D)), T}
 @inline HyperCloudCore.stress_moments(eq::BGKMixture{D, M, T}, f::State{M, T}) where {D, M, T} =
     sum(map((sp, b, m) -> m * HyperCloudCore.stress_moments(sp, b), eq.species, _blocks(eq, f), Tuple(eq.masses)))
 
@@ -79,10 +77,8 @@ HyperCloudCore.wall_traction(::Union{BGKEquation{D}, BGKMixture{D}}, m::SVector,
     end
     return s
 end
-HyperCloudCore.stress_moments_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{_n_stress(Val(D)), T}
 @inline HyperCloudCore.block_stress_moments(bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int) where {D, W, T} =
     _species_stress_from_blocks(bk.eq, Y, N, p, 0, Val(W))
-HyperCloudCore.stress_moments_type(::MixtureBlocks{D, W, T}) where {D, W, T} = SVector{_n_stress(Val(D)), T}
 @inline function HyperCloudCore.block_stress_moments(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, p::Int) where {D, W, T, NB, L}
     parts = ntuple(Val(L)) do s
         boff = @inbounds mb.block_offsets[s]
