@@ -52,21 +52,33 @@ end
 end
 
 """
-    bgk_sources(eq::BGKEquation, tableau::IMEXButcherTableau) -> (explicit, implicit)
+    bgk_sources(eq, tableau::IMEXButcherTableau; storage = Array) -> (explicit, implicit)
 
-The source tuples of a BGK run: the collision term implicit for an IMEX tableau, explicit for a purely
-explicit one, and none in the collisionless limit (`ConstantRelaxationTime(Inf)`). A zero relaxation time
-(`τ = 0`, or a zero viscosity) needs an IMEX tableau: the explicit collision term `(M[f] - f) / τ` is then
+The source tuples of a BGK run, for the single gas ([`BGKEquation`](@ref)), the mixture ([`BGKMixture`](@ref)) and
+their block forms ([`BGKBlocks`](@ref), [`MixtureBlocks`](@ref)): the collision term implicit for an IMEX tableau
+([`BGKRelaxation`](@ref), [`MixtureRelaxation`](@ref), [`BGKBlockRelaxation`](@ref), [`MixtureBlockRelaxation`](@ref)),
+explicit for a purely explicit one (their `Explicit…` forms), and none in the collisionless limit
+(`ConstantRelaxationTime(Inf)`; for a mixture every `λ_sr = 0`, or `ε = κ = Inf`). A block source comes wrapped in a
+`BlockSourceTerm` with its parameter arrays on `storage` (the point forms have none). A zero relaxation time of the
+single gas (`τ = 0`, or a zero viscosity) needs an IMEX tableau: the explicit collision term `(M[f] - f) / τ` is then
 undefined, so it throws an `ArgumentError`.
 """
-function bgk_sources(eq::BGKEquation, tableau::IMEXButcherTableau)
-    _is_collisionless(eq.relaxation) && return (), ()
-    all(iszero, tableau.a) || return (), (BGKRelaxation(eq),)
-    _is_zero_relaxation(eq.relaxation) && throw(ArgumentError(
+function bgk_sources(eq, tableau::IMEXButcherTableau; storage::Type = Array)
+    gas = _gas(eq)
+    _is_collisionless(gas) && return (), ()
+    all(iszero, tableau.a) || return (), (_collision_term(eq, Val(true), storage),)
+    _is_zero_relaxation(gas) && throw(ArgumentError(
         "BGK: the relaxation time is zero, which the explicit collision term (M[f] - f) / τ cannot handle; " *
         "use an IMEX time stepper (e.g. :ARS222) for τ = 0"))
-    return (ExplicitBGKRelaxation(eq),), ()
+    return (_collision_term(eq, Val(false), storage),), ()
 end
+
+# The gas an equation relaxes (the point form of a block form), and its collision term (`Val(true)`: the implicit one).
+# The block forms define theirs in bgk_blocks.jl and bgk_mixture_blocks.jl, the mixture in bgk_mixture.jl
+_gas(eq::DiscreteVelocityEquation) = eq
+_is_zero_relaxation(eq::BGKEquation) = _is_zero_relaxation(eq.relaxation)
+_collision_term(eq::BGKEquation, ::Val{true}, storage) = BGKRelaxation(eq)
+_collision_term(eq::BGKEquation, ::Val{false}, storage) = ExplicitBGKRelaxation(eq)
 
 # =========================================================================
 # INITIAL CONDITIONS

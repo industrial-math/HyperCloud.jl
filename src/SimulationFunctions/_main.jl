@@ -26,6 +26,7 @@ end
 @inline get_D(::HyperbolicPDE{D}) where {D} = D
 @inline get_M(::HyperbolicPDE{D,M}) where {D,M} = M
 
+include("run.jl")
 include("direct.jl")
 include("kinetic.jl")
 include("bgk.jl")
