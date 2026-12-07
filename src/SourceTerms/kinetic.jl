@@ -73,17 +73,16 @@ function RelaxationSourceTerm(
     )
 end
 
+# Component `k` of the kinetic Maxwellian of the macroscopic state `u_macro` with the flux `flux_vals`
+@inline function _kinetic_maxwellian(rs::RelaxationSourceTerm, u_macro, flux_vals, k::Int)
+    m_idx = rs.km(k)
+    return rs.coefficients[m_idx] * (u_macro[m_idx] + flux_dot(flux_vals, m_idx, rs.scaled_inv_speeds[k]))
+end
+
 @inline function evaluate_source(rs::RelaxationSourceTerm{D, NM, NK, T}, U_kinetic::State{NK, T}, p_idx::Int, pg::ParticleGrid, t::Real) where {D, NM, NK, T}
     u_macro = rs.km(U_kinetic)
     flux_vals = flux(rs.macro_eq, u_macro)
-    
-    return State{NK, T}(ntuple(Val(NK)) do k
-        m_idx = rs.km(k)
-        f_dot_inv_lambda = flux_dot(flux_vals, m_idx, rs.scaled_inv_speeds[k])
-        
-        Mk = rs.coefficients[m_idx] * (u_macro[m_idx] + f_dot_inv_lambda)
-        (Mk - U_kinetic[k]) * rs.inv_epsilon
-    end)
+    return State{NK, T}(ntuple(k -> (_kinetic_maxwellian(rs, u_macro, flux_vals, k) - U_kinetic[k]) * rs.inv_epsilon, Val(NK)))
 end
 
 
@@ -102,15 +101,7 @@ end
     u_macro = rs.km(Y_in)
     flux_vals = flux(rs.macro_eq, u_macro)
 
-    return State{NK, T}(ntuple(Val(NK)) do k
-        v_k_base = Y_in[k]
-        m_idx = rs.km(k)
-        
-        f_dot_inv_lambda = flux_dot(flux_vals, m_idx, rs.scaled_inv_speeds[k])
-        Mk_val = rs.coefficients[m_idx] * (u_macro[m_idx] + f_dot_inv_lambda)
-        
-        (v_k_base + dt_over_eps * Mk_val) * denom
-    end)
+    return State{NK, T}(ntuple(k -> (Y_in[k] + dt_over_eps * _kinetic_maxwellian(rs, u_macro, flux_vals, k)) * denom, Val(NK)))
 end
 
 # =========================================================================
@@ -128,15 +119,7 @@ function set_initial_conditions!(
     set_states!(pg) do pos
         u_val = IC(pos)                      # Macro State{NM}
         flux_vals = flux(eq_macro, u_val)    # Flux{D, NM}
-        
-        # Build the initial kinetic SVector component-by-component
-        State{NK}(ntuple(Val(NK)) do k
-            m_idx = st.km(k)
-            f_dot_inv_lambda = flux_dot(flux_vals, m_idx, st.scaled_inv_speeds[k])
-            
-            # Inline Maxwellian Initialization
-            return st.coefficients[m_idx] * (u_val[m_idx] + f_dot_inv_lambda)
-        end)
+        State{NK}(ntuple(k -> _kinetic_maxwellian(st, u_val, flux_vals, k), Val(NK)))   # the kinetic Maxwellian
     end
     return nothing
 end

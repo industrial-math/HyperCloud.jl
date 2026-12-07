@@ -421,6 +421,19 @@ Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibri
     return _equilibrium_value(eq, α, k, θh, c, c * log(T(2π) * θh))
 end
 
+# `W` components of the Maxwellian with the parameters `α`, from the component `off + 1` of the species' state on (a block
+# of the block forms, `off = 0` and `W = M` the whole state)
+@inline _maxwellian_block(sp::BGKEquation, α, off::Int, ::Val{W}) where {W} =
+    State{W, eltype(α)}(ntuple(@inline(j -> equilibrium_component(sp, α, off + j)), Val(W)))
+
+# The relative error of the moments `m` of the discrete Maxwellian of the macroscopic state `U`, per component relative to
+# ρ, ρ(|u| + √θ) and E as in `equilibrium`: above `√ε` the velocity grid cannot represent `U` (the initial conditions warn)
+@inline function _representation_error(eq::BGKEquation{D, M, T}, U::SVector{P, T}, m::SVector{P, T}) where {D, M, T, P}
+    ρ, u, θ = _primitives(eq, U)
+    scale = SVector{P, T}(ρ, ntuple(_ -> ρ * (sqrt(sum(abs2, u)) + sqrt(θ)), Val(D))..., U[P])
+    return _scaled_residual(m - U, scale)
+end
+
 @inline function _equilibrium_value(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, k::Int, θh::T, c::T, lognorm::T) where {D, M, T, NV1, NV, P}
     v, _ = velocity_node(eq, k)
     G = exp(dot(α, SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))) + lognorm)
@@ -451,6 +464,14 @@ euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T,
 end
 
 @inline fluid_velocity(eq::BGKEquation{D, M, T}, U::State{M, T}) where {D, M, T} = _primitives(eq, moments(eq, U))[2]
+
+# Admissible macroscopic state `(ρ, ρu..., E)` (the PAD of the block forms, which reduce the moments): finite, with positive
+# density and temperature
+@inline function _admissible_moments(eq::BGKEquation{D, M, T}, U::SVector) where {D, M, T}
+    all(isfinite, U) || return false
+    ρ, _, θ = _primitives(eq, U)
+    return ρ > zero(T) && θ > zero(T)
+end
 
 # The hooks of HyperCloudCore's entropy criteria and of `ShockOnly` for the standard form (one state per particle): the
 # entropy and the sensor of the moments, i.e. of the Euler limit. The moments are linear in the distribution, so those

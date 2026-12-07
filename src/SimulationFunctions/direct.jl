@@ -18,10 +18,8 @@ _banner(::_Direct) = "Direct N-Dimensional Simulation"
 _label(::_Direct) = "Direct"
 
 function _setup!(context::Dict, ::_Direct, eq, conf, params::ParamDict)
-    get(conf.PDE, :block_width, 0) == 0 ||
-        error(":PDE_block_width runs the block form of the BGK models (run_bgk_simulation); it has no effect on $(nameof(typeof(eq)))")
-    _refuse_block_keys(conf.PDE)
-    _set_equation!(context, eq, get_M(eq))
+    _refuse_block_form(conf.PDE, string(nameof(typeof(eq))))
+    _set_equation!(context, eq)
     _set_sources!(context, ((), ()))
     return _DirectRun(eq), build_ic(conf.IC, context)
 end

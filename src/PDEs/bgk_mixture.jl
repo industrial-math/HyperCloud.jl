@@ -158,13 +158,19 @@ The species' number moments `(n_s, n_s u_s…, e_s)` one after the other (see [`
 Mass-weighted mixture state `(ρ, ρU, E) = Σ_s m_s (n_s, n_s u_s, e_s)`: the mass density, momentum and energy
 of the mixture (`U` is the mass-averaged velocity, `E` the total energy with the thermal part `n_dof/2 Σ_s n_s k_B T_s`).
 """
-@inline function mixture_moments(eq::BGKMixture{D, M, T, L}, f::State{M, T}) where {D, M, T, L}
-    sm  = species_moments(eq, f)
+@inline mixture_moments(eq::BGKMixture{D, M, T}, f::State{M, T}) where {D, M, T} = _mass_weighted(eq, species_moments(eq, f))
+
+# `Σ_s m_s sm[s]` of the species' number moments `sm`, and the mass-averaged velocity of the mixture from them
+@inline function _mass_weighted(eq::BGKMixture{D, M, T, L}, sm::Tuple) where {D, M, T, L}
     acc = zero(SVector{D + 2, T})
     @inbounds for s in 1:L
         acc += eq.masses[s] * sm[s]
     end
     return acc
+end
+@inline function _mixture_velocity(eq::BGKMixture{D, M, T}, sm::Tuple) where {D, M, T}
+    mm = _mass_weighted(eq, sm)
+    return Space{D, T}(ntuple(d -> (@inbounds mm[1 + d]), Val(D))) / mm[1]
 end
 
 """
@@ -217,7 +223,7 @@ end
     all(map((s, b) -> is_admissible(s, b), eq.species, _blocks(eq, U)))
 
 # The mass-averaged mixture velocity: a Lagrangian cloud follows the mixture
-@inline function fluid_velocity(eq::BGKMixture{D, M, T}, U::State{M, T}) where {D, M, T}
-    mm = mixture_moments(eq, U)
-    return Space{D, T}(ntuple(d -> (@inbounds mm[1 + d]), Val(D))) / mm[1]
-end
+@inline fluid_velocity(eq::BGKMixture{D, M, T}, U::State{M, T}) where {D, M, T} = _mixture_velocity(eq, species_moments(eq, U))
+
+# Every species admissible (`_admissible_moments`) from the species' moments `sm` (the block forms' PAD)
+@inline _admissible_species(eq::BGKMixture, sm::Tuple) = all(map(_admissible_moments, eq.species, sm))

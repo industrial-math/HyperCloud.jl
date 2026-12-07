@@ -30,9 +30,9 @@ end
 function build_ic(::Val{:sine}, conf::Dict, ctx::Dict)
     T, D, M = ctx[:T]::DataType, ctx[:D]::Int, ctx[:M]::Int
 
-    a = State{M, T}(Tuple(T.(conf[:a])))
-    period = Space{D, T}(Tuple(T.(conf[:period])))
-    c_offset = State{M, T}(Tuple(T.(conf[:c_offset])))
+    a = _ic_vector(conf, :a, M, T)
+    period = _ic_vector(conf, :period, D, T)
+    c_offset = _ic_vector(conf, :c_offset, M, T)
 
     return Sine(a, period, c_offset)
 end

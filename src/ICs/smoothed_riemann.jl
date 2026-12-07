@@ -35,13 +35,13 @@ end
 function build_ic(::Val{:s_riemann}, conf::Dict, ctx::Dict)
     T, D, M = ctx[:T]::DataType, ctx[:D]::Int, ctx[:M]::Int
 
-    uL = State{M, T}(Tuple(T.(conf[:uL])))
-    uR = State{M, T}(Tuple(T.(conf[:uR])))
-    p0 = Space{D, T}(Tuple(T.(conf[:p0])))
+    uL = _ic_vector(conf, :uL, M, T)
+    uR = _ic_vector(conf, :uR, M, T)
+    p0 = _ic_vector(conf, :p0, D, T)
     width = T(conf[:width])
 
     n_tup = get(conf, :n, ntuple(i -> i == 1 ? 1.0 : 0.0, D))
-    n = normalize(Space{D, T}(Tuple(T.(n_tup))))
+    n = normalize(_ic_vector(conf, :n, D, T, n_tup))
 
     return SRiemann(uL, uR, p0, n, width)
 end

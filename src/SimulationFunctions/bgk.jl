@@ -43,7 +43,7 @@ function _setup!(context::Dict, ::_BGK, eq, conf, params::ParamDict)
     # the initial condition lives in the macroscopic variables (Euler's; the species' number moments of a mixture)
     _set_equation!(context, _ic_equation(eq), _ic_length(eq))
     IC = build_ic(conf.IC, context)
-    _set_equation!(context, stepped, get_M(stepped))
+    _set_equation!(context, stepped)
 
     # the collision term: implicit for IMEX tableaus, explicit otherwise
     if W == 0
@@ -143,7 +143,7 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
     length(devices) <= nb || error(":PDE_devices names $(length(devices)) devices for $nb blocks")
     ranges = _device_ranges(nb, length(devices))
     bpl = _blocks_per_launch(conf.PDE)
-    scheme_conf = _block_scheme_conf(params)
+    scheme_conf = _scheme_conf(run, params)
     context[:Storage] = storage
     parts = map(zip(devices, ranges)) do (dev, r)
         activate = _device_activator(dev, storage)
@@ -195,11 +195,9 @@ function _blocks_per_launch(pde_conf::Dict)
     return Int(n)
 end
 
-# The equation and state length the initial conditions are built for, and the log line of the run
+# The equation the initial conditions of a BGK run are built for (`_ic_length` in reference.jl), and the log line of the run
 _ic_equation(eq::BGKEquation) = euler_limit(eq)
 _ic_equation(eq::BGKMixture) = eq
-_ic_length(eq::BGKEquation) = get_D(eq) + 2
-_ic_length(eq::BGKMixture) = num_species(eq) * (get_D(eq) + 2)
 _describe(eq::BGKEquation) = "BGK: D = $(get_D(eq)), $(num_velocities(eq)) velocities, $(get_M(eq)) equations, " *
                              "γ = $(round(eq.gamma; digits = 4))"
 _describe(eq::BGKMixture) = "BGK mixture: D = $(get_D(eq)), $(num_species(eq)) species, $(num_velocities(eq)) velocities, " *

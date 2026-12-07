@@ -55,6 +55,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
 
         # 4. Time Stepper and initial state
         stepper = _build_stepper!(context, run, conf, params, pg, IC, adaptivity)
+        _log_memory(context)
 
         # 5. Time Settings
         is_cfl = haskey(conf.Time, :CFL)
@@ -82,7 +83,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
 end
 
 # The equation and the state length the builders see: the initial condition's (`build_ic`), then the stepped one's
-function _set_equation!(context::Dict, eq, M::Int)
+function _set_equation!(context::Dict, eq, M::Int = get_M(eq))
     context[:Equation] = eq
     context[:M] = M
     return context
@@ -124,7 +125,6 @@ _finished(run::_BGKRun)     = "BGK Simulation (D=$(get_D(run.eq)))"
 
 function _build_stepper!(context::Dict, run::_PointRun, conf, params::ParamDict, pg, IC, adaptivity)
     method = build_run_timestepper(context; time_conf = conf.Time)
-    _log_memory(context)
     _initialize!(run, pg, IC)
     return method
 end
@@ -170,7 +170,13 @@ function _block_width(pde_conf::Dict)
     return Int(w)
 end
 
-# The keys of the block form are refused without a block width (they were ignored: one device, the standard form)
+# The block form is refused for the equations that have none (`what`: the run), and the keys of the block form without a
+# block width (they were ignored: one device, the standard form)
+function _refuse_block_form(pde_conf::Dict, what::String)
+    get(pde_conf, :block_width, 0) == 0 ||
+        error(":PDE_block_width runs the block form of the BGK models (run_bgk_simulation); it has no effect on $what")
+    return _refuse_block_keys(pde_conf)
+end
 function _refuse_block_keys(pde_conf::Dict)
     for k in (:devices, :blocks_per_launch)
         haskey(pde_conf, k) && throw(ArgumentError(":PDE_$k needs the block form of the BGK models (:PDE_block_width)"))

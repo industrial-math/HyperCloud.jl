@@ -59,10 +59,7 @@ end
 @inline function HyperCloudCore.block_implicit_solve(st::BGKBlockRelaxation, f::State{W, T}, b::Int, prm::BGKBlockParams,
                                                      dt_coeff, p, pg, t) where {W, T}
     prm.ok || return f
-    M = _equilibrium_block(st.blocks, prm.alpha, b)
-    λ = prm.lambda
-    isinf(λ) && return M                       # τ = 0: projection onto the equilibrium
-    return (f + λ * M) / (one(T) + λ)
+    return _relax(f, _equilibrium_block(st.blocks, prm.alpha, b), prm.lambda)
 end
 
 @inline function HyperCloudCore.block_source(st::_BGKBlockCollision, f::State{W, T}, b::Int, prm::BGKBlockParams, p, pg, t) where {W, T}

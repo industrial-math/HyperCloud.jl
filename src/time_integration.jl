@@ -296,28 +296,21 @@ function saveData!(
     diagnostics = nothing
 ) where {D, M, T, F}
     
-    ts_storage[snap_idx] = T(current_t)
-    N_active = pg.meta.N 
-    
-    pos_array = host_view(get_positions(pg), N_active)
-    rho_array = host_view(pg.rhos, N_active)
-    
-    if remove_ghosts
-        indices = findall(!, host_view(pg.core.is_boundary, N_active))
-        N_save = length(indices)
-        
-        xs_storage[snap_idx] = Vector{Space{D, T}}(undef, N_save)
-        copyto!(xs_storage[snap_idx], view(pos_array, indices))
-        us_storage[snap_idx] = _stored_states(snapshot_state, view(rho_array, indices))
-        _save_fields!(fields, snap_idx, pg, indices, diagnostics)
-    else
-        N_save = N_active
-        
-        xs_storage[snap_idx] = Vector{Space{D, T}}(undef, N_save)
-        copyto!(xs_storage[snap_idx], view(pos_array, 1:N_save))
-        us_storage[snap_idx] = _stored_states(snapshot_state, view(rho_array, 1:N_save))
-        _save_fields!(fields, snap_idx, pg, 1:N_save, diagnostics)
-    end
+    rho_array = host_view(pg.rhos, pg.meta.N)
+    _save_snapshot!(idx -> _stored_states(snapshot_state, view(rho_array, idx)), xs_storage, us_storage, ts_storage, fields, snap_idx,
+                    pg, current_t, remove_ghosts, diagnostics)
+    return nothing
+end
+
+# Stores snapshot `k`: the time, the positions and `stored(idx)`, the stored values of the particles `idx` (the interior
+# ones with `remove_ghosts`, else all), and the snapshot fields of the same particles
+function _save_snapshot!(stored::F, xs, us, ts, fields, k::Int, pg::ParticleGrid{D, M, T}, t, remove_ghosts::Bool, recorder = nothing) where {F, D, M, T}
+    N  = pg.meta.N
+    ts[k] = T(t)
+    idx = remove_ghosts ? findall(!, host_view(pg.core.is_boundary, N)) : (1:N)
+    xs[k] = Vector{Space{D, T}}(view(host_view(get_positions(pg), N), idx))
+    us[k] = stored(idx)
+    _save_fields!(fields, k, pg, idx, recorder)
     return nothing
 end
 
@@ -393,13 +386,10 @@ function solve_equation(
     xmins = nothing,
     xmaxs = nothing
 ) where {D, M, T, F}
-    snapshots >= 1 || throw(ArgumentError("snapshots must be ≥ 1 (the number of output intervals), got $snapshots"))
     # the stored value of a state (the state, or `snapshot_state` of it: e.g. the moments of a kinetic state)
     R  = snapshot_state === identity ? State{M, T} : Base.promote_op(snapshot_state, State{M, T})
     isconcretetype(R) || (R = typeof(snapshot_state(zero(State{M, T}))))
-    xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
-    us = Vector{Vector{R}}(undef, snapshots + 1)
-    ts = Vector{T}(undef, snapshots + 1)
+    xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
     div_interp = hasproperty(timestepper, :divergence_interpolator) ? timestepper.divergence_interpolator : NoFallbackGrad()
@@ -416,6 +406,12 @@ function solve_equation(
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
                                       _checkpoint_kw(checkpoint, () -> checkpoint_state(pg), xs, us, ts, fields, resume)...)
     return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder)
+end
+
+# The `snapshots + 1` slots of the stored positions, values and times
+function _snapshot_slots(::Type{X}, ::Type{R}, ::Type{T}, snapshots::Integer) where {X, R, T}
+    snapshots >= 1 || throw(ArgumentError("snapshots must be ≥ 1 (the number of output intervals), got $snapshots"))
+    return Vector{Vector{X}}(undef, snapshots + 1), Vector{Vector{R}}(undef, snapshots + 1), Vector{T}(undef, snapshots + 1)
 end
 
 # The checkpoint keywords of `_time_loop`: the resumed loop state, the writer of a checkpoint (the solver state from
@@ -454,12 +450,9 @@ function solve_equation(
     xmins = nothing,
     xmaxs = nothing
 ) where {D, W, T}
-    snapshots >= 1 || throw(ArgumentError("snapshots must be ≥ 1 (the number of output intervals), got $snapshots"))
     # the type of the reduction from particle 1's blocks (a host copy of nb states, not of the state)
     R  = typeof(reduce(Array(copy(view(parent(bs.data), 1:bs.N[]:(bs.nb * bs.N[])))), 1, bs.nb, 1))
-    xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
-    us = Vector{Vector{R}}(undef, snapshots + 1)
-    ts = Vector{T}(undef, snapshots + 1)
+    xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
     div_interp = timestepper.inner.divergence_interpolator
@@ -498,11 +491,8 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
                         snapshots::Integer = 10, remove_ghosts::Bool = false, show_progress::Bool = true, progress_interval::Real = 1.0,
                         checkpoint::Union{Nothing, Checkpointing} = nothing, snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
                         params::AbstractDict = ParamDict(), xmins = nothing, xmaxs = nothing) where {D, W, T, P}
-    snapshots >= 1 || throw(ArgumentError("snapshots must be ≥ 1 (the number of output intervals), got $snapshots"))
     pg = first(devs.parts).pg                         # (every part holds the same cloud: the fields are read from the first)
-    xs = Vector{Vector{Space{D, T}}}(undef, snapshots + 1)
-    us = Vector{Vector{P}}(undef, snapshots + 1)
-    ts = Vector{T}(undef, snapshots + 1)
+    xs, us, ts = _snapshot_slots(Space{D, T}, P, T, snapshots)
     # (a split state records no MOOD diagnostics: HyperCloudCore refuses them there; without MOOD the key is left aside as elsewhere)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
     moments()   = host_reduction(reduce_partial, devs, P)
@@ -522,18 +512,8 @@ end
     return nothing
 end
 # The stored data of a block state: positions, the per-particle reductions (`moments`, on the host) and the snapshot fields
-function _save_block_data!(xs, us, ts, fields, k::Int, pg::ParticleGrid{D, W, T}, t, remove_ghosts::Bool, moments, recorder = nothing) where {D, W, T}
-    N  = pg.meta.N
-    ts[k] = T(t)
-    pos = host_view(get_positions(pg), N)
-    idx = remove_ghosts ? findall(!, host_view(pg.core.is_boundary, N)) : collect(1:N)
-    xs[k] = [pos[i] for i in idx]
-    us[k] = [moments[i] for i in idx]
-    _save_fields!(fields, k, pg, idx, recorder)
-    return nothing
-end
-# The block-major state on the host (a view of a host array, a copy of a device array)
-_host_blocks(bs::BlockState) = host_view(parent(bs.data), bs.nb * bs.N[])
+_save_block_data!(xs, us, ts, fields, k::Int, pg::ParticleGrid, t, remove_ghosts::Bool, moments, recorder = nothing) =
+    _save_snapshot!(idx -> moments[idx], xs, us, ts, fields, k, pg, t, remove_ghosts, recorder)
 
 # A test hook: the time loop throws right after the step with this number (counted over all attempts of a resumed run),
 # before that step's snapshot and checkpoint, as a run that is killed there (0: never). What it throws: an error the
