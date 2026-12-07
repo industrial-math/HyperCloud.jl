@@ -27,8 +27,7 @@ end
 # The mirrored value of the component with the velocity of `k` flipped along `ax`, read from its block (`boff`: the blocks
 # before this species, 0 for a single gas)
 @inline function _flipped_value(eq::BGKEquation, Y, N::Int, g::Int, k::Int, ax::Int, boff::Int, ::Val{W}) where {W}
-    kp = _flipped_index(eq, k, ax)
-    return @inbounds Y[(boff + (kp - 1) ÷ W) * N + g][(kp - 1) % W + 1]
+    return _block_component(Y, N, g, boff, Val(W), _flipped_index(eq, k, ax))
 end
 
 # The non-equilibrium part of the mirrored distribution (`f` for `off = 0`, `h` for `off = NV`) at the velocity `v`,
@@ -46,7 +45,7 @@ end
             wt *= hi ? t : one(T) - t
         end
         kk = off + k
-        fk = Y[(boff + (kk - 1) ÷ W) * N + g][(kk - 1) % W + 1]
+        fk = _block_component(Y, N, g, boff, Val(W), kk)
         acc += wt * (use_eq ? fk - equilibrium_component(eq, α, kk) : fk)
     end
     return acc
@@ -75,17 +74,8 @@ end
     α_r, ok2 = equilibrium_parameters(eq, Ur)
     prm0 = SpecularParams{P, T}(ax, false, ok1 && ok2, α_f, α_r, one(T))
     # Mass flux through the wall: the incident part of the mirrored state, the emitted part of the reflection
-    Φin, Φout = zero(T), zero(T)
-    @inbounds for k in 1:NV
-        v, wk = velocity_node(eq, k)
-        c = sum((v - w) .* n)
-        if c > zero(T)
-            Φin += wk * c * Y[(boff + (k - 1) ÷ W) * N + g][(k - 1) % W + 1]
-        else
-            Φout += wk * c * _specular_raw(eq, Y, N, g, boff, prm0, k, w, n, Val(W))
-        end
-    end
-    s = Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : one(T)
+    s = _returning(_flux_balance(@inline(k -> _block_component(Y, N, g, boff, Val(W), k)),
+                                 @inline(k -> _specular_raw(eq, Y, N, g, boff, prm0, k, w, n, Val(W))), eq, w, n), one(T))
     return SpecularParams{P, T}(ax, false, ok1 && ok2, α_f, α_r, s)
 end
 
@@ -144,21 +134,12 @@ end
 # emitted flux of the unit-density wall Maxwellian with the parameters α; the returning density is their ratio
 @inline function _block_wall_density(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, Y, N::Int, g::Int, boff::Int, w::Space{D, T},
                                      n::Space{D, T}, ::Val{W}) where {D, M, T, NV1, NV, P, W}
-    Φin, Φout = zero(T), zero(T)
     # (the constants of `equilibrium_component`, once instead of a `log` per node: the same values)
     θh = -one(T) / α[P]
     ch = T(0.5) * eq.K
     lognorm = ch * log(T(2π) * θh)
-    @inbounds for k in 1:NV
-        v, wk = velocity_node(eq, k)
-        c = sum((v - w) .* n)
-        if c > zero(T)
-            Φin += wk * c * Y[(boff + (k - 1) ÷ W) * N + g][(k - 1) % W + 1]
-        else
-            Φout += wk * c * _equilibrium_value(eq, α, k, θh, ch, lognorm)
-        end
-    end
-    return Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : zero(T)
+    return _returning(_flux_balance(@inline(k -> _block_component(Y, N, g, boff, Val(W), k)),
+                                    @inline(k -> _equilibrium_value(eq, α, k, θh, ch, lognorm)), eq, w, n), zero(T))
 end
 
 # One block of the ghost state of species `eq`: incident components keep the mirrored value, the others take the wall
@@ -198,8 +179,7 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D
     w  = wall.velocity + _slip_velocity(wd, Val(D), T)
     # (a wall at the gas temperature: that of the interior distribution at the wall point, from its blocks)
     θw = _gas_wall(wd) ? _gas_theta(eq, block_moments(bk, Yw, N, nb, g)) : T(wd.temperature)
-    Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * θw)
-    α, ok = θw > zero(T) ? equilibrium_parameters(eq, Uw) : (zero(SVector{D + 2, T}), false)
+    α, ok = _wall_parameters(eq, w, θw)
     ρw = ok ? _block_wall_density(eq, α, Yw, N, g, 0, w, n, Val(W)) : zero(T)      # (the incident flux at the wall point)
     spec = _diffuse_specular(wd, eq, @inline(() -> block_moments(bk, Y, N, nb, g)), Y, N, g, 0, w, n, Val(W))
     return DiffuseBlockParams{1, D + 2, T}(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), SVector{1}(spec))
@@ -222,8 +202,7 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
         boff = @inbounds mb.block_offsets[s]
         θw   = mix.kB * Tw / (@inbounds mix.masses[s])
         _select(mix.species, s) do sp
-            Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θw)
-            α, ok = θw > zero(T) ? equilibrium_parameters(sp, Uw) : (zero(SVector{D + 2, T}), false)
+            α, ok = _wall_parameters(sp, w, θw)
             spec = _diffuse_specular(wd, sp, @inline(() -> _species_moments_from_blocks(sp, Y, N, g, boff, Val(W))), Y, N, g, boff, w, n, Val(W))
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end

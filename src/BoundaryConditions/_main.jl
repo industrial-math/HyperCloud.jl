@@ -94,6 +94,24 @@ end
     return k + (NV1 + 1 - 2 * idx) * NV1^(d - 1)
 end
 
+# The mass fluxes through a wall (normal `n` into the wall, moving at `w`) on the grid of `eq`: the incident flux `Φin` of
+# `fin(k)` over the velocities that hit the wall ((v − w) ⋅ n > 0) and the emitted (negative) flux `Φout` of `fout(k)` over the
+# others; an emission scaled by `_returning` returns what comes in (zero net mass flux)
+@inline function _flux_balance(fin::FI, fout::FO, eq::BGKEquation{D, M, T, NV1, NV}, w::Space{D, T}, n::Space{D, T}) where {FI, FO, D, M, T, NV1, NV}
+    Φin, Φout = zero(T), zero(T)
+    @inbounds for k in 1:NV
+        v, wk = velocity_node(eq, k)
+        c = sum((v - w) .* n)
+        if c > zero(T)
+            Φin += wk * c * fin(k)
+        else
+            Φout += wk * c * fout(k)
+        end
+    end
+    return Φin, Φout
+end
+@inline _returning((Φin, Φout)::Tuple{T, T}, default::T) where {T} = Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : default
+
 # Bracketing node index `i` (nodes[i] ≤ x ≤ nodes[i+1], clamped to the grid) and the linear weight of node i + 1
 @inline function _bracket(nodes::SVector{NV1, T}, x::T) where {NV1, T}
     i = 1
@@ -152,13 +170,7 @@ end
         max(zero(T), (use_eq ? (@inbounds Mr[k]) : zero(T)) + _interp_f(eq, neq, v - (2c) * n, k > NV ? NV : 0))
     end)
     # Mass flux through the wall: incident part of the interior (mirrored) state, emitted part of the reflection
-    Φin, Φout = zero(T), zero(T)
-    @inbounds for k in 1:NV
-        v, wk = velocity_node(eq, k)
-        c = sum((v - w) .* n)
-        c > zero(T) ? (Φin += wk * c * f[k]) : (Φout += wk * c * raw[k])
-    end
-    s = Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : one(T)
+    s = _returning(_flux_balance(@inline(k -> @inbounds f[k]), @inline(k -> @inbounds raw[k]), eq, w, n), one(T))
     return State{M, T}(ntuple(Val(M)) do k
         kk = k > NV ? k - NV : k
         v, _ = velocity_node(eq, kk)
@@ -239,6 +251,13 @@ end
 @inline _slip_velocity(::DiffuseWall{Tw, Nothing}, ::Val{D}, ::Type{T}) where {Tw, D, T} = zero(Space{D, T})
 @inline _slip_velocity(w::DiffuseWall{Tw, <:SVector{D}}, ::Val{D}, ::Type{T}) where {Tw, D, T} = Space{D, T}(w.velocity)
 
+# The macroscopic state of the wall's Maxwellian of unit density at the velocity `w` and thermal speed `θ` on the grid of
+# `sp`, and the parameters of that discrete Maxwellian (`ok = false` for `θ ≤ 0` or where the grid has none)
+@inline _wall_state(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
+    SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θ)
+@inline _wall_parameters(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
+    θ > zero(T) ? equilibrium_parameters(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
+
 HyperCloudCore.uses_wall_state(::DiffuseWall) = true
 # (the three-argument form balances at the mirror point: the operator on its own, outside a `MirrorBC`)
 @inline (wd::DiffuseWall)(eq::BGKEquation{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
@@ -250,21 +269,10 @@ HyperCloudCore.uses_wall_state(::DiffuseWall) = true
     θw > zero(T) || return f           # (a wall point without a gas temperature: the mirrored state)
     α  = T(wd.accommodation)
     # Unit-density discrete Maxwellian of the wall
-    Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * θw)
-    Mw, ok = equilibrium(eq, Uw)
+    Mw, ok = equilibrium(eq, _wall_state(eq, w, θw))
     ok || return f                     # no wall Maxwellian on the grid: the runners refuse such a wall before the run
     # Flux balance of the relative normal velocity at the wall: what the fluid sends into the wall comes back
-    Φin, Φout = zero(T), zero(T)
-    @inbounds for k in 1:NV
-        v, wk = velocity_node(eq, k)
-        c = sum((v - w) .* n)
-        if c > zero(T)
-            Φin += wk * c * fw[k]
-        else
-            Φout += wk * c * Mw[k]
-        end
-    end
-    ρw  = Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : zero(T)
+    ρw  = _returning(_flux_balance(@inline(k -> @inbounds fw[k]), @inline(k -> @inbounds Mw[k]), eq, w, n), zero(T))
     spec = α < one(T) ? _specular(eq, f, n, w) : f
     return State{M, T}(ntuple(Val(M)) do k
         kk = k > NV ? k - NV : k
@@ -341,7 +349,7 @@ function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where 
     wd.accommodation < 1 && _check_symmetric_nodes(eq, tag)
     _gas_wall(wd) && return nothing             # (its Maxwellians are those of the gas, which the grid carries)
     w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
-    Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * T(wd.temperature))
+    Uw = _wall_state(eq, w, T(wd.temperature))
     # `equilibrium` reports success also where the grid cannot carry the wall's Maxwellian (θ_w = 1e-4 on 8 nodes:
     # density 0, the wall swallowed every incoming particle; 0.05: three times the temperature): compare its moments
     Mw, ok = equilibrium(eq, Uw)
@@ -353,14 +361,9 @@ function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where 
     return nothing
 end
 
-# Every species needs its wall Maxwellian on its own grid
-function _check_wall_op(wd::DiffuseWall, eq::BGKMixture{D, M, T}, tag) where {D, M, T}
-    # (also for a wall at the gas temperature, which needs no wall Maxwellian of its own: a sliding velocity of the wrong
-    # length was a MethodError inside the ghost kernel)
-    wd.velocity === nothing || length(wd.velocity) == D ||
-        throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
-    wd.accommodation < 1 && foreach(sp -> _check_symmetric_nodes(sp, tag), eq.species)
-    _gas_wall(wd) && return nothing
+# Every species needs its wall Maxwellian on its own grid: the wall of every species (a wall at the gas temperature has
+# species walls at the gas temperature too, which need only the checks of the sliding velocity and the symmetric nodes)
+function _check_wall_op(wd::DiffuseWall, eq::BGKMixture, tag)
     for (s, m) in zip(eq.species, eq.masses)
         _check_wall_op(_species_wall(wd, eq, m), s, tag)
     end

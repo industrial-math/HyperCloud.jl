@@ -18,16 +18,13 @@ _banner(::_Kinetic) = "Kinetic N-Dimensional Simulation"
 _label(::_Kinetic) = "Kinetic"
 
 function _setup!(context::Dict, ::_Kinetic, eq_macro, conf, params::ParamDict)
-    get(conf.PDE, :block_width, 0) == 0 ||
-        error(":PDE_block_width runs the block form of the BGK models (run_bgk_simulation); it has no effect on the " *
-              "kinetic relaxation of $(nameof(typeof(eq_macro)))")
-    _refuse_block_keys(conf.PDE)
+    _refuse_block_form(conf.PDE, "the kinetic relaxation of $(nameof(typeof(eq_macro)))")
     # the initial condition and the kinetic system are built from the macroscopic equation, the rest of the run in the
     # higher `NK`-dimensional space of the kinetic system
-    _set_equation!(context, eq_macro, get_M(eq_macro))
+    _set_equation!(context, eq_macro)
     IC = build_ic(conf.IC, context)
     eq_kin, source_term = build_kinetic_system(conf.Kinetic, context)
-    _set_equation!(context, eq_kin, get_M(eq_kin))
+    _set_equation!(context, eq_kin)
     _set_sources!(context, ((), (source_term,)))
     return _KineticRun(eq_kin, source_term, eq_macro), IC
 end

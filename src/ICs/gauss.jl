@@ -28,8 +28,8 @@ Gauss(a::State{M, T}, b::Space{D}, width::Real) where {D, M, T} = Gauss{D, M, T}
 function build_ic(::Val{:gauss}, conf::Dict, ctx::Dict)
     T, D, M = ctx[:T]::DataType, ctx[:D]::Int, ctx[:M]::Int
 
-    a = State{M, T}(Tuple(T.(conf[:a])))
-    b = Space{D, T}(Tuple(T.(conf[:b])))
+    a = _ic_vector(conf, :a, M, T)
+    b = _ic_vector(conf, :b, D, T)
     width = T(conf[:width])
 
     return Gauss(a, b, width)

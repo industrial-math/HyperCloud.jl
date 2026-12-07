@@ -26,7 +26,7 @@ function analytical_solution(shared_params::ParamDict)
     
     context[:Equation] = eq
     context[:D] = D
-    context[:M] = _ic_components(eq)
+    context[:M] = _ic_length(eq)
     
     # 2. Build the pure mathematical geometry (handles boundaries and periodicity)
     geom = build_domain(domain_conf, context)
@@ -56,9 +56,10 @@ function euler_limit_solution(params::ParamDict)
 end
 
 # Components of the initial condition: the state itself, except for kinetic models whose initial data are
-# macroscopic (the BGK distribution starts in the Maxwellian of an Euler state).
-_ic_components(eq::HyperbolicPDE) = get_M(eq)
-_ic_components(eq::BGKEquation) = get_D(eq) + 2
+# macroscopic (the BGK distribution starts in the Maxwellian of an Euler state, a mixture's species in theirs).
+_ic_length(eq::HyperbolicPDE) = get_M(eq)
+_ic_length(eq::BGKEquation) = get_D(eq) + 2
+_ic_length(eq::BGKMixture) = num_species(eq) * (get_D(eq) + 2)
 
 # ==============================================================================
 # PDE-SPECIFIC CLOSURE GENERATORS

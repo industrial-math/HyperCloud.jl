@@ -74,7 +74,7 @@ HyperCloudCore.wall_traction(::Union{BGKEquation{D}, BGKMixture{D}}, m::SVector,
     s = zero(SVector{_n_stress(Val(D)), T})
     @inbounds for k in 1:NV
         v, w = velocity_node(sp, k)
-        fk = Y[(boff + (k - 1) ÷ W) * N + p][(k - 1) % W + 1]
+        fk = _block_component(Y, N, p, boff, Val(W), k)
         s += (w * fk) * _stress_term(v)
     end
     return s
