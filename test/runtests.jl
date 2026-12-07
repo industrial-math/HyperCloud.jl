@@ -7,9 +7,10 @@ using Dates
 const HC = HyperCloud
 
 # GLMakie needs a display. On headless CI run with HYPERCLOUD_GUI_TESTS=false
-# (or wrap the job in xvfb-run). `using` must stay at top level.
+# (or wrap the job in xvfb-run). `using` must stay at top level. Only the `examples` group plots, so the other
+# groups' processes don't load the GUI packages.
 const RUN_GUI_TESTS = get(ENV, "HYPERCLOUD_GUI_TESTS", "true") == "true"
-if RUN_GUI_TESTS
+if RUN_GUI_TESTS && get(ENV, "HYPERCLOUD_TEST_GROUP", "") in ("", "examples")
     using PDEStudio
     using GLMakie
 end
@@ -74,6 +75,15 @@ end
 
 "Dispatch to the pipeline named in `params[:sim_func_name]`."
 run_sim(params) = getfield(HyperCloud, params[:sim_func_name])(params)
+
+"""
+    run_once(params)
+
+`run_sim(params)` once per test process: the testsets that check the same run (equal parameters) share its result.
+Only for plain runs (no log checks, hooks, memory limit or checkpoints around them); don't modify the result.
+"""
+run_once(params) = get!(() -> run_sim(params), _RUNS, deepcopy(params))
+const _RUNS = Dict{Dict{Symbol, Any}, Any}()
 @eval HyperCloud dummy_func(params) = $(NoSimData)()
 "Spacetime vector `(x..., t)` as expected by the analytic closures."
 spacetime(x, t) = SVector(Tuple(x)..., Float64(t))
@@ -84,11 +94,11 @@ spacetime(x, t) = SVector(Tuple(x)..., Float64(t))
 Runs the simulation described by `params` and returns the mean absolute error of
 the final snapshot against `analytical_solution(params)`. Returns `(NaN, nothing)`
 if the run failed. The runners catch every exception and return `nothing`, so
-callers must always check `sim !== nothing`.
+callers must always check `sim !== nothing`. (The run is shared, see `run_once`.)
 """
 function l1_error(params; component::Int = 1)
     exact = analytical_solution(params)
-    sim = run_sim(params)
+    sim = run_once(params)
     sim === nothing && return (NaN, nothing)
     xs, us, t = sim.x[end], sim.u[end], sim.t[end]
     err = sum(i -> abs(exact(spacetime(xs[i], t))[component] - us[i][component]), eachindex(xs))
@@ -196,10 +206,10 @@ bgk_sod_params(N; Nv = 16, tau = 1e-5) = Dict{Symbol, Any}(
     :MOOD_criterion => :none,
 )
 
-"Mean density error of a BGK run against the exact Euler solution with the same γ (`(err, sim)`)."
+"Mean density error of a BGK run against the exact Euler solution with the same γ (`(err, sim)`, the run shared)."
 function euler_l1(params)
     exact = euler_limit_solution(params)
-    sim = run_sim(params)
+    sim = run_once(params)
     sim === nothing && return (NaN, nothing)
     xs, us, t = sim.x[end], sim.u[end], sim.t[end]
     return sum(i -> abs(exact(spacetime(xs[i], t))[1] - us[i][1]), eachindex(xs)) / length(xs), sim
@@ -207,6 +217,30 @@ end
 
 "Totals Σ_i U_i of the stored macroscopic snapshots (equal volumes on a regular lattice)."
 totals(sim, snap) = sum(sim.u[snap])
+
+# --- The wall groups (`walls`, `walls-conservative`) ----------------------
+
+const BCD = Dict{Int, AbstractBoundaryCondition}
+
+"1-D BGK gas (γ = 1.4, `M = 2 Nv`) at rest in [0, 1] (no walls set: add `:Grid_bc`)."
+bgk_wall_base(; Ns = 50, tau = 1e-2, tmax = 0.2) = Dict{Symbol, Any}(
+    :PDE_name => :bgk, :PDE_D => 1, :PDE_gamma => 1.4, :PDE_Nv => 16, :PDE_vmax => 6.0, :PDE_tau => tau,
+    :sim_func_name => :run_bgk_simulation, :tmax => tmax, :snapshots => 1,
+    :Grid_domain => :rectangular, :Grid_mins => (0.0,), :Grid_maxs => (1.0,), :Grid_Ns => (Ns,),
+    :Grid_periodic => false, :Grid_randomness_factor => (0.0,), :Grid_seed => 1, :Grid_mover => :none,
+    :Weight_name => :exponential, :Weight_alpha => 1.0, :Weight_range => 2.5,
+    :IC_name => :riemann, :IC_uL => (1.0, 0.0, 2.5), :IC_uR => (1.0, 0.0, 2.5), :IC_p0 => (0.5,), :IC_n => (1.0,),
+    :Time_CFL => 0.2, :Time_stepper => :ARS222,
+    :Scheme_name => :MUSCL, :Scheme_order => 2, :Flux_name => :Rusanov, :Limiter_name => :none, :MOOD_criterion => :none)
+
+# Mass of the final state minus the initial mass (trapezoid rule over the sorted 1-D cloud: the mean of the point
+# values is not the mass, the wall particles at both ends count half)
+function mass_change(sim)
+    xs = [x[1] for x in sim.x[end]]
+    o = sortperm(xs)
+    trap(us) = sum((us[o[i]][1] + us[o[i + 1]][1]) / 2 * (xs[o[i + 1]] - xs[o[i]]) for i in 1:length(o) - 1)
+    return trap(sim.u[end]) - trap(sim.u[1])
+end
 
 const IMEX_STEPPERS = (:ARS222, :ARS233, :IMEXEuler, :PRSSP3, :SSP332)
 
@@ -224,14 +258,17 @@ const KNOWN_BROKEN_METHODS = Dict{String, String}()
 #                              one per 2.5 GiB of free memory; a group peaks at 1.4-2 GiB); 1 runs every group in
 #                              this process, one after the other.
 #   HYPERCLOUD_TEST_GROUP=name runs one group in this process (what the parallel runner starts).
+# The parallel runner starts the groups in this order, the longest first (with fewer processes than groups, a long
+# group started last decides the wall time). Tests that compile the same type combinations belong in one group.
 const TEST_GROUPS = [
-    "units"    => ["units.jl", "param_identity.jl"],
-    "sims-bgk" => ["sims_bgk.jl", "blocks.jl"],
-    "sweep-a"  => ["sims_sweep.jl"],
-    "sweep-b"  => ["sims_sweep.jl"],
-    "sims"     => ["sims.jl", "checkpoint.jl"],
-    "walls"    => ["sims_walls.jl"],
-    "examples" => ["examples.jl"],
+    "walls-conservative" => ["walls_conservative.jl"],
+    "sims-bgk"           => ["sims_bgk.jl", "blocks.jl"],
+    "walls"              => ["sims_walls.jl"],
+    "sims"               => ["sims.jl", "checkpoint.jl"],
+    "examples"           => ["examples.jl", "sims_sod.jl"],
+    "sweep-a"            => ["sims_sweep.jl"],
+    "sweep-b"            => ["sims_sweep.jl"],
+    "units"              => ["units.jl", "param_identity.jl"],
 ]
 const TEST_GROUP = get(ENV, "HYPERCLOUD_TEST_GROUP", "")
 TEST_GROUP == "" || TEST_GROUP in first.(TEST_GROUPS) ||
