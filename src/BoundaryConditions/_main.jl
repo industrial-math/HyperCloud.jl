@@ -28,12 +28,9 @@ Operator of a reflecting (slip, adiabatic) wall for [`MirrorBC`](@extref HyperCl
   curvature `H`, `u_t` the tangential velocity relative to the wall), extrapolated log-linearly (always positive;
   the exponent `2 d ∂p/∂n / p` bounded to ±1/2), its density follows isentropically and its tangential velocity that
   of a flow along the curved wall that is irrotational in the lab frame, `u_t' = u_t - 2 d (H u_t - P_t(Ωᵀ n))`
-  relative to the wall (Dadone & Grossman's curvature-corrected symmetry, Galilean invariant). Measured: an
-  oscillating piston 0.18 % of the wave amplitude at 2400 particles (first order with the even mirror); a disc
-  spinning in a gas at rest keeps it at rest to 1e-15 (the material acceleration alone stirred it by 1 %); the
-  potential vortex between static circles, L1 error of ρ 1.6e-3 / 6.8e-4 / 2.1e-4 for N = 50 / 100 / 200 (order
-  1.3–1.7; 1.2e-2 / 6.2e-3 / 3.5e-3 with the even mirror) and the near-wall velocity error eight times smaller. The
-  tangential correction is bounded by half the relative tangential speed, like the pressure exponent.
+  relative to the wall (Dadone & Grossman's curvature-corrected symmetry, Galilean invariant; the measurements are on
+  the [Verification](@ref "Walls and moving boundaries: measurements") page). The tangential correction is bounded by half the
+  relative tangential speed, like the pressure exponent.
 - **BGK:** specular reflection of the distribution, `f'(v) = f(v - 2 ((v - w) ⋅ n) n)`. Exact on the tensor
   velocity grid when the reflection maps the grid onto itself: a wall normal along an axis whose normal wall
   velocity equals the grid centre on that axis (`:PDE_vcenter`; a static wall on a grid centred at 0), where the
@@ -197,8 +194,7 @@ makes the mass flux through the wall vanish: the incident flux **of the interior
 returns (the fit of the mirror image evaluated at the wall, `uses_wall_state`); the components pointing into the
 wall keep the mirrored interior values. Balanced at the ghost's mirror point instead, the returning density differed
 from ghost to ghost by the depth of its mirror point, which doubled the scheme's mass flux through the wall out of
-equilibrium (the 1-D tube between a cold gas and warm walls at N = 50/100/200/400: 1.15e-2/7.1e-3/4.2e-3/2.4e-3 of
-the mass before, 7.0e-3/3.6e-3/1.9e-3/9.8e-4 now). What remains is the first-order mismatch between the ghost's
+equilibrium (see [Verification](@ref "Walls and moving boundaries: measurements")). What remains is the first-order mismatch between the ghost's
 balance point and the depth of its interior partners in the per-velocity upwind flux; the specular wall, an exact
 node flip, conserves to the scheme's order. The wall velocity `w` is the piece's
 velocity from the `WallPoint` plus `velocity` (a tangential sliding velocity, e.g. the plates of a Couette

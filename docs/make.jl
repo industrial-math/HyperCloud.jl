@@ -50,6 +50,8 @@ makedocs(;
         "Walls and Moving Boundaries" => "walls.md",
         "Convenience Wrappers" => "wrappers.md",
         "Builder API" => "builder.md",
+        "Verification" => "verification.md",
+        "Benchmarks" => "benchmarks.md",
         "AI Signoff Report" => "aisignoff.md",
     ],
 )
