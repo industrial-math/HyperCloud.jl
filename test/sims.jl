@@ -128,7 +128,8 @@
         # Ctrl-C is not a failed run: the runners pass an InterruptException on (it ended only the current run of a sweep)
         old = HC._INTERRUPT_EXCEPTION[]
         try
-            HC._INTERRUPT_AT_STEP[], HC._INTERRUPT_EXCEPTION[] = 2, InterruptException()
+            # (step 1: the kinetic run here takes a single step, 0.4 Δx / 2 = tmax)
+            HC._INTERRUPT_AT_STEP[], HC._INTERRUPT_EXCEPTION[] = 1, InterruptException()
             @test_throws InterruptException run_direct_simulation(p)
             @test_throws InterruptException run_kinetic_simulation(kin)
             @test_throws InterruptException run_bgk_simulation(bgk_wave_params(16; tau = 1e-2, stepper = :ARS222, order = 2))
