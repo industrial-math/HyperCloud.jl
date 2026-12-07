@@ -80,7 +80,7 @@ floored at ``\varepsilon \min(p_L, p_R)``. Initial states that are already vacuu
 
 `slip_wall()` is the reflecting wall (`MirrorBC` with the `SlipWall` operator: velocity reflected relative to the
 wall, which may move; density and pressure of the mirrored state, corrected at an accelerating, rotating or curved
-wall). See [Walls and Moving Boundaries](@ref) for the ghost state, the measured shock reflection and the piston.
+wall). See [Walls and Moving Boundaries](@ref) for the ghost state and the piston, and [Verification](@ref "Walls and moving boundaries: measurements") for the measured shock reflection.
 
 ## API
 

@@ -62,11 +62,16 @@ The loop also logs the execution backend of the parallel loops (see
 - `sim.u[k]` holds `snapshot_state(u)` of every particle's state: the state itself by default, the macroscopic moments
   for the kinetic and BGK runners.
 - `sim.params`: the keyword `params`, the run's parameters. They name the dataset's file in PDEStudioCore's pipeline.
-- `sim.metadata`: the run's metadata (`run_metadata`):
-  - the HyperCloudCore version, the backend and the float type;
-  - the steps and the time reached;
-  - `:stopped_early`, `:finite`;
-  - `:restarts` with a checkpoint.
+- `sim.metadata`: the run's metadata (`run_metadata`: information about the run that is not data and is never
+  plotted):
+  - `:hypercloudcore` (the HyperCloudCore version), `:backend` and `:float_type`;
+  - `:steps` and `:t_final` (the time reached);
+  - `:stopped_early` (`true` if the run stopped before `tmax`, e.g. after a blow-up) and `:finite` (`false` if the last
+    stored state is not finite: a blow-up the time step does not see, with a fixed `dt` or constant wave speeds, is
+    only detected at stored snapshots and can reach `tmax`). A blown-up run is cached like any other, so check both
+    flags before using it;
+  - `:restarts` with a checkpoint;
+  - `:bodies` with a free body: its trajectory per time step (see [Free bodies](@ref)).
 - `sim.stats`: the statistics of the run, each registered with the dimensions it keeps:
 
 | statistic | kept | value |
@@ -76,6 +81,8 @@ The loop also logs the execution backend of the parallel loops (see
 | `:final_particle_count` | `Symbol[]` | particles of the grid at the end, ghosts included |
 | `:particle_count` | `:time` | particles stored in each snapshot |
 | each of `snapshot_fields` | `:all` | that per-particle array of the grid at each snapshot, aligned with `sim.x[k]` |
+| `:body_x`, `:body_angle`, `:body_force`, … | `:time` | with a free body: its state at each snapshot ([`HyperCloud.BODY_STATISTICS`](@ref)) |
+| `:reserved_particles`, `:reserved_bytes` | `:none` | with a [memory limit](@ref "Memory limit"): the reservation |
 
 `snapshot_fields` (keyword, default [`DEFAULT_SNAPSHOT_FIELDS`](@ref) `= (:volumes, :particle_orders)`) names the
 per-particle arrays of the grid stored with every snapshot: `:volumes`, `:particle_orders`, `:neighbor_counts`,
