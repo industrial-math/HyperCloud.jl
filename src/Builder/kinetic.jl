@@ -19,9 +19,16 @@ function build_kinetic_system(kin_conf::Dict, context::Dict)
     relax_config = kin_conf[:velocities]::Tuple
     relax_eps = T(kin_conf[:epsilon])
     relax_indices = collect(Int, kin_conf[:indices])      # a Vector or a tuple, as for every other key
-    
-    km = Kin2Macro(relax_indices)
     eq_kin = LinearAdvection(relax_config, T)
+    NK = get_M(eq_kin)
+    # (one range of kinetic components per macroscopic component: a list of another length was a bare BoundsError)
+    (length(relax_indices) == NM + 1 && issorted(relax_indices; lt = <=) && first(relax_indices) == 1 &&
+     last(relax_indices) == NK + 1) ||
+        throw(ArgumentError(":Kinetic_indices must be the $(NM + 1) increasing edges of the ranges of kinetic components of the $NM " *
+                            "component(s) of $(nameof(typeof(eq_macro))), from 1 to the number of kinetic components + 1 = " *
+                            "$(NK + 1); got $(relax_indices)"))
+
+    km = Kin2Macro(relax_indices)
     
     coeffs = State{NM, T}(ntuple(m -> one(T) / T(relax_indices[m+1] - relax_indices[m]), Val(NM)))
     interior_factor = T(get(kin_conf, :interior_factor, D)) 

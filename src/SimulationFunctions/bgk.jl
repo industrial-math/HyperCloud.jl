@@ -92,7 +92,7 @@ function run_bgk_simulation(params::ParamDict)::Union{AbstractSimData, Nothing}
         # 8. Time Settings
         is_cfl = haskey(time_conf, :CFL)
         dt = is_cfl ? T(time_conf[:CFL]) : T(time_conf[:dt])
-        tmax = T(get(time_conf, :tmax, params[:tmax]))
+        tmax = T(_tmax(time_conf, params))
 
         # 9. Execution
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
@@ -117,6 +117,7 @@ function run_bgk_simulation(params::ParamDict)::Union{AbstractSimData, Nothing}
         return sim_data
 
     catch e
+        e isa InterruptException && rethrow()             # Ctrl-C ends the session's work, it is not a failed run
         @error "Error during BGK Simulation!" exception=(e, catch_backtrace())
         return nothing
     end
@@ -217,7 +218,7 @@ function _run_bgk_blocks(params::ParamDict, context::Dict, eq, W::Int)
 
     is_cfl = haskey(time_conf, :CFL)
     dt = is_cfl ? T(time_conf[:CFL]) : T(time_conf[:dt])
-    tmax = T(get(time_conf, :tmax, params[:tmax]))
+    tmax = T(_tmax(time_conf, params))
     ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
     sim_data = solve_equation(                        # (the run as a dataset, see `solve_equation`)
         method, bk, pg, bs, tmax, dt;
@@ -271,7 +272,7 @@ function _run_bgk_devices(params::ParamDict, context::Dict, eq, bk, IC, pg, geom
 
     is_cfl = haskey(time_conf, :CFL)
     dt = is_cfl ? T(time_conf[:CFL]) : T(time_conf[:dt])
-    tmax = T(get(time_conf, :tmax, params[:tmax]))
+    tmax = T(_tmax(time_conf, params))
     ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
     sim_data = solve_equation(                        # (the run as a dataset, see `solve_equation`)
         devs, bk, tmax, dt;
@@ -298,6 +299,14 @@ function _block_scheme_conf(params::ParamDict)
     conf = extract_namespace(params, :Scheme)
     haskey(conf, :streamed) || (conf[:streamed] = true)
     return conf
+end
+
+# The final time of a run: `:Time_tmax`, or the plain `:tmax` (looked up only when the namespaced key is absent, so a
+# configuration with `:Time_tmax` alone runs)
+function _tmax(time_conf::Dict, params::Dict)
+    haskey(time_conf, :tmax) && return time_conf[:tmax]
+    haskey(params, :tmax) || throw(ArgumentError("the final time is missing: set :tmax (or :Time_tmax)"))
+    return params[:tmax]
 end
 
 # `:PDE_block_width`: absent or 0 is the standard form, a positive integer the block form

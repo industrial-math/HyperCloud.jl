@@ -28,9 +28,11 @@ end
 # The signed distance is summed without `dot`, which uses `muladd`: a fused multiply-add rounds differently
 # from mul + add, and whether `muladd` fuses depends on the compiled context, so a particle exactly on the
 # hyperplane got different states from the runner and from the analytic reference.
-@inline signed_distance(ic::Riemann{D}, pos::Space{D}) where {D} =
+# (an internal name: `signed_distance` is HyperCloudCore's exported function of the shapes, which a function of that
+# name in this module hid, so `signed_distance(Ball(…), x)` failed after `using HyperCloud`)
+@inline _plane_distance(ic::Riemann{D}, pos::Space{D}) where {D} =
     sum(ntuple(d -> (pos[d] - ic.p0[d]) * ic.n[d], Val(D)))
-(ic::Riemann{D})(pos::Space{D}) where {D} = signed_distance(ic, pos) < 0 ? ic.uL : ic.uR
+(ic::Riemann{D})(pos::Space{D}) where {D} = _plane_distance(ic, pos) < 0 ? ic.uL : ic.uR
 
 function build_ic(::Val{:riemann}, conf::Dict, ctx::Dict)
     T, D, M = ctx[:T]::DataType, ctx[:D]::Int, ctx[:M]::Int

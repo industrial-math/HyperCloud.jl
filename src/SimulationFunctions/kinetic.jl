@@ -35,6 +35,10 @@ function run_kinetic_simulation(params::ParamDict)::Union{AbstractSimData, Nothi
         
         # 2. Base Macroscopic Equation
         eq_macro = build_equation(pde_conf, context)
+        get(pde_conf, :block_width, 0) == 0 ||
+            error(":PDE_block_width runs the block form of the BGK models (run_bgk_simulation); it has no effect on the " *
+                  "kinetic relaxation of $(nameof(typeof(eq_macro)))")
+        _refuse_block_keys(pde_conf)
         D = get_D(eq_macro)
         
         context[:Equation] = eq_macro 
@@ -78,7 +82,7 @@ function run_kinetic_simulation(params::ParamDict)::Union{AbstractSimData, Nothi
         # 8. Time Settings
         is_cfl = haskey(time_conf, :CFL)
         dt = is_cfl ? T(time_conf[:CFL]) : T(time_conf[:dt])
-        tmax = T(get(time_conf, :tmax, params[:tmax]))
+        tmax = T(_tmax(time_conf, params))
         
         # 9. Execution
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
@@ -103,6 +107,7 @@ function run_kinetic_simulation(params::ParamDict)::Union{AbstractSimData, Nothi
         return sim_data
 
     catch e
+        e isa InterruptException && rethrow()             # Ctrl-C ends the session's work, it is not a failed run
         @error "Error during Kinetic Simulation!" exception=(e, catch_backtrace())
         return nothing
     end

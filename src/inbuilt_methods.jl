@@ -44,7 +44,9 @@ function create_method(timestepper::Symbol, main_gradient::Symbol, order::Int;
     
     # Add any extra kwargs (like the ignore lists)
     for (k, v) in kwargs
-        dict[Symbol(k)] = v isa String ? Symbol(v) : v
+        # (a string that is a name becomes a Symbol, as the keys of the builders are; any other string, an expression
+        # for a shape or a note with spaces, stays a string)
+        dict[Symbol(k)] = v isa String && Base.isidentifier(v) ? Symbol(v) : v
     end
     
     # Auto-Generate the Label

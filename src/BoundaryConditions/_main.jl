@@ -317,10 +317,28 @@ function _check_wall_op(op, eq::HyperbolicPDE{D, M, T}, tag) where {D, M, T}
     return nothing
 end
 
+# The specular reflection at a wall along an axis flips the node index, `i → NV1 + 1 − i`: exact only on nodes and weights
+# symmetric about the grid's centre. `velocity_grid` gives such sets; the constructor `BGKEquation(Val(D), nodes, weights, …)`
+# takes any, and on others the flip was a wrong reflection without a message.
+_check_symmetric_nodes(eq, tag) = nothing
+function _check_symmetric_nodes(eq::BGKEquation{D, M, T, NV1}, tag) where {D, M, T, NV1}
+    tx, tw = 8 * eps(T) * maximum(abs, eq.nodes), 8 * eps(T) * maximum(abs, eq.weights)
+    all(i -> abs(eq.nodes[i] + eq.nodes[NV1 + 1 - i]) <= tx && abs(eq.weights[i] - eq.weights[NV1 + 1 - i]) <= tw, 1:NV1) ||
+        throw(ArgumentError("the wall of boundary tag $tag reflects specularly, which needs velocity nodes and weights that are " *
+                            "symmetric about the centre of the velocity grid (`velocity_grid` gives such sets)"))
+    return nothing
+end
+function _check_wall_op(op::SlipWall, eq::Union{BGKEquation{D, M, T}, BGKMixture{D, M, T}}, tag) where {D, M, T}
+    invoke(_check_wall_op, Tuple{Any, HyperbolicPDE{D, M, T}, Any}, op, eq, tag)
+    eq isa BGKMixture ? foreach(sp -> _check_symmetric_nodes(sp, tag), eq.species) : _check_symmetric_nodes(eq, tag)
+    return nothing
+end
+
 function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where {D, M, T}
     wd.velocity === nothing || length(wd.velocity) == D ||
         throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
     invoke(_check_wall_op, Tuple{Any, HyperbolicPDE{D, M, T}, Any}, wd, eq, tag)
+    wd.accommodation < 1 && _check_symmetric_nodes(eq, tag)
     _gas_wall(wd) && return nothing             # (its Maxwellians are those of the gas, which the grid carries)
     w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
     Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * T(wd.temperature))
@@ -337,6 +355,11 @@ end
 
 # Every species needs its wall Maxwellian on its own grid
 function _check_wall_op(wd::DiffuseWall, eq::BGKMixture{D, M, T}, tag) where {D, M, T}
+    # (also for a wall at the gas temperature, which needs no wall Maxwellian of its own: a sliding velocity of the wrong
+    # length was a MethodError inside the ghost kernel)
+    wd.velocity === nothing || length(wd.velocity) == D ||
+        throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
+    wd.accommodation < 1 && foreach(sp -> _check_symmetric_nodes(sp, tag), eq.species)
     _gas_wall(wd) && return nothing
     for (s, m) in zip(eq.species, eq.masses)
         _check_wall_op(_species_wall(wd, eq, m), s, tag)

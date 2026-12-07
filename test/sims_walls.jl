@@ -366,7 +366,7 @@ end
             @test sim !== nothing
             sim === nothing && continue
             us = sim.u[end]
-            @test 1.7 < θ(us[end]) < 2.0 && abs(θ(us[1]) - 1) < 0.01            # measured 1.83 / 1.86 next to the hot wall
+            @test 1.7 < θ(us[end]) < 2.0 && abs(θ(us[1]) - 1) < 0.01            # measured 1.823 / 1.850 next to the hot wall
             @test all(x -> 0.99 < x < 2.0, θ.(us)) && θ(us[end - 5]) > θ(us[5])    # (the profile is not strictly monotone: 1e-3 ripples at the cold wall)
             push!(drift, abs(mass_change(sim)))
         end
@@ -790,6 +790,17 @@ end
         # the block form is the same run
         db, sb = drift(true, 50; PDE_block_width = 8)
         @test abs(db - d1) < 1e-10 && maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sb.u[end], s1.u[end])) < 1e-9
+        # A divergence fit of degree 3 (MUSCL3, MUSCL4, stencil radius 3.5): the far ghost of a stencil has a weight
+        # against its offset, and its pair cannot be closed. What it carries is handed back like the pair defects: the
+        # content of the cloud's volumes stays (the A1 review of 0.8.7 measured −3.1e-3 and −2.9e-3 here)
+        for (order, extra) in ((3, ()), (4, ()), (3, (:PDE_block_width => 8,)))
+            sim = run_bgk_simulation(merge(bgk_wall_base(; Ns = 50, tmax = 0.2), Dict{Symbol, Any}(:Grid_volumes => :mls, :snapshot_fields => (:volumes,),
+                :Scheme_order => order, :Weight_range => 3.5, :Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)), extra...)))
+            @test sim !== nothing
+            sim === nothing && continue
+            vcont(k) = sum(first(sim.stats[:volumes][k][i]) * sim.u[k][i][1] for i in eachindex(sim.u[k]))
+            @test abs(vcont(lastindex(sim.t)) / vcont(1) - 1) < 1e-11
+        end
         # with MOOD (partial passes) the wall keeps its mass as well
         dm, _ = drift(true, 50; MOOD_criterion = :K, MOOD_strategy = :EPD1, MOOD_delta_relax = 1e-4, Flux_name = :AlignedRusanov)
         @test abs(dm) < 2e-4

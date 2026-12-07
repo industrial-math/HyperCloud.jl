@@ -132,11 +132,11 @@ end
 
 # --- the diffuse (Maxwell) wall ---------------------------------------------------------------------------------------
 # The parameters of a ghost: the exponential parameters of the unit-density wall Maxwellian of every species, the density
-# that returns the incident flux, whether the wall Maxwellian exists, and the node flip for the specular share
+# that returns the incident flux, whether the wall Maxwellian of the species exists, and the node flip for the specular share
 struct DiffuseBlockParams{L, P, T}
     alpha::SVector{L, SVector{P, T}}
     rho_w::SVector{L, T}
-    ok::Bool
+    ok::SVector{L, Bool}
     spec::SVector{L, SpecularParams{P, T}}       # the specular share of an accommodation below one
 end
 
@@ -202,10 +202,10 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D
     α, ok = θw > zero(T) ? equilibrium_parameters(eq, Uw) : (zero(SVector{D + 2, T}), false)
     ρw = ok ? _block_wall_density(eq, α, Yw, N, g, 0, w, n, Val(W)) : zero(T)      # (the incident flux at the wall point)
     spec = _diffuse_specular(wd, eq, @inline(() -> block_moments(bk, Y, N, nb, g)), Y, N, g, 0, w, n, Val(W))
-    return DiffuseBlockParams{1, D + 2, T}(SVector{1}(α), SVector{1}(ρw), ok, SVector{1}(spec))
+    return DiffuseBlockParams{1, D + 2, T}(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), SVector{1}(spec))
 end
 @inline function HyperCloudCore.block_wall_apply(wd::DiffuseWall, bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
-    prm.ok || return U
+    (@inbounds prm.ok[1]) || return U
     w = wall.velocity + _slip_velocity(wd, Val(D), T)
     return _diffuse_block(bk.eq, U, (b - 1) * W, prm.alpha[1], prm.rho_w[1], T(wd.accommodation), prm.spec[1], Y, N, g, 0, w, wall.normal)
 end
@@ -228,12 +228,12 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end
     end
-    return DiffuseBlockParams{L, D + 2, T}(SVector{L}(map(first, res)), SVector{L}(map(r -> r[2], res)), all(map(r -> r[3], res)),
+    return DiffuseBlockParams{L, D + 2, T}(SVector{L}(map(first, res)), SVector{L}(map(r -> r[2], res)), SVector{L, Bool}(map(r -> r[3], res)),
                                             SVector{L, SpecularParams{D + 2, T}}(map(last, res)))
 end
 @inline function HyperCloudCore.block_wall_apply(wd::DiffuseWall, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
-    prm.ok || return U
     s, bl = species_of_block(mb, b)
+    (@inbounds prm.ok[s]) || return U          # (a species without a wall Maxwellian is mirrored, the others are not: as the standard form)
     boff  = @inbounds mb.block_offsets[s]
     w     = wall.velocity + _slip_velocity(wd, Val(D), T)
     α, ρw, spec = (@inbounds prm.alpha[s]), (@inbounds prm.rho_w[s]), (@inbounds prm.spec[s])

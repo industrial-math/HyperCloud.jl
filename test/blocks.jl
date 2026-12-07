@@ -561,5 +561,14 @@ end
         prm = HyperCloudCore.block_wall_reduce(SlipWall(), mb, Ym, 1, 7, 1, wallm)
         g_blk = vcat((HyperCloudCore.block_wall_apply(SlipWall(), mb, Ym[b], b, prm, wallm, Ym, 1, 7, 1) for b in 1:7)...)
         @test maximum(abs.(g_std - g_blk)) < 1e-13
+        # a species without a wall Maxwellian is mirrored, the other species get their wall state, as in the standard
+        # form (one flag for the whole ghost mirrored every species). Blocks 1-4 are the first species, 5-7 the second.
+        wd   = DiffuseWall(1.0)
+        prm0 = HyperCloudCore.block_wall_reduce(wd, mb, Ym, 1, 7, 1, wallm)
+        @test all(prm0.ok)
+        prm1 = typeof(prm0)(prm0.alpha, prm0.rho_w, SVector(true, false), prm0.spec)
+        full = [HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, prm0, wallm, Ym, 1, 7, 1) for b in 1:7]
+        part = [HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, prm1, wallm, Ym, 1, 7, 1) for b in 1:7]
+        @test part[1:4] == full[1:4] && part[5:7] == Ym[5:7] && any(b -> full[b] != Ym[b], 1:4) && any(b -> full[b] != Ym[b], 5:7)
     end
 end
