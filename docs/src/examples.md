@@ -32,13 +32,18 @@ Rankine–Hugoniot plateau behind it, against the exact `exact_piston` (referenc
 300 particles over `[0, 1.5]`, `tmax = 0.3`, MUSCL2 with the VK limiter and MUSCL3 with MOOD U2. Other piston
 speeds and face positions: `euler_1d_piston(speed = 0.8, face = 1.2)` (shape and reference together; the shape is a
 string, so the speed is part of the parameter hash). See [Walls and Moving Boundaries](@ref).
+Because of these keyword arguments the function cannot be passed uncalled to `@sim` or `@plot`: PDEStudioCore's
+`to_simulation_config` accepts only functions without arguments. Run its configuration directly,
+`run_all_simulations(euler_1d_piston())`, or give the macros a wrapper without arguments:
+`piston08() = euler_1d_piston(speed = 0.8)`, then `@plot piston08`.
 
 ### 1D Sod shock tube (`euler_1d_sod`)
 
 The classic Riemann problem for the Euler equations with ``\gamma = 1.4``.
 
 - **Data:** ``(\rho, u, p) = (1, 0, 1)`` for ``x < 0`` and ``(0.125, 0, 0.1)`` for ``x > 0``,
-  given to the IC as conservative states. `SOD_LEFT` and `SOD_RIGHT` hold them.
+  given to the IC as conservative states. The constants `HyperCloud.SOD_LEFT` and
+  `HyperCloud.SOD_RIGHT` (not exported) hold them.
 - **Grid:** 330 jittered particles on ``[-0.5, 0.5]``, fixed Dirichlet on the left and outflow
   on the right, `tmax = 0.2`.
 - **Methods:** the exact solution, first-order `RK2Upwind1`, `RK2MUSCL2_VK` (Venkatakrishnan

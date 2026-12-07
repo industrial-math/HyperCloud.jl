@@ -21,7 +21,7 @@ given as conservative variables.
 - **Construction.** `EulerEquation(Val(D), T, gamma, rep)` sets `M = D + 2`. `rep` is the
   representation tag (default `Conservative()`).
 - **Variables.** `prim2cons` maps ``(\rho, \vec u, p) \mapsto (\rho, \rho\vec u, E)``. `cons2prim`
-  is its inverse and floors density and pressure at ``10^{-7}``.
+  is its inverse and floors density and pressure at ``10^{-9}``.
 - **Flux.** Defined for the `Conservative` representation.
 - **Wave speed.** `max_eigenvalue` returns ``|u_d| + c`` with ``c = \sqrt{\gamma p / \rho}``, using
   a ``10^{-9}`` floor on density and pressure. For `Conservative` it expects conservative
@@ -60,7 +60,9 @@ For `Riemann` initial data in 1D the closure computes the exact solution (e.g. f
 shock tube):
 
 1. **Star pressure.** ``p^*`` is found with Newton's method on the pressure function, using a
-   finite-difference derivative and the tolerance ``|f(p^*)| < 10^{-9}``. This gives ``u^*``.
+   finite-difference derivative and a tolerance relative to the data,
+   ``|f(p^*)| \le 16\,\varepsilon\,(|u_L| + |u_R| + c_L + c_R)`` with the machine epsilon ``\varepsilon`` of the float
+   type. This gives ``u^*``.
 2. **Wave types.** Each outer wave is a shock if ``p^* > p_{L/R}``, otherwise a rarefaction.
 3. **Evaluation.** At a point ``(x, t)`` the closure selects the region by the similarity
    variable ``(x - x_0)/t``: outer state, rarefaction fan, star state left or right of the
@@ -73,13 +75,13 @@ orientations of the same data give the same solution.
 ``2(c_L + c_R)/(\gamma - 1) \le u_R - u_L`` (Toro, Sec. 4.6), the two rarefactions do not meet: the
 solution is the left fan up to its tail ``u_L + 2c_L/(\gamma - 1)``, vacuum (``\rho = p = 0``, zero
 momentum) up to ``u_R - 2c_R/(\gamma - 1)``, and the right fan beyond. Close to this limit ``p^*`` is
-floored at ``10^{-9}``. Initial states that are already vacuum (``\rho_{L/R} = 0``) are not handled.
+floored at ``\varepsilon \min(p_L, p_R)``. Initial states that are already vacuum (``\rho_{L/R} = 0``) are not handled.
 
 ## Walls
 
-`slip_wall()` is the reflecting wall (`MirrorBC` with the `SlipWall` operator: density and pressure of the mirrored
-state, velocity reflected relative to the wall, which may move). See [Walls and Moving Boundaries](@ref) for the
-measured shock reflection and piston.
+`slip_wall()` is the reflecting wall (`MirrorBC` with the `SlipWall` operator: velocity reflected relative to the
+wall, which may move; density and pressure of the mirrored state, corrected at an accelerating, rotating or curved
+wall). See [Walls and Moving Boundaries](@ref) for the ghost state, the measured shock reflection and the piston.
 
 ## API
 

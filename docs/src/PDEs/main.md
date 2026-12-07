@@ -67,9 +67,11 @@ Exact solutions currently available:
 | `BurgersEquation` | `Gauss` | any `D`, before the breaking time |
 | `BurgersEquation` | `Box` | 1D |
 | `EulerEquation` | `Riemann` | 1D |
+| `BGKEquation`, collisionless (`:PDE_tau => Inf`) | any | any `D` (free transport of every velocity, wrapped on periodic axes) |
 
 Other combinations fall back to a warning. Burgers returns the initial condition (exact only
-at `t = 0`); every other equation returns `nothing`.
+at `t = 0`); every other equation returns `nothing`, also the BGK equation with a finite relaxation
+time (compare it with [`euler_limit_solution`](@ref) for small ``\tau``).
 
 To add an exact solution, add a method for your combination:
 
