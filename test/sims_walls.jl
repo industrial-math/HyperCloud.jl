@@ -412,11 +412,14 @@ end
             tD = HyperCloudCore.wall_traction(eqD, mD, WallPoint(zero(SVector{D, Float32}), nD, 0f0, zero(SVector{D, Float32})))
             @test tD isa SVector{D, Float32} && isapprox(tD, 1.1f0 * nD; rtol = 1e-3)
         end
-        # the block form adds the blocks up to the same moments
+        # the block form gives the moments per block, which HyperCloudCore adds up over the blocks to the same moments; the
+        # traction is the BGK equation's (`parent_equation`)
         bk = BGKBlocks(eq, Val(8))
         Y  = [State{8, Float64}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:HyperCloudCore.num_blocks(bk)]
+        stress_sum(eqb, Yb) = HyperCloudCore._sum_blocks(HyperCloudCore.block_stress_moments, (eqb,), Yb, 1, length(Yb), 0, 1)
         @test HyperCloudCore.stress_moments_type(bk) === SVector{6, Float64}
-        @test (@inferred HyperCloudCore.block_stress_moments(bk, Y, 1, length(Y), 1)) ≈ m
+        @test (@inferred stress_sum(bk, Y)) ≈ m
+        @test HyperCloudCore.parent_equation(bk) === eq
         @test HyperCloudCore.wall_traction(bk, m, wall(n, u)) == HyperCloudCore.wall_traction(eq, m, wall(n, u))
         # the mixture: the mass-weighted sum of the species; two identical species are the single gas
         lam = [19.96 1.153; 1.153 17.52]
@@ -430,7 +433,8 @@ end
         @test isapprox(HyperCloudCore.wall_traction(mix, mm, wall(n, (0.2, 0.1))), (1.0 + 0.3) * 1.0 * n; rtol = 1e-4)   # (the discrete Maxwellians carry the second moments to 1e-5 on 16 nodes)
         mb = MixtureBlocks(mix, Val(8))
         Ym = [State{8, Float64}(ntuple(j -> fm[(b - 1) * 8 + j], 8)) for b in 1:HyperCloudCore.num_blocks(mb)]
-        @test (@inferred HyperCloudCore.block_stress_moments(mb, Ym, 1, length(Ym), 1)) ≈ mm
+        @test (@inferred stress_sum(mb, Ym)) ≈ mm
+        @test HyperCloudCore.wall_traction(mb, mm, wall(n, (0.2, 0.1))) == HyperCloudCore.wall_traction(mix, mm, wall(n, (0.2, 0.1)))
         @test (@inferred HyperCloud._mixture_temperature(mix, species_moments(mix, fm))) ≈ 1.0 atol = 1e-8
         # The walls' reductions on blocks run in device kernels: nothing in them may be left to run time. (In 0.8.6 a
         # boxed variable in the mixture's temperature left the wall temperature untyped, and no diffuse wall of a
@@ -452,7 +456,7 @@ end
             @test op_allocs(op, e, g, wp) == 0
         end
         # (the same for the load's moments, which the stepper gathers in a kernel)
-        moments_allocs(eqb, Yb) = (HyperCloudCore.block_stress_moments(eqb, Yb, 1, length(Yb), 1); @allocated HyperCloudCore.block_stress_moments(eqb, Yb, 1, length(Yb), 1))
+        moments_allocs(eqb, Yb) = (stress_sum(eqb, Yb); @allocated stress_sum(eqb, Yb))
         @test moments_allocs(bk, Y) == 0 && moments_allocs(mb, Ym) == 0
     end
 

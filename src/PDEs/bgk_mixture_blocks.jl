@@ -11,8 +11,9 @@ species (`M_s` components, `f` then the Chu `h`) splits into `M_s / W` blocks of
 blocks of species 1 first; `W` must divide every `M_s`, so no block straddles two species.
 [`species_of_block`](@ref) maps a block to its species and its position there. Transport is per block with the
 per-velocity upwind dissipation of the block's velocities; the collision ([`MixtureBlockRelaxation`](@ref))
-couples all blocks through the species' moments. [`block_moments`](@ref) reduces the species' number moments
-(the macroscopic state of [`moments`](@ref)) from a `BlockState`.
+couples all blocks through the species' moments. HyperCloudCore's `block_moments(mb, bs, p)` reduces the species'
+number moments (the macroscopic state of [`moments`](@ref)) from a `BlockState` (the sum over the blocks of the
+per-block contribution `block_moments(mb, U, b)`).
 """
 struct MixtureBlocks{D, W, T, NB, L, MIX <: BGKMixture{D}} <: HyperbolicPDE{D, W, T}
     mix::MIX
@@ -69,48 +70,40 @@ end
 
 
 """
-    species_block_moments(mb::MixtureBlocks, Y, N, nb, p[, blocks::UnitRange]) -> NTuple{L, SVector{D + 2}}
+    block_moments(mb::MixtureBlocks, U::State{W}, b::Int) -> SVector{L (D + 2)}
 
-Number moments `(n_s, n_s u_s…, e_s)` of every species of particle `p` from the block-major state array `Y`
-(the [`species_moments`](@ref) of the single state); with `blocks` the contribution of the velocities in those blocks
-only (the additive form of the reduction). Runs inside kernels.
+The contribution of block `b` (state `U`) of a particle to the species' number moments one after the other (the
+macroscopic state of [`moments`](@ref) of the mixture): the moments of the block's components (as for
+[`BGKBlocks`](@ref)) at the place of the block's species, zero for the others. HyperCloudCore sums it over the blocks (`block_moments(mb, Y, N, nb, p)`,
+`block_moments(mb, bs, p)`). Runs inside kernels.
 """
-@inline species_block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) = species_block_moments(mb, Y, N, nb, p, 1:nb)
-@inline function species_block_moments(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) where {D, W, T, NB, L}
-    return ntuple(Val(L)) do s
-        boff = @inbounds mb.block_offsets[s]
-        _select(sp -> _species_moments_from_blocks(sp, Y, N, p, boff, Val(W), blocks), mb.mix.species, s)
-    end
+@inline function HyperCloudCore.block_moments(mb::MixtureBlocks{D, W, T, NB, L}, U::State{W, T}, b::Int) where {D, W, T, NB, L}
+    s, bl = species_of_block(mb, b)
+    m = _select(@inline(sp -> _species_block_moments(sp, U, (bl - 1) * W)), mb.mix.species, s)
+    return SVector{L * (D + 2), T}(ntuple(@inline(i -> (i - 1) ÷ (D + 2) + 1 == s ? (@inbounds m[(i - 1) % (D + 2) + 1]) : zero(T)), Val(L * (D + 2))))
 end
 
 """
-    block_moments(mb::MixtureBlocks, Y, N, nb, p) -> SVector{L (D + 2)}
-    block_moments(mb::MixtureBlocks, bs::BlockState, p) -> SVector{L (D + 2)}
+    species_block_moments(mb::MixtureBlocks, Y, N, nb, p) -> NTuple{L, SVector{D + 2}}
 
-The species' number moments one after the other (the macroscopic state of [`moments`](@ref) of the mixture) of
-particle `p`.
+Number moments `(n_s, n_s u_s…, e_s)` of every species of particle `p` from the block-major state array `Y`
+(the [`species_moments`](@ref) of the single state): HyperCloudCore's `block_moments` of the mixture split by species.
+Runs inside kernels.
 """
-@inline block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) = _cat(species_block_moments(mb, Y, N, nb, p))
-@inline block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) = _cat(species_block_moments(mb, Y, N, nb, p, blocks))
-block_moments(mb::MixtureBlocks, bs::BlockState, p::Int) = block_moments(mb, parent(bs.data), bs.N[], bs.nb, p)
+@inline species_block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) = _split_species(mb, block_moments(mb, Y, N, nb, p))
 
 @inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
     maximum(map(@inline(sp -> _max_relative_speed(sp, d, T(shift))), mb.mix.species))
 
 # The Lagrangian movers move the particle with the mass-averaged mixture velocity, and the PAD of MOOD across the blocks
-# asks every species for finite moments, positive density and temperature. Both in the additive form for a state split
-# over devices, from which Core's `block_fluid_velocity` and `block_admissible` follow: the species' moments of a block
-# range (flattened), the mass-averaged velocity and the admissibility of every species from the sums
-HyperCloudCore.fluid_velocity_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = SVector{L * (D + 2), T}
-@inline HyperCloudCore.block_fluid_velocity_partial(mb::MixtureBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
-    block_moments(mb, Y, N, nb, p, blocks)
+# asks every species for finite moments, positive density and temperature: both from the summed species' moments
+# (flattened), on a state split over devices too
 @inline HyperCloudCore.finalize_fluid_velocity(mb::MixtureBlocks, v::SVector) = _mixture_velocity(mb.mix, _split_species(mb, v))
-HyperCloudCore.admissible_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = SVector{L * (D + 2), T}
-@inline HyperCloudCore.block_admissible_partial(mb::MixtureBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
-    block_moments(mb, Y, N, nb, p, blocks)
 @inline HyperCloudCore.finalize_admissible(mb::MixtureBlocks, v::SVector) = _admissible_species(mb.mix, _split_species(mb, v))
+# (the hooks that do not depend on the layout of the state forward to the mixture, see the BGK blocks)
+HyperCloudCore.parent_equation(mb::MixtureBlocks) = mb.mix
 
-# The species' moments of a flattened `L (D + 2)` vector (the summed partial reductions of a state split over devices)
+# The species' moments of a flattened `L (D + 2)` vector (the summed moments)
 @inline function _split_species(::MixtureBlocks{D, W, T, NB, L}, v::SVector{Q, T}) where {D, W, T, NB, L, Q}
     return ntuple(s -> SVector{D + 2, T}(ntuple(i -> (@inbounds v[(s - 1) * (D + 2) + i]), Val(D + 2))), Val(L))
 end

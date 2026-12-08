@@ -103,15 +103,16 @@ struct MixtureSpecularParams{L, P, T}
     species::SVector{L, SpecularParams{P, T}}
 end
 HyperCloudCore.wall_reduction_type(::SlipWall, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = MixtureSpecularParams{L, D + 2, T}
-@inline function _mixture_specular_params(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, g::Int, w::Space{D, T}, n::Space{D, T}) where {D, W, T, NB, L}
+@inline function _mixture_specular_params(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, g::Int, w::Space{D, T}, n::Space{D, T}) where {D, W, T, NB, L}
+    moms = species_block_moments(mb, Y, N, nb, g)
     res = ntuple(Val(L)) do s
         boff = @inbounds mb.block_offsets[s]
-        _select(sp -> _specular_params(sp, _species_moments_from_blocks(sp, Y, N, g, boff, Val(W)), Y, N, g, boff, w, n, Val(W)), mb.mix.species, s)
+        _select(sp -> _specular_params(sp, moms[s], Y, N, g, boff, w, n, Val(W)), mb.mix.species, s)
     end
     return MixtureSpecularParams{L, D + 2, T}(SVector{L, SpecularParams{D + 2, T}}(res))
 end
 @inline HyperCloudCore.block_wall_reduce(::SlipWall, mb::MixtureBlocks, Y, N, nb, g, wall) =
-    _mixture_specular_params(mb, Y, N, g, wall.velocity, wall.normal)
+    _mixture_specular_params(mb, Y, N, nb, g, wall.velocity, wall.normal)
 @inline function HyperCloudCore.block_wall_apply(::SlipWall, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::MixtureSpecularParams, wall, Y, N, nb, g) where {D, W, T}
     s, bl = species_of_block(mb, b)
     off  = (bl - 1) * W
@@ -195,12 +196,14 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
     w   = wall.velocity + _slip_velocity(wd, Val(D), T)
     # (a wall at the gas temperature: the mixture's at the wall point, from the blocks of the fit there)
     Tw  = _gas_wall(wd) ? _mixture_temperature(mix, species_block_moments(mb, Yw, N, nb, g)) : T(wd.temperature)
+    # (the species' moments of the incident state: for the specular share of an accommodation below one only)
+    moms = T(wd.accommodation) < one(T) ? species_block_moments(mb, Y, N, nb, g) : ntuple(_ -> zero(SVector{D + 2, T}), Val(L))
     res = ntuple(Val(L)) do s
         boff = @inbounds mb.block_offsets[s]
         θw   = mix.kB * Tw / (@inbounds mix.masses[s])
         _select(mix.species, s) do sp
             α, ok = _wall_parameters(sp, w, θw)
-            spec = _diffuse_specular(wd, sp, @inline(() -> _species_moments_from_blocks(sp, Y, N, g, boff, Val(W))), Y, N, g, boff, w, n, Val(W))
+            spec = _diffuse_specular(wd, sp, @inline(() -> moms[s]), Y, N, g, boff, w, n, Val(W))
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end
     end

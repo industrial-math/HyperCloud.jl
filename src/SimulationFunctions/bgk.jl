@@ -166,8 +166,7 @@ end
 
 function _solve(run::_DeviceRun, devs, pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
-    return solve_equation(devs, bk, tmax, dt; reduce_partial = (Y, N, nb, blocks, i) -> block_moments(bk, Y, N, nb, i, blocks),
-                          partial_type = HyperCloudCore.fluid_velocity_partial_type(bk),
+    return solve_equation(devs, bk, tmax, dt; reduce_partial = (U, b) -> block_moments(bk, U, b),
                           snapshot_fields = _snapshot_fields(params), params = params, kwargs...)
 end
 
