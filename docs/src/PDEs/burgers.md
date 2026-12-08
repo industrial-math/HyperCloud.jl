@@ -15,8 +15,8 @@ In a configuration: `:PDE_name => :burgers, :PDE_D => D`.
 
 - **Variables.** `prim2cons` and `cons2prim` are the identity.
 - **Flux.** ``F_d(u) = u^2/2`` in every direction.
-- **Wave speed.** `max_eigenvalue` returns ``|u|``; `wave_speed` returns the signed speed
-  ``f'(u) = u``.
+- **Wave speed.** `wave_speed` returns the signed speed ``f'(u) = u``; HyperCloudCore derives the wave speed
+  bound `max_eigenvalue` from it, ``|u - \mathrm{shift}|`` (``|u|`` on a grid at rest).
 - **Moving grids.** `fluid_velocity` returns ``(u, \dots, u)``, the characteristic velocity, so a
   Lagrangian grid follows the characteristics.
 

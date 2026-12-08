@@ -1,18 +1,36 @@
 # Simulation Engine
 
-The runners turn a flat parameter dictionary into a complete solver, run it, and package the
-result: [`run_direct_simulation`](@ref) for the PDE itself, [`run_kinetic_simulation`](@ref) for its
-kinetic relaxation approximation, and [`run_bgk_simulation`](@ref) for the discrete-velocity
-[BGK model](PDEs/bgk.md).
+[`run_simulation`](@ref) turns a flat parameter dictionary into a complete solver, runs it, and packages the
+result. The parameters say what runs:
+
+| Parameters | Run |
+|:-----------|:----|
+| `:PDE_name => :bgk` or `:bgk_mixture` | the discrete-velocity [BGK model](PDEs/bgk.md) with its collision term ([BGK simulation](@ref)) |
+| otherwise, a `Kinetic` namespace (`:Kinetic_velocities`), unless named `:run_direct_simulation` | the kinetic relaxation approximation of the PDE ([Kinetic simulation](@ref)) |
+| otherwise | the PDE itself ([Direct simulation](@ref)) |
+
+```julia
+params[:sim_func_name] = :run_simulation   # the solver PDEStudioCore looks up (part of the parameter hash)
+sim = run_simulation(params)               # `nothing` if anything failed (the error is logged)
+```
+
+[`run_direct_simulation`](@ref), [`run_kinetic_simulation`](@ref) and [`run_bgk_simulation`](@ref) are aliases of
+`run_simulation`: stored parameter sets (and [`create_method`](@ref), which guesses the name from the stepper) name them
+in `:sim_func_name`, which enters the parameter hash, so the names stay. The name does not choose the physics, the
+parameters do; a BGK configuration named `:run_kinetic_simulation` runs the BGK model, an IMEX method on an equation
+without a `Kinetic` namespace the PDE itself. The one exception keeps what that runner always did: a run named
+`run_direct_simulation` (by `:sim_func_name`, or called by that name) ignores the `Kinetic` namespace, so a direct
+method merged by hand onto shared parameters with `Kinetic` keys stays the direct run its stored results are
+(PDEStudioCore drops those keys anyway for the master method dictionary's explicit methods, `:ignore => ignore_relax`).
 
 ## Pipeline
 
-The three runners follow the same steps, sharing one `context` dictionary (see
+Every run follows the same steps, sharing one `context` dictionary (see
 [Builder API](builder.md); the numerical builders are HyperCloudCore's
 [config-driven builders](@extref HyperCloudCore Config-Driven-Builders)):
 
 1. **Split the parameters** into namespaces with `extract_namespace` (`PDE`, `Grid`, `Weight`,
-   `Flux`, `Limiter`, `MOOD`, `Scheme`, `IC`, `Time`, `Adapt`, and `Kinetic` for the kinetic runner).
+   `Flux`, `Limiter`, `MOOD`, `Scheme`, `IC`, `Time`, `Adapt`, and `Kinetic` for the kinetic relaxation).
 2. **Build the equation.** It determines the dimension `D` and system size `M`.
 3. **Build the geometry and particle grid**, including the MLS weight function.
 4. **Build the spatial discretization:** flux, limiter, MOOD and scheme.
@@ -31,14 +49,19 @@ The three runners follow the same steps, sharing one `context` dictionary (see
 
 The simulation precision is `params[:T]` (default `Float64`).
 
+The first run of a session compiles its solver. The code every run shares (the builders, the grid and its neighbour
+search, the time loop, the snapshots) is compiled into HyperCloud's package image by a precompile workload (a tiny 1-D
+linear advection run with Upwind1 and RK2, a 1-D BGK run with ARS222 and MUSCL2, and its block form), so a first run
+compiles only what its own equation, scheme and stepper add.
+
 !!! warning "Errors are caught"
-    All three runners catch every exception, log it with `@error` (including the backtrace), and
+    `run_simulation` (and its aliases) catches every exception, log it with `@error` (including the backtrace), and
     return `nothing`. Always check the result, e.g. `@assert sim !== nothing`, when calling them
     directly.
 
 ## Running on a GPU
 
-The runners place a run where HyperCloudCore's execution backend runs ([`storage_for`](@ref);
+`run_simulation` places a run where HyperCloudCore's execution backend runs ([`storage_for`](@ref);
 see [Execution backends](@extref HyperCloudCore Execution-backends-and-the-GPU-roadmap)).
 The CPU backends ([`PolyesterBackend()`](@extref HyperCloudCore HyperCloudCore.PolyesterBackend), the
 default, [`ThreadsBackend()`](@extref HyperCloudCore HyperCloudCore.ThreadsBackend) and
@@ -49,10 +72,10 @@ has the same parameter hash as its CPU counterpart:
 ```julia
 using HyperCloud, AMDGPU          # or CUDA / Metal / oneAPI
 set_backend!(ROCBackend())
-sim = run_direct_simulation(params)
+sim = run_simulation(params)
 set_backend!(PolyesterBackend())  # back to the CPU
 
-with_backend(() -> run_direct_simulation(params), ROCBackend())   # the same, scoped
+with_backend(() -> run_simulation(params), ROCBackend())   # the same, scoped
 ```
 
 - The grid is constructed on the host and then moved to the device; the time steps (neighbour
@@ -78,7 +101,7 @@ outgrows it stops with a [`CapacityError`](@extref HyperCloudCore HyperCloudCore
 
 ```julia
 set_memory_limit!(12 * 2^30; slots_per_particle = 40)   # 12 GiB; room for neighbourhoods to grow
-sim = run_direct_simulation(params)                       # stats: reserved_particles, reserved_bytes
+sim = run_simulation(params)                              # stats: reserved_particles, reserved_bytes
 set_memory_limit!(nothing)
 ```
 
@@ -89,19 +112,19 @@ grids.
 !!! warning "Device reservations (AMDGPU 2.9.1, ROCm 7.2)"
     A reservation on a device can zero grid buffers when earlier device runs happened in the same
     Julia session (see HyperCloudCore's [memory budget](@extref HyperCloudCore Memory-budget) notes).
-    The runners compare the grid before and after the reservation and refuse to run when it changed.
+    The runs compare the grid before and after the reservation and refuse to run when it changed.
     Until this is fixed upstream, start reserved GPU runs in a fresh session.
 
 ### Checkpoints
 
 A run on a preemptible cluster partition can be killed at any time. With `set_checkpointing!(dir)` every
-following run of the runners saves its state to `dir/<hash>.jld2` (the hash of its parameters, the name
+following run saves its state to `dir/<hash>.jld2` (the hash of its parameters, the name
 of its result file) every `every` seconds of wall time, a run that finds its file resumes from it, and the
 file is removed when the run is done:
 
 ```julia
 set_checkpointing!("results/checkpoints"; every = 20 * 60)   # every 20 minutes
-sim = run_direct_simulation(params)    # killed, started again with the same parameters: resumes
+sim = run_simulation(params)           # killed, started again with the same parameters: resumes
 set_checkpointing!(nothing)
 ```
 
@@ -118,7 +141,7 @@ set_checkpointing!(nothing)
   warning (the run continues, not necessarily bit for bit); an unreadable one is moved aside
   (`.unreadable`) and the run starts from ``t = 0``.
 - **Size.** A checkpoint holds the full state (a block state of many velocities is large: about
-  ``8 N M`` bytes in `Float64`) and the snapshots stored so far (for the kinetic runners without blocks,
+  ``8 N M`` bytes in `Float64`) and the snapshots stored so far (for the kinetic runs without blocks,
   the full distributions).
 
 Like the memory limit it is a session setting, not a parameter, so it does not change the run hash.
@@ -127,7 +150,8 @@ scripts that drive the time loop themselves.
 
 ## Direct simulation
 
-[`run_direct_simulation`](@ref) evolves the PDE given in the `PDE` namespace.
+Parameters without a BGK equation and without a `Kinetic` namespace (or named `:run_direct_simulation`) evolve the PDE
+given in the `PDE` namespace.
 
 - No source terms are attached.
 - The initial condition is evaluated at every particle.
@@ -135,7 +159,7 @@ scripts that drive the time loop themselves.
 
 ## Kinetic simulation
 
-[`run_kinetic_simulation`](@ref) replaces the macroscopic system with ``M`` variables by a
+With a `Kinetic` namespace (`:Kinetic_velocities`) the run replaces the macroscopic system with ``M`` variables by a
 linear kinetic system with ``N_K`` variables plus a stiff relaxation term (see
 [Kinetic Relaxation](SourceTerms/kinetic.md)).
 
@@ -152,8 +176,9 @@ linear kinetic system with ``N_K`` variables plus a stiff relaxation term (see
 
 ## BGK simulation
 
-[`run_bgk_simulation`](@ref) runs the [BGK equation](PDEs/bgk.md) (`:PDE_name => :bgk`). The direct
-and kinetic runners hand BGK configurations over to it, so the method dictionaries work unchanged.
+`:PDE_name => :bgk` (or `:bgk_mixture`) runs the [BGK equation](PDEs/bgk.md) (the gas mixture), whatever the
+`:sim_func_name`, so the method dictionaries (which name the solver by the stepper) work unchanged; see
+[`run_bgk_simulation`](@ref).
 
 - **Macroscopic initial data.** The initial condition is built with `M = D + 2` (the Euler variables
   of the same ``\gamma``) and every particle starts in the discrete Maxwellian of its state.
@@ -165,6 +190,7 @@ and kinetic runners hand BGK configurations over to it, so the method dictionari
 ## API
 
 ```@docs
+run_simulation
 run_direct_simulation
 run_kinetic_simulation
 extract_namespace

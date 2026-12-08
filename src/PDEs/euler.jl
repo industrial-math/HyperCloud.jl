@@ -1,24 +1,22 @@
 export EulerEquation
 
 """
-    EulerEquation{D, M, T, R} <: HyperbolicPDE{D, M, T}
+    EulerEquation{D, M, T} <: HyperbolicPDE{D, M, T}
 
-Implements the compressible Euler equations for ideal gases. 
+Implements the compressible Euler equations for ideal gases in conservative variables.
 
 # Fields
 - `gamma::T`: The specific heat ratio of the gas.
-- `rep::R`: The equation representation (`Conservative`, the only one implemented).
 
 # Constructors
-- `EulerEquation(::Val{D}, ::Type{T}, gamma::T = T(1.4), rep::R = Conservative())`: Automatically configures the system for spatial dimension `D` and sets the state vector length to `M = D + 2`.
+- `EulerEquation(::Val{D}, ::Type{T}, gamma::T = T(1.4))`: Automatically configures the system for spatial dimension `D` and sets the state vector length to `M = D + 2`.
 """
-struct EulerEquation{D, M, T, R} <: HyperbolicPDE{D, M, T}
+struct EulerEquation{D, M, T} <: HyperbolicPDE{D, M, T}
     gamma::T
-    rep::R
 end
 
-function EulerEquation(::Val{D}, ::Type{T}, gamma::T = T(1.4), rep::R = Conservative()) where {D, T, R <: EquationRepresentation}
-    return EulerEquation{D, D + 2, T, R}(gamma, rep)
+function EulerEquation(::Val{D}, ::Type{T}, gamma::T = T(1.4)) where {D, T}
+    return EulerEquation{D, D + 2, T}(gamma)
 end
 
 @inline function prim2cons(eq::EulerEquation{D, M, T}, V::State{M, T}) where {D, M, T}
@@ -48,7 +46,7 @@ end
     return State{M, T}(rho, u..., max(p, _euler_floor(T)))
 end
 
-@inline function flux(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+@inline function flux(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     V = cons2prim(eq, U)
     rho = V[1]
     u = Space{D, T}(ntuple(d -> V[1+d], Val(D)))
@@ -66,7 +64,7 @@ end
 end
 
 "Admissible conservative Euler state (MOOD PAD): finite, positive density and pressure."
-@inline function is_admissible(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+@inline function is_admissible(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     all(isfinite, U) || return false
     rho = U[1]
     rho > zero(T) || return false
@@ -91,7 +89,7 @@ line is of the order of the velocity jump over the spacing. `MOODu3` relaxes the
 where the state is smooth: the size of the truncation error of `div u` in smooth incompressible flow, the rate at which
 the pressure drives a smooth extremum, and nothing at a contact.
 """
-@inline function HyperCloudCore.nonadvective_rate(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
+@inline function HyperCloudCore.nonadvective_rate(eq::EulerEquation{D, M, T}, U::State{M, T}, G) where {D, M, T}
     rho  = max(U[1], _euler_floor(T))
     usq  = _euler_speed_sq(U, rho, Val(D))
     divu = _euler_divergence(U, G, rho, Val(D))
@@ -143,7 +141,7 @@ The scales of the conserved Euler state: `ρ`, `E`, and for every momentum compo
 a state of that density and energy can hold (a fluid at rest has a momentum scale as well, and the scale doesn't depend
 on the orientation of the axes).
 """
-@inline function HyperCloudCore.state_scale(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+@inline function HyperCloudCore.state_scale(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho, E = abs(U[1]), abs(U[M])
     ms = sqrt(2 * rho * E)
     return State{M, T}(ntuple(m -> m == 1 ? rho : m == M ? E : ms, Val(M)))
@@ -156,7 +154,7 @@ end
 quantity of the minimum principle of the Euler equations (`NaN` for a state without positive density and pressure).
 Read by HyperCloudCore's `MOODsmin` (`:MOOD_criterion => :SMIN`), whose tolerance is in its units.
 """
-@inline function HyperCloudCore.specific_entropy(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+@inline function HyperCloudCore.specific_entropy(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho = U[1]
     rho > zero(T) || return T(NaN)
     p = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * _euler_speed_sq(U, rho, Val(D)))
@@ -172,7 +170,7 @@ eMOOD (Umiński, Tsoutsanis, Sheikh Al-Shabab, Dawes, arXiv:2610.20133, eq. 13),
 density and pressure. Read by HyperCloudCore's `MOODsprod` (`:MOOD_criterion => :SPROD`); its threshold `:MOOD_beta`
 is in these units (times a length with the default scaling).
 """
-@inline function HyperCloudCore.entropy_density(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+@inline function HyperCloudCore.entropy_density(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho = U[1]
     rho > zero(T) || return T(NaN)
     p = (eq.gamma - one(T)) * (U[M] - T(0.5) * rho * _euler_speed_sq(U, rho, Val(D)))
@@ -190,7 +188,7 @@ combinations of [`nonadvective_rate`](@ref), linear in the gradients of the stat
 are zero to round-off. Read by HyperCloudCore's `ShockOnly` (`:MOOD_shock_only => true`), which asks its criterion
 where `div_u < −σ_v` or `grad_p > σ_p`.
 """
-@inline function HyperCloudCore.shock_sensor(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, G) where {D, M, T}
+@inline function HyperCloudCore.shock_sensor(eq::EulerEquation{D, M, T}, U::State{M, T}, G) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     usq = _euler_speed_sq(U, rho, Val(D))
     p   = max((eq.gamma - one(T)) * (U[M] - T(0.5) * rho * usq), _euler_floor(T))
@@ -201,25 +199,15 @@ where `div_u < −σ_v` or `grad_p > σ_p`.
     return (_euler_divergence(U, G, rho, Val(D)), gp / p)
 end
 
-@inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int) where {D, M, T}
-    rho = max(U[1], _euler_floor(T))
-    m_d = U[1+d]
-    E = U[M]
-    
-    m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))
-    p = max((eq.gamma - one(T)) * (E - T(0.5) * m_sq / rho), _euler_floor(T))
-    c = sqrt(eq.gamma * p / rho)
-    
-    return abs(m_d / rho) + c
-end
-
-# Moving grids: material velocity and exact relative wave speed |u_d − w| + c
-@inline function fluid_velocity(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T}
+# Moving grids: the material velocity
+@inline function fluid_velocity(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     return Space{D, T}(ntuple(d -> U[1+d] / rho, Val(D)))
 end
 
-@inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int, shift::Real) where {D, M, T}
+# The wave speed bound in a frame moving at `shift`, the exact |u_d − shift| + c (HyperCloudCore's hook; `shift = 0` on a
+# grid at rest: |u_d| + c)
+@inline function max_eigenvalue(eq::EulerEquation{D, M, T}, U::State{M, T}, d::Int, shift::Real) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))
     p = max((eq.gamma - one(T)) * (U[M] - T(0.5) * m_sq / rho), _euler_floor(T))

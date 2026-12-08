@@ -1,0 +1,346 @@
+# Changelog
+
+All notable changes to HyperCloud.jl are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package uses [semantic versioning](https://semver.org/); before 1.0, a minor release may break. Numbers in parentheses are pull requests on GitHub (`industrial-math/HyperCloud.jl`); releases before the move to GitHub (early November 2026) were developed on a private Forgejo server and carry no numbers. HyperCloud builds on [HyperCloudCore.jl](https://github.com/industrial-math/HyperCloudCore.jl); each release says which HyperCloudCore version it requires.
+
+## [Unreleased]
+
+A breaking release that needs the matching breaking HyperCloudCore release. Results, data hashes and stored metadata of
+existing configurations are unchanged (bitwise, except block runs at round-off ≤ 5e-14 and standard runs with fitted
+walls at ≤ 2e-14); see *Migration* at the end of this section.
+
+### Breaking
+
+- `EquationRepresentation`, `Conservative` and the representation parameter of `EulerEquation` are removed
+  (`EulerEquation{D, M, T}`, `EulerEquation(Val(D), T, gamma)`); `:PDE_representation` stays accepted
+  (`:conservative` is ignored, anything else is an error naming the key), so stored hashes don't change. (#69)
+- The exported `BONITO_*` / `CONFIG_*` `Ref`s are replaced by `set_bonito_server!(; url, port, proxy)` and
+  `set_config_paths!(paths; root)`; `resolve_config_path`, `backup_config` and the helpers lose their unused module
+  argument. (#69)
+- `saveData!` and `equilibrium_block` are no longer exported; the `:Kinetic_save_relax` alias of `:save_relax` and the
+  7-argument diffuse `block_wall_reduce` are removed. (#69)
+- The block forms give their moments per block (`block_moments(eq, U, b)`, HyperCloudCore's hook); the range forms,
+  the partial-type methods and `solve_equation(devs, …; partial_type)` are gone (`reduce_partial = (U, b) -> …`).
+  (#70)
+- The equations implement only the shifted bound `max_eigenvalue(eq, U, d, shift)`. (#71)
+- Adapted to HyperCloudCore's `wave_speed`, `transport_speeds`, block builder and wall-face closure: HyperCloud's own
+  `RusanovFlux`/`UpwindFlux` methods, `block_data`, the 4-argument `block_flux` and the wall pair functions are gone,
+  and the hooks Core now derives are dropped (144 → about 100 methods on HyperCloudCore functions). (#64, #68)
+
+### Added
+
+- `run_simulation(params)`: one entry point that picks the physics from the parameters; `run_direct_simulation`,
+  `run_kinetic_simulation` and `run_bgk_simulation` are aliases, and `:sim_func_name => :run_simulation` works.
+  (#72)
+- A precompile workload (PrecompileTools, a new dependency): the first run of a session takes 2–4 s instead of
+  28–38 s for linear advection, BGK and block BGK, 15 s instead of 35 s for a 2-D Euler run with MOOD;
+  precompilation takes about 55 s. (#72)
+- `prim2cons` (moved from HyperCloudCore). (#69)
+- Docs: Verification and Benchmarks pages, a Changelog page. (#67)
+
+### Changed
+
+- One run recipe for the five run paths (`_run(params, physics)`). (#63)
+- The first run of a session no longer pays ~190 s of compilation (an inference barrier in the runner). (#66)
+- BGK and mixtures share their moments, admissibility, Maxwellian blocks, wall flux balances, relaxation steps and
+  snapshot store; IC values of the wrong length are an `ArgumentError` naming the key. (#65)
+- `analytical_solution` of a mixture config warns and returns `nothing`. (#65)
+
+### Fixed
+
+- Runners, snapshot times, walls and input checks (A1 review of 0.8.7). (#61)
+
+### Removed
+
+- `NCRepresentation` and the `pre_solve_update!` import. (#62)
+
+### Migration
+
+| Old | New |
+|:--|:--|
+| `EulerEquation(Val(D), T, γ, Conservative())`, `Conservative`, `EquationRepresentation` | `EulerEquation(Val(D), T, γ)` |
+| `HyperCloudCore.prim2cons` | `HyperCloud.prim2cons` |
+| `HyperCloud.BONITO_LISTEN_URL[] = …` etc. | `set_bonito_server!(url = …, port = …, proxy = …)` |
+| `HyperCloud.CONFIG_SEARCH_PATHS[]`, `CONFIG_ROOT_OVERWRITE[]` | `set_config_paths!(paths; root)` |
+| `resolve_config_path(mod, name)`, `backup_config(mod, …)` | without the module |
+| `:Kinetic_save_relax` | `:save_relax` |
+| `saveData!`, `equilibrium_block` | internal (`HyperCloud.saveData!`, …) |
+| `block_moments(bk, Y, N, nb, p, blocks)` | `block_moments(bk, U, b)` per block (Core sums) |
+| `solve_equation(devs, …; reduce_partial, partial_type)` | `reduce_partial = (U, b) -> …` |
+| `max_eigenvalue(eq, U, d)` methods | `max_eigenvalue(eq, U, d, shift)` |
+| `ts.inner` | `ts.stages` |
+| `HyperCloudCore._extract_order` | `scheme_order` |
+
+## [0.8.8] - 2026-12-06
+
+### Added
+
+- Conservative diffuse walls on moving walls and free bodies: `diffuse_wall(T; conservative = true)` closes a wall pair in the frame of the wall, and `diffuse_wall(:gas; conservative = true)` is accepted (it was refused). The gas around the free L body in the lid-driven cavity keeps its mass to −0.025 % instead of gaining several percent (#59).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.17.
+
+## [0.8.7] - 2026-12-05
+
+### Added
+
+- Conservative diffuse walls (opt-in): `diffuse_wall(T; conservative = true)` with `:Grid_volumes => :mls` uses HyperCloudCore's wall faces, so a closed vessel keeps its content. Walls without the option, and their stored identity, are unchanged (#56).
+- `:MOOD_relative_wall`, the share for rough components next to a boundary of the `:K` criterion, documented and tested with conservative walls (#57).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.16.
+
+## [0.8.6] - 2026-12-05
+
+### Added
+
+- Free rigid bodies: the load of the gas on a body (`stress_moments`/`wall_traction`) for Euler, BGK and the gas mixture, standard and block form; `diffuse_wall(:gas)`, a diffuse wall at the temperature of the gas; per-snapshot body statistics (`:body_x`, `:body_angle`, `:body_force`, `:body_torque`, …) and the trajectory of every step in `sim.metadata[:bodies]` (#52).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.15.
+
+### Fixed
+
+- Diffuse walls of a gas mixture on blocks compile again for CUDA (a boxed variable from #52 made them fail with `InvalidIRError`) (#53).
+
+## [0.8.5] - 2026-12-02
+
+### Added
+
+- The kinetic MOOD criterion `:MOOD_criterion => :K` for the BGK models, documented and tested, with its keys `:MOOD_relative`, `:MOOD_relax`, `:MOOD_flat`, `:MOOD_rough` (#49).
+- Entropy and shock-sensor hooks of Euler and BGK (`specific_entropy`, `entropy_density`, …) for HyperCloudCore's MOOD criteria from the literature (NAD, `:SMIN`, entropy, shock-only), and their configuration keys (#50).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.14.
+
+### Fixed
+
+- `:MOOD_diagnostics => true` on a method without MOOD stores no diagnostic fields instead of failing with a misleading message (#48).
+
+## [0.8.4] - 2026-12-02
+
+### Added
+
+- `:MOOD_diagnostics => true` stores with every snapshot what MOOD rejected and why since the previous snapshot (snapshot fields such as `:mood_drops`) (#47).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.13.
+
+## [0.8.3] - 2026-11-30
+
+### Added
+
+- Euler implements HyperCloudCore's non-advective rate for the `:U3` MOOD criterion (`MOODu3`), which keeps smooth Euler flow at full order (#45).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.12.
+
+## [0.8.2] - 2026-11-28
+
+### Changed
+
+- `@sim name` and `@plot name` load configuration files with PDEStudioCore: the file must end with a `SimulationConfig` or a function without arguments, otherwise an `ArgumentError` (before, a function with default arguments was called with them, and other values were passed on) (#40, #42, #43).
+- `@plot name` hands a function of the module to the studio as its blueprint (#43).
+- Unset identity fields (`DiffuseWall` without a velocity, a domain without a shape) are listed as `Nothing`; stored texts and hashes are unchanged (#39).
+- Requires PDEStudioCore 0.12 (was 0.5 to 0.11).
+
+## [0.8.1] - 2026-11-25
+
+### Added
+
+- Configuration objects (`:Grid_bc`, `:Grid_shape`, `:Grid_domain` values) declare their parameter identity for PDEStudioCore 0.9; without it, every configuration with a `:Grid_bc` object fails there (#36).
+
+### Changed
+
+- `@sim` makes the configuration's own file the last of its `sources`; a file configuration that didn't list itself records one more source digest (#38).
+- The particle management keeps the scheme's volumes of the Lagrangian content form after an event (#37).
+- Requires HyperCloudCore 0.9.10; allows PDEStudioCore up to 0.11.
+
+### Fixed
+
+- A Float32 run whose time step had collapsed ended before `tmax` without a message; it now warns and sets `stopped_early` (#37).
+
+## [0.8.0] - 2026-11-20
+
+### Breaking
+
+- `solve_equation` returns the run as a PDEStudioCore `LSimData` (snapshots, `metadata`, statistics) instead of `(xs, us, ts, k_step, elapsed_time)`; new configuration key `:snapshot_fields` stores per-particle grid arrays (default `(:volumes, :particle_orders)`) with every snapshot. Checkpoint files go to format 2. Run hashes change only where `:snapshot_fields` is given (#33).
+
+### Changed
+
+- MUSCL streams its divergence by default in the BGK block form: less memory (orifice 4.6 → 2.8 GB) and 16–23 % faster on GPUs (#30).
+- The block forms tabulate their node speeds as block constants, so GPU flux kernels no longer copy the equation into local memory (#34).
+- Requires HyperCloudCore 0.9.8.
+
+### Fixed
+
+- GPU fixes of the diffuse-wall reduction and the mixture collision on blocks (#29).
+
+## [0.7.5] - 2026-11-19
+
+### Added
+
+- Checkpoints: `solve_equation(...; checkpoint = Checkpointing(path; every, key))` lets a killed run resume from a JLD2 file and end bit for bit like an uninterrupted run (#28).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.7.
+
+## [0.7.4] - 2026-11-19
+
+### Changed
+
+- Requires HyperCloudCore 0.9.6.
+
+### Fixed
+
+- `DiffuseWall` balances its returning flux at the wall point instead of the ghost's mirror point, which removes a first-order mass leak of diffuse walls out of equilibrium (#27).
+
+## [0.7.3] - 2026-11-19
+
+### Added
+
+- `:PDE_blocks_per_launch` for the fused block stepper (default `:auto`) (#24).
+- `:PDE_devices`: the BGK block form split over the devices of one node (#25, #26).
+
+### Changed
+
+- BGK block kernels inline their closures: the GPU flux pass is 4.5× faster (#23).
+- Requires HyperCloudCore 0.9.5.
+
+### Fixed
+
+- `:PDE_devices` on GPUs (it had never run: missing `device_grid`, a scheme shared between devices) and checks of the configuration (#26).
+
+## [0.7.2] - 2026-11-18
+
+### Added
+
+- `BGKMixture`: the multi-species BGK model (BBGSP collision operator) with `mixture_state`/`species_primitives`, through the existing pipeline in 1-D and 2-D (#19).
+- The block form of the BGK models for HyperCloudCore's block pipeline (`BGKBlocks`, `MixtureBlocks`, key `:PDE_block_width`), with MOOD, moving grids, walls, adaptivity, device storage and the memory limit (#20, #21, #22).
+
+### Changed
+
+- Requires HyperCloudCore 0.9.4.
+
+## [0.7.1] - 2026-11-17
+
+### Changed
+
+- Requires HyperCloudCore 0.9.1.
+
+### Fixed
+
+- BGK on moving grids dissipates each velocity with its own relative speed in the ALE and Lagrangian frames, instead of the largest one; contacts on Lagrangian particles are no longer smeared (#17).
+
+## [0.7.0] - 2026-11-16
+
+### Breaking
+
+- Requires HyperCloudCore 0.9, whose changed defaults (ghost gradients, interior-only volumes, jitter at walls) reach users through the reexport; allows PDEStudioCore 0.5 or 0.6 (#15).
+
+### Added
+
+- Wall operators for HyperCloudCore's `MirrorBC`: `SlipWall` (Euler, BGK specular) and `DiffuseWall` (BGK), with `slip_wall`/`diffuse_wall`, and a 1-D piston example.
+- The slip wall takes the normal momentum along accelerating, rotating and curved walls: a gas at rest around a spinning disc stays at rest to round-off (#13).
+- Mass-conserving BGK specular reflection off the velocity grid; a `:finite` flag in the run metadata.
+
+### Changed
+
+- A repeated `@sim` option is an `ArgumentError`.
+
+## [0.6.1] - 2026-11-10
+
+### Added
+
+- Every runner stores run information (HyperCloudCore version, backend, float type, steps, time reached, `:stopped_early`) in the dataset's `metadata` (#10).
+- `@sim name key = value ...` passes options to `run_all_simulations` and returns its `RunSummary` (#10).
+
+### Changed
+
+- Requires PDEStudioCore 0.5.
+
+## [0.6.0] - 2026-11-06
+
+### Breaking
+
+- `create_method` uses `:AlignedRusanov` as the default flux, and the master method dictionary uses the SSP tableaus (`:SSP332`, `:PRSSP3`, `:RK4SSP`) instead of `:ARS222`/`:ARS233`/`:RK4`; this changes the parameters, and so the hashes, of the built-in methods.
+- Requires HyperCloudCore 0.8.
+
+### Added
+
+- `ARS222MUSCL2` in the master method dictionary; exact Euler Riemann solution with vacuum generation.
+
+### Changed
+
+- The time loop detects blow-ups from the stored state, warns when a run stops early, stops on an infinite CFL number and rejects `snapshots = 0`; BGK `tau = 0` projects onto the equilibrium and `tau < 0` is rejected; unsupported PDE representations raise an `ArgumentError`.
+
+## [0.5.1] - 2026-10-27
+
+### Added
+
+- The BGK model (`BGKEquation`: discrete velocity model with Chu reduction, conservative discrete Maxwellian), its relaxation source term, `run_bgk_simulation` and the `bgk_1d_sod` example.
+
+## [0.5.0] - 2026-10-21
+
+### Changed
+
+- Requires HyperCloudCore 0.7 (no other change).
+
+## [0.4.0] - 2026-10-18
+
+### Added
+
+- GPU runs: the runners place grid, scheme and stepper on the device of the execution backend (`set_backend!`, `storage_for`, `with_backend`); run hashes are unchanged.
+- `set_memory_limit!`: the runners reserve every buffer of a run once and record the reservation in the statistics.
+- Euler `is_admissible` (positive density and pressure) for the MOOD PAD; a CPU-vs-GPU runner benchmark.
+
+### Changed
+
+- Requires HyperCloudCore 0.6.2.
+
+### Fixed
+
+- The PDE methods extend `HyperCloudCore.fluid_velocity` instead of shadowing it, so the Lagrangian movers work; particles exactly on a `Riemann` interface get a deterministic side.
+
+## [0.3.0] - 2026-10-14
+
+### Changed
+
+- Requires Julia 1.12 (Julia 1.10 dropped) and PDEStudioCore 0.4.
+- Initial conditions carry a concrete element type; the shipped examples (`advection_2d`, `burgers_kinetic`) run again; a time stepper without a divergence interpolator no longer fails.
+
+## [0.2.0] - 2026-10-13
+
+### Added
+
+- First registered release of the physics and workflow layer split off HyperCloudCore: linear advection, Burgers and Euler equations, kinetic relaxation source terms, initial conditions, `build_equation` and the reference solutions, the runners `run_direct_simulation` and `run_kinetic_simulation`, the `@sim`/`@plot`/`@backup` macros and the built-in examples. Requires HyperCloudCore 0.5.1 and PDEStudioCore 0.3.
+
+[Unreleased]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.8...HEAD
+[0.8.8]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.7...v0.8.8
+[0.8.7]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.6...v0.8.7
+[0.8.6]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.5...v0.8.6
+[0.8.5]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.4...v0.8.5
+[0.8.4]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.3...v0.8.4
+[0.8.3]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.2...v0.8.3
+[0.8.2]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.1...v0.8.2
+[0.8.1]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.5...v0.8.0
+[0.7.5]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.4...v0.7.5
+[0.7.4]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.3...v0.7.4
+[0.7.3]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.2...v0.7.3
+[0.7.2]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.1...v0.7.2
+[0.7.1]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/industrial-math/HyperCloud.jl/releases/tag/v0.2.0

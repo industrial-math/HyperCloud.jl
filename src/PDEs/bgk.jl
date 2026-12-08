@@ -441,14 +441,17 @@ end
 The compressible Euler equations (conservative variables) with the ratio of specific heats of the BGK
 model, which its moments approach for `τ → 0`: the reference for small relaxation times.
 """
-euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T, eq.gamma, Conservative())
+euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T, eq.gamma)
 
 # =========================================================================
 # HYPERCLOUDCORE API
 # =========================================================================
 
 # (the flux `v_{k,d} f_k` is HyperCloudCore's default for an equation with `transport_speeds`, see below)
-@inline max_eigenvalue(eq::BGKEquation, U::State, d::Int) = @inbounds eq.max_speed[d]
+# The wave speed bound in a frame moving at `shift`: the largest relative node speed (HyperCloudCore's hook; at `shift = 0`
+# the largest node speed `max_speed[d]`, the same number). Core's default from the transport speeds is the same maximum
+# over all `M` components; this one looks at the two outermost nodes.
+@inline max_eigenvalue(eq::BGKEquation{D, M, T}, U::State, d::Int, shift::Real) where {D, M, T} = _max_relative_speed(eq, d, T(shift))
 
 "Admissible BGK state (MOOD PAD): finite, with positive density and temperature (individual `f_k` may dip below zero)."
 @inline function is_admissible(eq::BGKEquation{D, M, T}, U::State{M, T}) where {D, M, T}
@@ -499,7 +502,7 @@ standard form.
 # velocity, `LagrangianFrame`: `w(U) = α u(U)` of the mean interface state; the generic frame dissipated every velocity
 # with the largest relative speed, v_max + |w| ≈ 7 on the Sod, which smeared the contact on Lagrangian particles: width
 # 0.135 against 0.036 on the static cloud at N = 800 with EPD2, study/bgk-lagrangian-contact of the simulations); and the
-# shifted wave speed bound of the frames, `max_eigenvalue(eq, U, d, shift)`, is the exact largest relative node speed.
+# wave speed bound, `max_eigenvalue(eq, U, d, shift)`, is the exact largest relative node speed (see above).
 @inline HyperCloudCore.transport_speeds(eq::DiscreteVelocityEquation, d::Int) = _speeds_along(eq, d)
 @generated function _speeds_along(eq::DiscreteVelocityEquation{D}, d::Int) where {D}
     ex = :(_component_speeds(eq, Val($D)))
@@ -509,7 +512,8 @@ standard form.
     return Expr(:block, Expr(:meta, :inline), ex)
 end
 
-# The largest relative node speed along `d` in a frame moving at `shift` (the block forms' bound over all velocities)
+# The largest relative node speed along `d` in a frame moving at `shift` (the bound of the standard and the block forms,
+# over all velocities): the nodes are sorted (`velocity_grid`), so it is at one of the outermost two
 @inline _max_relative_speed(eq::BGKEquation{D, M, T}, d::Int, shift::T) where {D, M, T} =
     @inbounds max(abs(eq.center[d] + eq.nodes[1] - shift), abs(eq.center[d] + eq.nodes[end] - shift))
 

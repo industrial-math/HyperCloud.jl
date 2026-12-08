@@ -15,9 +15,12 @@ label, method = create_method(:RK2, :MUSCL, 2; limiter = :VK)
 Returns `label => method`, where `method` uses the namespaced keys of the
 [Configuration Reference](configuration.md).
 
-- **Pipeline.** Unless `sim_func_name` is given, IMEX steppers (`:IMEXEuler`, `:ARS222`,
-  `:ARS233`, `:PRSSP3`, `:SSP332`) select `:run_kinetic_simulation` and all others
-  `:run_direct_simulation`.
+- **Solver name.** Unless `sim_func_name` is given, IMEX steppers (`:IMEXEuler`, `:ARS222`,
+  `:ARS233`, `:PRSSP3`, `:SSP332`) are named `:run_kinetic_simulation` and all others
+  `:run_direct_simulation`. Both are aliases of [`run_simulation`](@ref), which takes the physics from the
+  parameters, so the name only labels the method; the guess stays because `:sim_func_name` enters the parameter
+  hash (of the master method dictionary and of every configuration built with `create_method`).
+  New configurations may pass `sim_func_name = :run_simulation`.
 - **Label.** `"<stepper><scheme><order>"`, followed in parentheses by any non-default flux,
   the limiter (with its mode if it is not `:hard`), and for MOOD the strategy (plus the criterion if it is not
   `:U2`, and `δ=<MOOD_delta_relax>` if it is non-zero). Examples: `"RK2MUSCL2"`, `"RK2MUSCL2(VK)"`,

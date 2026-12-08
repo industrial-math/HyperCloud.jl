@@ -13,12 +13,9 @@ struct BurgersEquation{D, T} <: HyperbolicPDE{D, 1, T} end
 end
 
 # The signed characteristic speed f'(u) = u (the upwind schemes, WENO, UpwindFlux). HyperCloudCore derives the wave speed
-# bound `max_eigenvalue = |u|` and the transport velocity of the Lagrangian movers (`fluid_velocity`: u in every
-# direction) from it.
+# bound (`max_eigenvalue(eq, u, d, shift) = |u − shift|`, exact in the moving frames too) and the transport velocity of
+# the Lagrangian movers (`fluid_velocity`: u in every direction) from it.
 @inline wave_speed(eq::BurgersEquation, u::State{1}, d::Int) = u[1]
-
-# Moving grids: the exact relative wave speed
-@inline max_eigenvalue(eq::BurgersEquation, u::State{1, T}, d::Int, shift::Real) where {T} = abs(u[1] - T(shift))
 
 # =========================================================================
 # BURGERS ANALYTIC CLOSURES

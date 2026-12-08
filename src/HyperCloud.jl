@@ -5,7 +5,7 @@ using Reexport
 @reexport using PDEStudioCore
 @reexport using HyperCloudCore
 
-import HyperCloudCore: flux, max_eigenvalue, is_admissible, prim2cons, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
+import HyperCloudCore: flux, max_eigenvalue, is_admissible, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
 
 using StaticArrays
 using LinearAlgebra
@@ -13,6 +13,7 @@ using Random
 using ProgressMeter
 using Dates
 import JLD2
+import PrecompileTools
 
 const _PROGRESS_BAR = Ref(true)
 const _PROGRESS_INTERVAL= Ref(1.)
@@ -34,11 +35,10 @@ include("SimulationFunctions/_main.jl")
 include("inbuilt_methods.jl")
 include("time_integration.jl")
 include("macros.jl")
+include("precompile.jl")   # (last: the workload runs the finished module)
 
 export @sim, @plot, @backup
 export enable_progress_bar!, set_progress_interval!
-export BONITO_LISTEN_URL, BONITO_LISTEN_PORT, BONITO_PROXY_URL, BONITO_IS_CONFIGURED
-export CONFIG_SEARCH_PATHS, CONFIG_ROOT_OVERWRITE
 
 function __init__()
     set_target_module!(@__MODULE__)

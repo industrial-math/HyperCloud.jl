@@ -105,8 +105,7 @@ end
     _emits(loc) ? _maxwellian_block(eq, _emission_alpha(face, loc, 1), 0, Val(M)) : zero(State{M, T})
 
 # --- the single gas on blocks ------------------------------------------------------------------------------------------
-HyperCloudCore.wall_species(::BGKBlocks) = 1
-HyperCloudCore.wall_face(wd::DiffuseWall, bk::BGKBlocks) = HyperCloudCore.wall_face(wd, bk.eq)
+# (`wall_species` and `wall_face` are those of the BGK equation, HyperCloudCore's defaults through `parent_equation`)
 @inline function HyperCloudCore.wall_local_face(face::DiffuseFace{1}, bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int, w) where {D, W, T}
     θ = isnan(face.temperature) ? _gas_theta(bk.eq, block_moments(bk, Y, N, nb, p)) : face.temperature
     α, ok = _species_local(bk.eq, face, θ, w)
@@ -144,8 +143,7 @@ end
 end
 
 # --- the mixture on blocks ---------------------------------------------------------------------------------------------
-HyperCloudCore.wall_species(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = L
-HyperCloudCore.wall_face(wd::DiffuseWall, mb::MixtureBlocks) = HyperCloudCore.wall_face(wd, mb.mix)
+# (`wall_species` and `wall_face` are those of the mixture, through `parent_equation`)
 @inline HyperCloudCore.wall_block_species(mb::MixtureBlocks, b::Int) = species_of_block(mb, b)[1]
 @inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, p::Int, x) where {L, D, W, T, NB} =
     _mixture_local(face, mb.mix, species_block_moments(mb, Y, N, nb, p), x)

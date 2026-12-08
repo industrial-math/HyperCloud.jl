@@ -1,4 +1,4 @@
-export solve_equation, saveData!, snapshot_field, DEFAULT_SNAPSHOT_FIELDS
+export solve_equation, snapshot_field, DEFAULT_SNAPSHOT_FIELDS
 
 """
     NoFallbackGrad <: DivergenceInterpolator
@@ -87,7 +87,7 @@ _mood_recorder(timestepper, nslots::Int) = _recorder_of(mood_diagnostics(timeste
 # Whether the run asked for the diagnostics: the key of its parameters, or a hand-built MOOD object with the flag. (A
 # method without MOOD gets `MOOD()` from the builder, and its stepper holds no record whatever was asked.)
 _mood_requested(timestepper, params) = get(params, :MOOD_diagnostics, false) === true || _mood_flag(timestepper)
-_mood_flag(ts) = hasproperty(ts, :inner) ? _mood_flag(ts.inner) : (hasproperty(ts, :mood) && ts.mood.diagnostics)
+_mood_flag(ts) = hasproperty(ts, :mood) ? ts.mood.diagnostics : (hasproperty(ts, :stages) && _mood_flag(ts.stages))
 _recorder_of(::Nothing, nslots::Int) = nothing
 _recorder_of(d, nslots::Int) = _MoodRecorder(d, [Int[] for _ in 1:nslots])
 # The fields of the interval since the last snapshot, by name (host vectors over the `N` particles of the grid; the
@@ -453,7 +453,7 @@ function solve_equation(
     xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
-    div_interp = timestepper.inner.divergence_interpolator
+    div_interp = timestepper.stages.divergence_interpolator
     # the reduction of every particle on the storage of the state (a kernel), copied to the host: a snapshot moves
     # (D + 2) N values, not the state
     moments = HyperCloudCore.Growable{R}(typeof(parent(bs.data)).name.wrapper)
@@ -476,24 +476,25 @@ function solve_equation(
 end
 
 """
-    solve_equation(devs::BlockDevices, eq, tmax, dt; reduce_partial, partial_type, kwargs...)
+    solve_equation(devs::BlockDevices, eq, tmax, dt; reduce_partial, kwargs...)
 
 The time loop of a block state split over devices: `devs(t, dt)` advances, and the stored snapshots hold the sum
-over the parts of `reduce_partial(Y, N, nb, blocks, i)` (a kernel function of a part's blocks, the moments of a block
-range: `(Y, N, nb, blocks, i) -> block_moments(bk, Y, N, nb, i, blocks)`), of type `partial_type`, computed on every
-device and summed on the host (`host_reduction`). No adaptivity. The other keywords and the returned
+over all blocks of the per-block contribution `reduce_partial(U, b)` (a kernel function of the state `U` of block `b`
+of a particle, the moments: `(U, b) -> block_moments(bk, U, b)`), summed over every device's blocks and then on the host
+(HyperCloudCore's `host_reduction`). No adaptivity. The other keywords and the returned
 `LSimData` as for the block state (a `checkpoint` holds the blocks of all parts: it resumes on any split, or on
 a single block state; the snapshot fields are those of the first part's grid, the same cloud on every part).
 """
-function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; reduce_partial, partial_type::Type{P}, is_cfl::Bool = false,
+function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; reduce_partial, is_cfl::Bool = false,
                         snapshots::Integer = 10, remove_ghosts::Bool = false, show_progress::Bool = true, progress_interval::Real = 1.0,
                         checkpoint::Union{Nothing, Checkpointing} = nothing, snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
-                        params::AbstractDict = ParamDict(), xmins = nothing, xmaxs = nothing) where {D, W, T, P}
+                        params::AbstractDict = ParamDict(), xmins = nothing, xmaxs = nothing) where {D, W, T}
     pg = first(devs.parts).pg                         # (every part holds the same cloud: the fields are read from the first)
+    P  = typeof(reduce_partial(zero(State{W, T}), 1)) # (the type of the reduction, from the zero state)
     xs, us, ts = _snapshot_slots(Space{D, T}, P, T, snapshots)
     # (a split state records no MOOD diagnostics: HyperCloudCore refuses them there; without MOOD the key is left aside as elsewhere)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
-    moments()   = host_reduction(reduce_partial, devs, P)
+    moments()   = host_reduction(reduce_partial, devs)
     step!(t, d) = (devs(t, d); nothing)
     save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, moments()); us[k])
     finite()    = all(m -> all(isfinite, m), moments())

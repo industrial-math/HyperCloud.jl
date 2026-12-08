@@ -66,7 +66,8 @@ The flux is ``v_{k,d} f_k``. The transport is linear and diagonal, so the Rusano
 velocity is its exact upwind flux: `RusanovFlux`, `UpwindFlux` and `AlignedRusanovFlux` use the
 dissipation ``|v_{k,d}|`` per component instead of the largest node speed for all components (which
 smears the slow velocities; on a smooth collisionless wave it costs a factor 2 to 10 in the error).
-`max_eigenvalue` is the largest node speed, which sets the CFL time step.
+`max_eigenvalue` is the largest node speed, which sets the CFL time step (in a moving frame the largest relative node
+speed).
 
 The PAD of MOOD (`is_admissible`) asks for positive density and temperature; individual ``f_k`` may
 dip below zero.
@@ -124,7 +125,7 @@ Use `:MOOD_criterion => :K`, `:MOOD_strategy => :EPD1` and `:MOOD_relative_wall 
 :PDE_name => :bgk, :PDE_D => 1, :PDE_gamma => 1.4,
 :PDE_Nv => 24, :PDE_vmax => 6.0, :PDE_velocity_grid => :uniform,
 :PDE_tau => 1e-3,                       # or :PDE_viscosity => μ_ref, :PDE_omega => ω
-:sim_func_name => :run_bgk_simulation,  # direct and kinetic runners forward BGK runs here
+:sim_func_name => :run_simulation,      # (stored sets: :run_bgk_simulation or another alias; a BGK equation runs BGK)
 ```
 
 Initial conditions give the macroscopic state ``(\rho, \rho\vec u, E)``, exactly as for an Euler
@@ -170,14 +171,14 @@ eq  = BGKEquation(Val(1), nodes, weights, 1.4, ConstantRelaxationTime(1e-3))    
 bk  = BGKBlocks(eq, Val(8))                                                    # blocks of 8 components
 pg  = ParticleGrid(geom, (dx,), weight, 8)
 bs  = BlockState(bk, pg)
-set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)          # the Maxwellian of the macroscopic IC
+set_initial_conditions!(bs, bk, pg, ic)                                        # the Maxwellian of the macroscopic IC
 ts  = BlockTimeStepper(bk, MUSCL(Float64, 1, 8, 2, VenkatakrishnanLimiter(:hard), RusanovFlux()),
                        (BlockSourceTerm(BGKBlockRelaxation(bk)),), IMEX_ARS222_Tableau(Float64))
 ts(bk, pg, bs, t, dt)
 U = block_moments(bk, bs, i)                                                   # (ρ, ρu, E) of particle i
 ```
 
-From a configuration, `:PDE_block_width => W` runs the block form through `run_bgk_simulation` (also for a
+From a configuration, `:PDE_block_width => W` runs the block form (see [`run_bgk_simulation`](@ref); also for a
 mixture, [`MixtureBlocks`](@ref) with [`MixtureBlockRelaxation`](@ref): `W` must divide every species' state
 length; `:PDE_blocks_per_launch` sets how many blocks one launch of the scheme's pre-pass and flux pass covers,
 HyperCloudCore's `blocks_per_launch`, the scratch of those passes being replicated that many times; MUSCL streams its
@@ -192,9 +193,10 @@ the conservative Lagrangian frame of the single state has no block form), and th
 it applies and as the reflection off the node grid otherwise, as on the single state). Moving boundary pieces (a
 piston) and the particle adaptivity work on every block; the storage follows the backend (the parameter arrays of the
 collision included), and `set_memory_limit!` reserves the block stepper and the block state (the state arrays count
-`nb` elements per particle). The collision's reduction is
-given in the additive form of HyperCloudCore's `block_partial` (the moments of a block range), which a block state split
-over devices exchanges.
+`nb` elements per particle). The block forms give their moments per block (`block_moments(bk, U, b)`, the contribution
+of the components a block holds, an `h` value of the Chu reduction included whatever block its `f` value lies in);
+HyperCloudCore sums them over the blocks of a particle (on a split state over every device's blocks, then over the
+devices), and the collision, the frame velocity and the admissibility finalize the sums.
 
 ## Gas mixtures
 
@@ -248,7 +250,7 @@ number density and the total momentum and energy.
 :PDE_masses => (4.0, 40.0), :PDE_lambda => [19.96 1.153; 1.153 17.52], :PDE_kB => 8.3145,
 :PDE_epsilon => 1e-3, :PDE_kappa => 1e-3,
 :PDE_Nv => 30, :PDE_vmax => (125.0, 60.0),       # one velocity grid per species
-:sim_func_name => :run_bgk_simulation,
+:sim_func_name => :run_simulation,
 ```
 
 Initial conditions give the species' number moments, e.g. `:IC_uL => Tuple(mixture_state(eq, n, u, T))`;
@@ -279,12 +281,12 @@ ExplicitBGKRelaxation
 equilibrium_parameters
 equilibrium_component
 BGKBlocks
-equilibrium_block
-block_moments
+HyperCloudCore.block_moments(::BGKBlocks{D, W, T}, ::State{W, T}, ::Int) where {D, W, T}
 BGKBlockRelaxation
 ExplicitBGKBlockRelaxation
 MixtureBlocks
 species_of_block
+HyperCloudCore.block_moments(::MixtureBlocks{D, W, T, NB, L}, ::State{W, T}, ::Int) where {D, W, T, NB, L}
 HyperCloud.species_block_moments
 MixtureBlockRelaxation
 ExplicitMixtureBlockRelaxation

@@ -31,31 +31,34 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 
 | Path | Contents |
 |:-----|:---------|
-| `src/PDEs/` | Equations (`Conservative` form; `NCRepresentation` is only an extension point, no non-conservative form is implemented), `analytical_solution` |
+| `src/PDEs/` | Equations (conservative form), `prim2cons`, `analytical_solution` |
 | `src/ICs/` | Initial condition functors and `build_ic` |
 | `src/BoundaryConditions/` | Wall operators for HyperCloudCore's `MirrorBC`: `SlipWall` (Euler, BGK specular), `DiffuseWall` (BGK), `slip_wall`/`diffuse_wall` |
 | `src/SourceTerms/` | Kinetic relaxation source terms |
 | `src/Builder/` | `build_equation`, kinetic system builder, reference solutions |
-| `src/SimulationFunctions/` | `run_direct_simulation`, `run_kinetic_simulation`, `run_bgk_simulation`: one recipe (`_run` in `run.jl`) with hooks per physics and run form |
+| `src/SimulationFunctions/` | `run_simulation` (physics from the parameters: BGK equation, `Kinetic` namespace, or direct) and its aliases `run_direct_simulation`, `run_kinetic_simulation`, `run_bgk_simulation` (stored `:sim_func_name`s): one recipe (`_run` in `run.jl`) with hooks per physics and run form |
 | `src/device.jl` | Device runs: `storage_for`, `with_backend`, host/device copies, memory limit |
 | `src/checkpoint.jl` | Checkpoints for exact restarts (`set_checkpointing!`, `Checkpointing`, JLD2 files keyed by the run hash) |
 | `src/inbuilt_methods.jl` | `create_method`, master method dictionary |
 | `src/Examples/` | Exported example functions (`euler_1d_sod`, …) used by `@sim`/`@plot` |
-| `src/macros.jl` | `@sim`, `@plot`, `@backup`, Bonito/config path settings |
+| `src/macros.jl` | `@sim`, `@plot`, `@backup`, the settings `set_bonito_server!`, `set_config_paths!` |
+| `src/precompile.jl` | PrecompileTools workload: tiny direct, BGK and block-BGK runs (no files, no progress bar, no log) compiled into the package image |
 
 ## Configuration model
 
 - A run is one flat `Dict{Symbol, Any}`. Keys are namespaced by prefix (`:PDE_name`,
   `:Grid_Ns`, `:Weight_range`, `:Scheme_order`, `:MOOD_criterion`, …);
   `extract_namespace` strips the prefix before a builder sees it. Unprefixed keys are global
-  (`:tmax`, `:snapshots`, `:T`, `:sim_func_name`).
+  (`:tmax`, `:snapshots`, `:T`, `:sim_func_name`). `:sim_func_name` names the solver for PDEStudioCore and enters the
+  hash: new configurations use `:run_simulation`; never rewrite the alias names in existing configs, method
+  dictionaries or `create_method`'s guess (IMEX → `:run_kinetic_simulation`), or every stored hash changes.
 - Misspelled keys are silently ignored (e.g. `:Grid_boundary` instead of `:Grid_bc`; `:Grid_bc_map` is an alias). When
   adding or renaming a key, update `docs/src/configuration.md` and add a test that the
   key has an effect.
 - Extend by dispatch on `Val(name)`: e.g. a new IC is a functor plus
   `build_ic(::Val{:my_ic}, conf::Dict, ctx::Dict)`; equations the same way via
   `build_equation`. New equations implement the HyperCloudCore API (`flux`,
-  `max_eigenvalue`, `velocity`, `is_admissible`, `prim2cons`/`cons2prim`,
+  `max_eigenvalue(eq, U, d, shift)`, `wave_speed`, `is_admissible`, `cons2prim`, and HyperCloud's `prim2cons`,
   `fluid_velocity` for Lagrangian movers) and should provide `analytical_solution` where
   one exists.
 - Parameter dicts are hashed by PDEStudioCore to name cache files: renaming keys or

@@ -107,7 +107,7 @@
         sim === nothing || @test maximum(abs.(sim.t .- (0:0.1:1))) < (T === Float64 ? 1e-12 : 1e-5)
     end
 
-    @testset "The runners: the final time from either key, the block keys, an interrupt" begin
+    @testset "The runners: the physics from the parameters, the final time from either key, the block keys, an interrupt" begin
         # `:Time_tmax` alone (the plain `:tmax` was looked up although the namespaced key overrides it: a KeyError)
         p = merge(linear_1d_gauss(20; tmax = 0.1), UPWIND1)
         only_ns = merge(p, Dict{Symbol, Any}(:Time_tmax => 0.05))
@@ -125,6 +125,21 @@
         for (key, val) in ((:PDE_block_width, 8), (:PDE_devices, (0,)), (:PDE_blocks_per_launch, 2))
             bad = @test_logs (:error, r"Kinetic Simulation") match_mode = :any run_kinetic_simulation(merge(kin, Dict{Symbol, Any}(key => val)))
             @test bad === nothing
+        end
+        # One runner: the parameters choose the physics (a BGK equation, then a `Kinetic` namespace, else direct), not
+        # the name in `:sim_func_name` ...
+        bgk = bgk_wave_params(16; tau = 1e-2, stepper = :ARS222, order = 2)
+        @test HC._physics(p) isa HC._Direct && HC._physics(kin) isa HC._Kinetic && HC._physics(bgk) isa HC._BGK
+        @test HC._physics(merge(bgk, Dict{Symbol, Any}(:Kinetic_velocities => vels, :sim_func_name => :run_direct_simulation))) isa HC._BGK
+        # ... except that `run_direct_simulation` ignores the Kinetic namespace, as it always did (named or called so)
+        kin_d = merge(kin, Dict{Symbol, Any}(:sim_func_name => :run_direct_simulation))
+        @test HC._physics(kin_d) isa HC._Direct && HC._physics(kin, :run_direct_simulation) isa HC._Direct
+        # (an IMEX method without the namespace, which `create_method` names :run_kinetic_simulation, is a direct run)
+        @test HC._physics(merge(p, last(create_method(:ARS222, :MUSCL, 2)))) isa HC._Direct
+        sim_d = run_direct_simulation(p)
+        for (f, name) in ((run_simulation, :run_simulation), (run_kinetic_simulation, :run_kinetic_simulation), (run_bgk_simulation, :run_bgk_simulation))
+            sim_f = f(merge(p, Dict{Symbol, Any}(:sim_func_name => name)))
+            @test sim_d !== nothing && sim_f !== nothing && sim_f.u == sim_d.u && sim_f.t == sim_d.t
         end
         # Ctrl-C is not a failed run: the runners pass an InterruptException on (it ended only the current run of a sweep)
         old = HC._INTERRUPT_EXCEPTION[]
@@ -330,7 +345,7 @@
     @testset "run_all_simulations driver (with stats)" begin
         methods = Dict{Symbol, Dict{Symbol, Any}}(
             :analytical_solution => Dict{Symbol, Any}(),
-            :Upwind => copy(UPWIND1),
+            :Upwind => merge(UPWIND1, Dict{Symbol, Any}(:sim_func_name => :run_simulation)),   # (the name of new configurations)
         )
         conf = SimulationConfig(linear_1d_gauss(50), methods, [:analytical_solution, :Upwind];
                                 reference = :analytical_solution)
@@ -350,7 +365,7 @@
                 md = sim.metadata
                 @test md[:hypercloudcore] == string(pkgversion(HyperCloudCore)) && md[:stopped_early] == false && md[:finite]
                 @test md[:steps] > 0 && md[:t_final] ≈ 0.1 && md[:float_type] == "Float64"
-                @test md[:provenance][:solver_module] == "HyperCloud"
+                @test md[:provenance][:solver_module] == "HyperCloud" && md[:provenance][:solver] == "run_simulation"
                 # a second run is cached
                 @test length(run_all_simulations(conf; calculate_stats = false).cached) == 1
                 exact = analytical_solution(p)

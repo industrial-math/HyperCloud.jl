@@ -1,6 +1,6 @@
 # Euler Equations
 
-`EulerEquation{D, M, T, R}` implements the compressible Euler equations for an ideal gas in
+`EulerEquation{D, M, T}` implements the compressible Euler equations for an ideal gas in
 ``D`` dimensions, with conservative variables ``U = (\rho, \rho\vec u, E)`` and ``M = D + 2``:
 
 ```math
@@ -18,12 +18,11 @@ given as conservative variables.
 
 ## Implementation
 
-- **Construction.** `EulerEquation(Val(D), T, gamma, rep)` sets `M = D + 2`. `rep` is the
-  representation tag (default `Conservative()`).
+- **Construction.** `EulerEquation(Val(D), T, gamma)` sets `M = D + 2`.
 - **Variables.** `prim2cons` maps ``(\rho, \vec u, p) \mapsto (\rho, \rho\vec u, E)``. `cons2prim`
   is its inverse and floors density and pressure at ``10^{-9}``.
-- **Flux.** Defined for the `Conservative` representation.
-- **Wave speed.** `max_eigenvalue` returns ``|u_d| + c`` with ``c = \sqrt{\gamma p / \rho}``, using
+- **Flux.** The flux of the conservative variables.
+- **Wave speed.** `max_eigenvalue` returns ``|u_d - \mathrm{shift}| + c`` (``|u_d| + c`` on a grid at rest) with ``c = \sqrt{\gamma p / \rho}``, using
   a ``10^{-9}`` floor on density and pressure, from conservative variables.
 
 - **Admissibility.** [`is_admissible`](@ref) accepts finite conservative states with positive
@@ -86,10 +85,10 @@ wall). See [Walls and Moving Boundaries](@ref) for the ghost state and the pisto
 
 ```@docs
 EulerEquation
-HyperCloudCore.is_admissible(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
-HyperCloudCore.nonadvective_rate(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
-HyperCloudCore.state_scale(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
-HyperCloudCore.specific_entropy(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
-HyperCloudCore.entropy_density(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
-HyperCloudCore.shock_sensor(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}, ::Any) where {D, M, T}
+HyperCloudCore.is_admissible(::EulerEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.nonadvective_rate(::EulerEquation{D, M, T}, ::State{M, T}, ::Any) where {D, M, T}
+HyperCloudCore.state_scale(::EulerEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.specific_entropy(::EulerEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.entropy_density(::EulerEquation{D, M, T}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.shock_sensor(::EulerEquation{D, M, T}, ::State{M, T}, ::Any) where {D, M, T}
 ```

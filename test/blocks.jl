@@ -32,7 +32,7 @@ function bgk_block_runs(eq, W, state, tableau; N = 60, tend = 0.1, cfl = 0.3, pe
     # the block pipeline
     pg_b = bgk_block_grid(N, W; periodic = periodic)
     bs   = BlockState(bk, pg_b)
-    set_block_states!((x, b) -> equilibrium_block(bk, state(x[1]), b), bs, pg_b)
+    set_block_states!((x, b) -> HC.equilibrium_block(bk, state(x[1]), b), bs, pg_b)
     sources_b = HC._is_collisionless(eq.relaxation) ? () :
                 (explicit ? (BlockSourceTerm(ExplicitBGKBlockRelaxation(bk)),) : (BlockSourceTerm(BGKBlockRelaxation(bk)),))
     ts_b = Base.inferencebarrier(BlockTimeStepper)(bk, MUSCL(Float64, 1, W, 2, limiter, RusanovFlux()), sources_b, tableau)
@@ -75,20 +75,26 @@ end
         f, _ = equilibrium(eq, U)
         for b in 1:4
             fb = State{8, Float64}(f[(8b - 7):(8b)])
-            @test equilibrium_block(bk, U, b) == fb                                     # the same components
+            @test HC.equilibrium_block(bk, U, b) == fb                                     # the same components
             @test HyperCloudCore.block_flux(bk, fb, b)[1] == State{8, Float64}(HC.flux(eq, f)[1][(8b - 7):(8b)])
         end
         @test HyperCloudCore.block_max_eigenvalue(bk, State{8, Float64}(f[1:8]), 1, 2) == eq.max_speed[1]
         α, ok = equilibrium_parameters(eq, U)
         @test ok && all(k -> equilibrium_component(eq, α, k) == f[k], 1:32)
         @test !equilibrium_parameters(eq, SVector(-1.0, 0.0, 1.0))[2]
-        @test_throws ErrorException equilibrium_block(bk, SVector(-1.0, 0.0, 1.0), 1)
+        @test_throws ErrorException HC.equilibrium_block(bk, SVector(-1.0, 0.0, 1.0), 1)
         # moments from a block state
         pg = bgk_block_grid(4, 8)
         bs = BlockState(bk, pg)
-        set_block_states!((x, b) -> equilibrium_block(bk, U, b), bs, pg)
+        set_block_states!((x, b) -> HC.equilibrium_block(bk, U, b), bs, pg)
         @test block_moments(bk, bs, 2) ≈ U atol = 1e-13
-        @test block_moments(bk, bs, 2) == moments(eq, f)                              # the same summation order
+        @test block_moments(bk, bs, 2) ≈ moments(eq, f) atol = 1e-14                  # (summed per block: to round-off)
+        # the per-block moments: an f value gives mass, momentum and kinetic energy, an h value (Chu) its internal energy
+        # in whatever block it lies (here the h values of the velocities of blocks 1:2 are in blocks 3:4)
+        Ub = [block_view(bs, b)[2] for b in 1:4]
+        @test foldl(+, (block_moments(bk, Ub[b], b) for b in 1:4)) == block_moments(bk, bs, 2) == block_moments(bk, parent(bs.data), 4, 4, 2)
+        @test all(b -> block_moments(bk, Ub[b], b)[1] == 0 && block_moments(bk, Ub[b], b)[2] == 0 && block_moments(bk, Ub[b], b)[3] > 0, 3:4)
+        @test (@inferred block_moments(bk, Ub[3], 3)) isa SVector{3, Float64}
         # the per-velocity upwind flux of a block, also through UpwindFlux and AlignedRusanovFlux
         fL = Flux{1, 8, Float64}((State{8, Float64}(ntuple(j -> 1 + 0.1j, 8)),))
         fR = Flux{1, 8, Float64}((State{8, Float64}(ntuple(j -> 2 - 0.05j, 8)),))
@@ -129,19 +135,13 @@ end
         # the reduction and the solve are kernel functions: no allocation, inferred
         st = BGKBlockRelaxation(bk)
         Y  = parent(bs.data)
-        prm = HyperCloudCore.block_reduce(st, 2, Y, 4, 4, pg, 0.0, 0.01)
+        prm = HyperCloudCore.block_reduce(st, bk, Y, 4, 4, 0.01, 2, pg, 0.0)
         @test prm.ok && prm.alpha ≈ α && prm.lambda ≈ 0.01 / 1e-2
-        @test (@inferred HyperCloudCore.block_reduce(st, 2, Y, 4, 4, pg, 0.0, 0.01)) isa HyperCloudCore.reduction_type(st)
-        @test HyperCloudCore.block_partial(st, 2, Y, 4, 4, 1:2, pg, 0.0) + HyperCloudCore.block_partial(st, 2, Y, 4, 4, 3:4, pg, 0.0) ≈ U atol = 1e-13
-        # a partial reads its own blocks only (the f values in blocks 1:2, the h values in 3:4: a device owning some
-        # blocks has only those)
-        p34 = HyperCloudCore.block_partial(st, 2, Y, 4, 4, 3:4, pg, 0.0)
-        @test p34[1] == 0 && p34[2] == 0 && p34[3] > 0
-        Y2 = copy(Y)
-        Y2[2 * 4 + 2] = 2 * Y2[2 * 4 + 2]                                              # block 3 of particle 2
-        @test HyperCloudCore.block_partial(st, 2, Y2, 4, 4, 1:2, pg, 0.0) == HyperCloudCore.block_partial(st, 2, Y, 4, 4, 1:2, pg, 0.0)
-        @test HyperCloudCore.block_partial(st, 2, Y2, 4, 4, 3:4, pg, 0.0)[3] > p34[3]
-        alloc_reduce(st, Y, pg) = (HyperCloudCore.block_reduce(st, 2, Y, 4, 4, pg, 0.0, 0.01); @allocated HyperCloudCore.block_reduce(st, 2, Y, 4, 4, pg, 0.0, 0.01))
+        @test (@inferred HyperCloudCore.block_reduce(st, bk, Y, 4, 4, 0.01, 2, pg, 0.0)) isa HyperCloudCore.reduction_type(st)
+        # the collision reduces the equation's moments (the default `block_partial`)
+        @test HyperCloudCore.block_partial(st, bk, Ub[3], 3) == block_moments(bk, Ub[3], 3)
+        @test HyperCloudCore.finalize_reduction(st, block_moments(bk, bs, 2), 0.01, 2, pg, 0.0) == prm
+        alloc_reduce(st, Y, pg) = (HyperCloudCore.block_reduce(st, bk, Y, 4, 4, 0.01, 2, pg, 0.0); @allocated HyperCloudCore.block_reduce(st, bk, Y, 4, 4, 0.01, 2, pg, 0.0))
         alloc_solve(st, f, prm, pg) = (HyperCloudCore.block_implicit_solve(st, f, 2, prm, 0.01, 2, pg, 0.0); @allocated HyperCloudCore.block_implicit_solve(st, f, 2, prm, 0.01, 2, pg, 0.0))
         @test alloc_reduce(st, Y, pg) == 0
         @test alloc_solve(st, block_view(bs, 2)[2], prm, pg) == 0
@@ -214,7 +214,7 @@ end
             @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-9
             @test sim_b.metadata[:finite] && !sim_b.metadata[:stopped_early]
         end
-        # collisionless wave, RK3, forwarded by the kinetic runner
+        # collisionless wave, RK3, named :run_kinetic_simulation (an alias)
         pw = merge(bgk_wave_params(50), Dict{Symbol, Any}(:sim_func_name => :run_kinetic_simulation, :PDE_block_width => 4))
         sim_w = run_sim(pw)
         sim_w0 = run_once(bgk_wave_params(50))                           # (the run of the collisionless convergence test)
@@ -259,12 +259,12 @@ end
             @test (@test_logs (:error, r"Error during BGK") match_mode = :any run_bgk_simulation(merge(p, Dict{Symbol, Any}(kv)))) === nothing
         end
         @test (@test_logs (:error, r"Error during BGK") match_mode = :any run_bgk_simulation(merge(p, Dict{Symbol, Any}(:PDE_block_width => 8, :PDE_devices => 0)))) === nothing
-        # the additive forms of the single gas: the moments of two block ranges add up, the velocity and the admissibility
+        # the reductions of the single gas: the moments of two block ranges add up, the velocity and the admissibility
         # follow from the sum
         bkd = BGKBlocks(BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-2)), Val(8))
         nbd = HyperCloudCore.num_blocks(bkd)
-        Yd  = [equilibrium_block(bkd, SVector(1.2, 0.3, 2.0), b) for b in 1:nbd]            # one particle, N = 1
-        pv  = HyperCloudCore.block_fluid_velocity_partial(bkd, Yd, 1, nbd, 1:2, 1) + HyperCloudCore.block_fluid_velocity_partial(bkd, Yd, 1, nbd, 3:nbd, 1)
+        Yd  = [HC.equilibrium_block(bkd, SVector(1.2, 0.3, 2.0), b) for b in 1:nbd]            # one particle, N = 1
+        pv  = sum(b -> block_moments(bkd, Yd[b], b), 1:2) + sum(b -> block_moments(bkd, Yd[b], b), 3:nbd)
         @test pv ≈ block_moments(bkd, Yd, 1, nbd, 1) atol = 1e-14
         @test HyperCloudCore.finalize_fluid_velocity(bkd, pv) ≈ HyperCloudCore.block_fluid_velocity(bkd, Yd, 1, nbd, 1)
         @test HyperCloudCore.finalize_admissible(bkd, pv) == HyperCloudCore.block_admissible(bkd, Yd, 1, nbd, 1) == true
@@ -311,40 +311,41 @@ end
         pg = bgk_block_grid(4, 8)
         bs = BlockState(mb, pg)
         set_block_states!((x, b) -> slice(b), bs, pg)
-        @test block_moments(mb, bs, 3) == moments(mix, f)
+        @test block_moments(mb, bs, 3) ≈ moments(mix, f) atol = 1e-14                    # (summed per block: to round-off)
+        @test (@inferred block_moments(mb, slice(5), 5)) isa SVector{6, Float64}
+        @test block_moments(mb, slice(5), 5)[1:3] == zero(SVector{3, Float64})          # (block 5 is of species 2)
+        @test species_of_block(mb, 5)[1] == 2
         # the collision: the block solve of every block equals the slice of the single-state solve (same Newton, same order)
         st  = MixtureBlockRelaxation(mb)
         Y   = parent(bs.data)
         Δ   = 0.01
-        prm = HyperCloudCore.block_reduce(st, 3, Y, 4, 7, pg, 0.0, Δ)
+        prm = HyperCloudCore.block_reduce(st, mb, Y, 4, 7, Δ, 3, pg, 0.0)
         @test prm.ok
         g_full = HC.implicit_solve(MixtureRelaxation(mix), f, Δ, 1, pg, 0.0)
         for b in 1:7
             g_b = HyperCloudCore.block_implicit_solve(st, slice(b), b, prm, Δ, 3, pg, 0.0)
             @test maximum(abs.(g_b - State{8, Float64}(g_full[(8b - 7):(8b)]))) < 1e-14
         end
-        prm0 = HyperCloudCore.block_reduce(ExplicitMixtureBlockRelaxation(mb), 3, Y, 4, 7, pg, 0.0, 0.0)
+        prm0 = HyperCloudCore.block_reduce(ExplicitMixtureBlockRelaxation(mb), mb, Y, 4, 7, 0.0, 3, pg, 0.0)
         S_full = HC.evaluate_source(ExplicitMixtureRelaxation(mix), f, 1, pg, 0.0)
         for b in 1:7
             S_b = HyperCloudCore.block_source(ExplicitMixtureBlockRelaxation(mb), slice(b), b, prm0, 3, pg, 0.0)
             @test maximum(abs.(S_b - State{8, Float64}(S_full[(8b - 7):(8b)]))) < 1e-10 * maximum(abs.(S_full))
         end
-        # the additive form of the reduction: partials over block ranges add up to the species moments
-        pa = HyperCloudCore.block_partial(st, 3, Y, 4, 7, 1:3, pg, 0.0)
-        pb = HyperCloudCore.block_partial(st, 3, Y, 4, 7, 4:7, pg, 0.0)
+        # the reduction over block ranges (a split state): the moments of the ranges add up to the species moments, the
+        # velocity, the admissibility and the collision's parameters follow from the sum
+        pa = sum(b -> block_moments(mb, slice(b), b), 1:3)
+        pb = sum(b -> block_moments(mb, slice(b), b), 4:7)
         @test pa + pb ≈ moments(mix, f) atol = 1e-13
-        # the additive forms of the velocity and the admissibility (a split state): the same sums, the same results
-        pv = HyperCloudCore.block_fluid_velocity_partial(mb, Y, 4, 7, 1:3, 3) + HyperCloudCore.block_fluid_velocity_partial(mb, Y, 4, 7, 4:7, 3)
-        @test pv ≈ pa + pb atol = 1e-13
-        @test HyperCloudCore.finalize_fluid_velocity(mb, pv) ≈ HyperCloudCore.block_fluid_velocity(mb, Y, 4, 7, 3)
-        @test HyperCloudCore.finalize_admissible(mb, pv) == HyperCloudCore.block_admissible(mb, Y, 4, 7, 3) == true
-        @test HyperCloudCore.finalize_reduction(st, 3, pa + pb, pg, 0.0, Δ).ok
+        @test HyperCloudCore.finalize_fluid_velocity(mb, pa + pb) ≈ HyperCloudCore.block_fluid_velocity(mb, Y, 4, 7, 3)
+        @test HyperCloudCore.finalize_admissible(mb, pa + pb) == HyperCloudCore.block_admissible(mb, Y, 4, 7, 3) == true
+        @test HyperCloudCore.finalize_reduction(st, pa + pb, Δ, 3, pg, 0.0).ok
         # kernel rules
-        alloc_r(st, Y, pg) = (HyperCloudCore.block_reduce(st, 3, Y, 4, 7, pg, 0.0, 0.01); @allocated HyperCloudCore.block_reduce(st, 3, Y, 4, 7, pg, 0.0, 0.01))
+        alloc_r(st, Y, pg) = (HyperCloudCore.block_reduce(st, mb, Y, 4, 7, 0.01, 3, pg, 0.0); @allocated HyperCloudCore.block_reduce(st, mb, Y, 4, 7, 0.01, 3, pg, 0.0))
         alloc_s(st, f, prm, pg) = (HyperCloudCore.block_implicit_solve(st, f, 5, prm, 0.01, 3, pg, 0.0); @allocated HyperCloudCore.block_implicit_solve(st, f, 5, prm, 0.01, 3, pg, 0.0))
         @test alloc_r(st, Y, pg) == 0
         @test alloc_s(st, slice(5), prm, pg) == 0
-        @test (@inferred HyperCloudCore.block_reduce(st, 3, Y, 4, 7, pg, 0.0, 0.01)) isa HyperCloudCore.reduction_type(st)
+        @test (@inferred HyperCloudCore.block_reduce(st, mb, Y, 4, 7, 0.01, 3, pg, 0.0)) isa HyperCloudCore.reduction_type(st)
         @test (@inferred HyperCloudCore.block_implicit_solve(st, slice(5), 5, prm, 0.01, 3, pg, 0.0)) isa State{8, Float64}
         # the configuration pipeline: the two-species wave, block form against the single state
         pm = mixture_wave_params(50; tmax = 0.1)
@@ -375,7 +376,7 @@ end
         bk = BGKBlocks(eq, Val(8))
         pg = bgk_block_grid(4, 8)
         bs = BlockState(bk, pg)
-        set_block_states!((x, b) -> equilibrium_block(bk, SVector(1.0, 0.3, 2.0), b), bs, pg)
+        set_block_states!((x, b) -> HC.equilibrium_block(bk, SVector(1.0, 0.3, 2.0), b), bs, pg)
         Y = parent(bs.data)
         @test HyperCloudCore.block_admissible(bk, Y, 4, 4, 2)
         Y[2] = -3 * Y[2]                                                              # block 1 of particle 2: negative mass
@@ -549,7 +550,7 @@ end
             @test maximum(abs.(g_std - g_blk)) < 1e-13
             @test prm.flip == (n == SVector(1.0, 0.0) && wv[1] == 0.0)
             d_std = DiffuseWall(1.0; accommodation = 0.5)(eq, f, wall)
-            prm_d = HyperCloudCore.block_wall_reduce(DiffuseWall(1.0; accommodation = 0.5), bk, Y, 1, 9, 1, wall)
+            prm_d = HyperCloudCore.block_wall_reduce(DiffuseWall(1.0; accommodation = 0.5), bk, Y, 1, 9, 1, wall, Y)   # (balanced at the mirror point)
             d_blk = vcat((HyperCloudCore.block_wall_apply(DiffuseWall(1.0; accommodation = 0.5), bk, Y[b], b, prm_d, wall, Y, 1, 9, 1) for b in 1:9)...)
             @test maximum(abs.(d_std - d_blk)) < 1e-13
         end
@@ -569,7 +570,7 @@ end
         # a species without a wall Maxwellian is mirrored, the other species get their wall state, as in the standard
         # form (one flag for the whole ghost mirrored every species). Blocks 1-4 are the first species, 5-7 the second.
         wd   = DiffuseWall(1.0)
-        prm0 = HyperCloudCore.block_wall_reduce(wd, mb, Ym, 1, 7, 1, wallm)
+        prm0 = HyperCloudCore.block_wall_reduce(wd, mb, Ym, 1, 7, 1, wallm, Ym)
         @test all(prm0.ok)
         prm1 = typeof(prm0)(prm0.alpha, prm0.rho_w, SVector(true, false), prm0.spec)
         full = [HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, prm0, wallm, Ym, 1, 7, 1) for b in 1:7]
