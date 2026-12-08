@@ -33,6 +33,11 @@ function MixtureBlocks(mix::BGKMixture{D, M, T, L, S}, ::Val{W}) where {D, M, T,
 end
 
 HyperCloudCore.num_blocks(::MixtureBlocks{D, W, T, NB}) where {D, W, T, NB} = NB
+# (the kernel form, `kernel_tables`: the species' grids on the stepper's storage)
+function Adapt.adapt_structure(to, mb::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L}
+    mix = Adapt.adapt(to, mb.mix)
+    return MixtureBlocks{D, W, T, NB, L, typeof(mix)}(mix, mb.block_offsets, mb.nblocks)
+end
 num_species(mb::MixtureBlocks) = num_species(mb.mix)
 num_velocities(mb::MixtureBlocks) = num_velocities(mb.mix)
 
@@ -42,12 +47,20 @@ num_velocities(mb::MixtureBlocks) = num_velocities(mb.mix)
 The species `s` of block `b` and the block's index `bl` among the blocks of that species (its components are
 `(bl − 1) W + 1 … bl W` of the species' state).
 """
-@inline function species_of_block(mb::MixtureBlocks{D, W, T, NB, L}, b::Int) where {D, W, T, NB, L}
-    s = 1
-    @inbounds while s < L && b > mb.block_offsets[s + 1]
-        s += 1
+@inline function species_of_block(mb::MixtureBlocks, b::Int)
+    s, bl, _ = _species_block(mb, b)
+    return s, bl
+end
+# The same and the blocks before the species. The offsets increase, so the species is the last whose offset lies below
+# `b`: a chain over the species (constant positions in the offsets: a run-time index into the equation's offsets, an
+# `SVector` in the kernel arguments, copied all of them to local memory on a GPU)
+@inline function _species_block(mb::MixtureBlocks{D, W, T, NB, L}, b::Int) where {D, W, T, NB, L}
+    offs = mb.block_offsets
+    s, o = _unrolled_fold((1, (@inbounds offs[1])), Val(L - 1)) do (s, o), t
+        @inline
+        b > (@inbounds offs[t + 1]) ? (t + 1, (@inbounds offs[t + 1])) : (s, o)
     end
-    return s, b - (@inbounds mb.block_offsets[s])
+    return s, b - o, o
 end
 
 # `f(species[s])` for a run-time `s` without a dynamic lookup in the heterogeneous species tuple: an unrolled chain,
@@ -105,7 +118,7 @@ HyperCloudCore.parent_equation(mb::MixtureBlocks) = mb.mix
 
 # The species' moments of a flattened `L (D + 2)` vector (the summed moments)
 @inline function _split_species(::MixtureBlocks{D, W, T, NB, L}, v::SVector{Q, T}) where {D, W, T, NB, L, Q}
-    return ntuple(s -> SVector{D + 2, T}(ntuple(i -> (@inbounds v[(s - 1) * (D + 2) + i]), Val(D + 2))), Val(L))
+    return ntuple(@inline(s -> SVector{D + 2, T}(ntuple(@inline(i -> (@inbounds v[(s - 1) * (D + 2) + i])), Val(D + 2)))), Val(L))
 end
 
 # Block `bl` of the discrete Maxwellian of species `s` with the parameters α

@@ -22,7 +22,7 @@ struct SpecularParams{P, T}
     scale::T
 end
 
-@inline _node_flip(eq::BGKEquation, n::Space, w::Space) = (ax = _axis_of(n); ax > 0 && (@inbounds eq.center[ax] == w[ax]) ? (ax, true) : (ax, false))
+@inline _node_flip(eq::BGKEquation, n::Space, w::Space) = (ax = _axis_of(n); ax > 0 && _entry(eq.center, ax) == _entry(w, ax) ? (ax, true) : (ax, false))
 
 # The mirrored value of the component with the velocity of `k` flipped along `ax`, read from its block (`boff`: the blocks
 # before this species, 0 for a single gas)
@@ -34,14 +34,14 @@ end
 # interpolated multilinearly on the node grid, read from the blocks (as `_interp_f` on the single state)
 @inline function _interp_neq_block(eq::BGKEquation{D, M, T, NV1, NV}, Y, N::Int, g::Int, boff::Int, use_eq::Bool, α::SVector{P, T},
                                    v::Space{D, T}, off::Int, ::Val{W}) where {D, M, T, NV1, NV, P, W}
-    br  = ntuple(d -> _bracket(eq.nodes, v[d] - eq.center[d]), Val(D))
+    br  = ntuple(@inline(d -> _bracket(_grid_axis(eq), v[d] - eq.center[d])), Val(D))
     acc = zero(T)
     @inbounds for corner in 0:(2^D - 1)
         k, wt = 1, one(T)
         for d in 1:D
             hi = (corner >> (d - 1)) & 1 == 1
             i, t = br[d]
-            k  += (hi ? i : i - 1) * NV1^(d - 1)
+            k  += (hi ? i : i - 1) * _axis_stride(eq, d)
             wt *= hi ? t : one(T) - t
         end
         kk = off + k
@@ -67,7 +67,7 @@ end
     ax, flip = _node_flip(eq, n, w)
     flip && return SpecularParams{P, T}(ax, true, false, zero(SVector{P, T}), zero(SVector{P, T}), one(T))
     ρ  = U[1]
-    u  = Space{D, T}(ntuple(d -> U[1 + d], Val(D))) / ρ
+    u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
     ur = u - (2 * sum((u - w) .* n)) * n
     Ur = SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
     α_f, ok1 = equilibrium_parameters(eq, U)
@@ -95,7 +95,7 @@ HyperCloudCore.wall_reduction_type(::SlipWall, ::BGKBlocks{D, W, T}) where {D, W
 end
 @inline function HyperCloudCore.block_wall_apply(::SlipWall, bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, prm::SpecularParams, wall, Y, N, nb, g) where {D, W, T}
     off = (b - 1) * W
-    return State{W, T}(ntuple(j -> _specular_component(bk.eq, Y, N, g, 0, prm, off + j, wall.velocity, wall.normal, Val(W)), Val(W)))
+    return State{W, T}(ntuple(@inline(j -> _specular_component(bk.eq, Y, N, g, 0, prm, off + j, wall.velocity, wall.normal, Val(W))), Val(W)))
 end
 
 # The mixture: the parameters of every species
@@ -106,19 +106,19 @@ HyperCloudCore.wall_reduction_type(::SlipWall, ::MixtureBlocks{D, W, T, NB, L}) 
 @inline function _mixture_specular_params(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, g::Int, w::Space{D, T}, n::Space{D, T}) where {D, W, T, NB, L}
     moms = species_block_moments(mb, Y, N, nb, g)
     res = ntuple(Val(L)) do s
+        @inline
         boff = @inbounds mb.block_offsets[s]
-        _select(sp -> _specular_params(sp, moms[s], Y, N, g, boff, w, n, Val(W)), mb.mix.species, s)
+        _select(@inline(sp -> _specular_params(sp, moms[s], Y, N, g, boff, w, n, Val(W))), mb.mix.species, s)
     end
     return MixtureSpecularParams{L, D + 2, T}(SVector{L, SpecularParams{D + 2, T}}(res))
 end
 @inline HyperCloudCore.block_wall_reduce(::SlipWall, mb::MixtureBlocks, Y, N, nb, g, wall) =
     _mixture_specular_params(mb, Y, N, nb, g, wall.velocity, wall.normal)
 @inline function HyperCloudCore.block_wall_apply(::SlipWall, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::MixtureSpecularParams, wall, Y, N, nb, g) where {D, W, T}
-    s, bl = species_of_block(mb, b)
+    s, bl, boff = _species_block(mb, b)
     off  = (bl - 1) * W
-    boff = @inbounds mb.block_offsets[s]
     ps   = @inbounds prm.species[s]
-    return _select(sp -> State{W, T}(ntuple(j -> _specular_component(sp, Y, N, g, boff, ps, off + j, wall.velocity, wall.normal, Val(W)), Val(W))), mb.mix.species, s)
+    return _select(@inline(sp -> State{W, T}(ntuple(@inline(j -> _specular_component(sp, Y, N, g, boff, ps, off + j, wall.velocity, wall.normal, Val(W))), Val(W)))), mb.mix.species, s)
 end
 
 # --- the diffuse (Maxwell) wall ---------------------------------------------------------------------------------------
@@ -148,6 +148,7 @@ end
 @inline function _diffuse_block(eq::BGKEquation{D, M, T, NV1, NV}, U::State{W, T}, off::Int, α::SVector{P, T}, ρw::T, acc::T,
                                 spec::SpecularParams, Y, N::Int, g::Int, boff::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, W, P}
     return State{W, T}(ntuple(Val(W)) do j
+        @inline
         k  = off + j
         kk = k > NV ? k - NV : k
         v, _ = velocity_node(eq, kk)
@@ -197,24 +198,25 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
     # (a wall at the gas temperature: the mixture's at the wall point, from the blocks of the fit there)
     Tw  = _gas_wall(wd) ? _mixture_temperature(mix, species_block_moments(mb, Yw, N, nb, g)) : T(wd.temperature)
     # (the species' moments of the incident state: for the specular share of an accommodation below one only)
-    moms = T(wd.accommodation) < one(T) ? species_block_moments(mb, Y, N, nb, g) : ntuple(_ -> zero(SVector{D + 2, T}), Val(L))
+    moms = T(wd.accommodation) < one(T) ? species_block_moments(mb, Y, N, nb, g) : ntuple(@inline(_ -> zero(SVector{D + 2, T})), Val(L))
     res = ntuple(Val(L)) do s
+        @inline
         boff = @inbounds mb.block_offsets[s]
         θw   = mix.kB * Tw / (@inbounds mix.masses[s])
         _select(mix.species, s) do sp
+            @inline
             α, ok = _wall_parameters(sp, w, θw)
             spec = _diffuse_specular(wd, sp, @inline(() -> moms[s]), Y, N, g, boff, w, n, Val(W))
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end
     end
-    return DiffuseBlockParams{L, D + 2, T}(SVector{L}(map(first, res)), SVector{L}(map(r -> r[2], res)), SVector{L, Bool}(map(r -> r[3], res)),
+    return DiffuseBlockParams{L, D + 2, T}(SVector{L}(map(first, res)), SVector{L}(map(@inline(r -> r[2]), res)), SVector{L, Bool}(map(@inline(r -> r[3]), res)),
                                             SVector{L, SpecularParams{D + 2, T}}(map(last, res)))
 end
 @inline function HyperCloudCore.block_wall_apply(wd::DiffuseWall, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
-    s, bl = species_of_block(mb, b)
+    s, bl, boff = _species_block(mb, b)
     (@inbounds prm.ok[s]) || return U          # (a species without a wall Maxwellian is mirrored, the others are not: as the standard form)
-    boff  = @inbounds mb.block_offsets[s]
     w     = wall.velocity + _slip_velocity(wd, Val(D), T)
     α, ρw, spec = (@inbounds prm.alpha[s]), (@inbounds prm.rho_w[s]), (@inbounds prm.spec[s])
-    return _select(sp -> _diffuse_block(sp, U, (bl - 1) * W, α, ρw, T(wd.accommodation), spec, Y, N, g, boff, w, wall.normal), mb.mix.species, s)
+    return _select(@inline(sp -> _diffuse_block(sp, U, (bl - 1) * W, α, ρw, T(wd.accommodation), spec, Y, N, g, boff, w, wall.normal)), mb.mix.species, s)
 end

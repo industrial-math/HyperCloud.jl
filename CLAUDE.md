@@ -82,6 +82,20 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
   `docs/src/examples.md`; keep their default run time short.
 - Commit subjects follow the repo style: `Area: what changed`.
 
+## Rules for kernel code
+
+The physics hooks (fluxes, moments, sources, walls, their block forms) run inside HyperCloudCore's kernels, so its kernel
+rules apply (see its `CLAUDE.md` and `docs/src/gpu_roadmap.md`), and in particular:
+
+- No run-time index into a fixed-size vector that lives in the kernel arguments (the `SVector`s of an equation, a
+  face, the species' offsets): on a GPU it copies all arguments of the kernel to local memory. The velocity grid reaches
+  the kernels as arrays (`BGKEquation`'s kernel form, HyperCloudCore's `kernel_tables`: read the nodes through
+  `velocity_node` / `_velocity_component` / `_grid_axis`, never `eq.nodes[i]`); a short vector's entry goes through a
+  chain of selects (`_entry`, `_species_block`); loops over a block's components are unrolled (`_unrolled_fold`).
+- `@inline` every closure on a kernel path: `_select(@inline(sp -> …), …)`, `ntuple(@inline(j -> …), Val(W))`, `@inline`
+  as the first statement of a `do` block. A closure (or another function) that is not inlined and gets the equation
+  gets a pointer into the kernel arguments, with the same copy.
+
 <!-- aisignoff:begin -->
 ## AI signoff
 

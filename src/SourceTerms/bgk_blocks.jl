@@ -26,6 +26,9 @@ struct ExplicitBGKBlockRelaxation{B <: BGKBlocks} <: AbstractExplicitBlockSource
 end
 
 const _BGKBlockCollision = Union{BGKBlockRelaxation, ExplicitBGKBlockRelaxation}
+# (the kernel form of the stepper, `kernel_tables`: with the equation's)
+Adapt.adapt_structure(to, st::BGKBlockRelaxation) = BGKBlockRelaxation(Adapt.adapt(to, st.blocks))
+Adapt.adapt_structure(to, st::ExplicitBGKBlockRelaxation) = ExplicitBGKBlockRelaxation(Adapt.adapt(to, st.blocks))
 
 # The collision term of a block run (see `bgk_sources`), with its parameter arrays on the run's storage
 _gas(bk::BGKBlocks) = bk.eq

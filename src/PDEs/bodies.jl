@@ -54,7 +54,7 @@ the particles can be fitted at a wall point and those of a block state add up ov
 end
 
 @inline HyperCloudCore.stress_moments(eq::BGKMixture{D, M, T}, f::State{M, T}) where {D, M, T} =
-    sum(map((sp, b, m) -> m * HyperCloudCore.stress_moments(sp, b), eq.species, _blocks(eq, f), Tuple(eq.masses)))
+    sum(map(@inline((sp, b, m) -> m * HyperCloudCore.stress_moments(sp, b)), eq.species, _blocks(eq, f), Tuple(eq.masses)))
 
 # The momentum flux in the frame of a wall along its normal (out of the fluid): the force per area on the wall
 function _kinetic_traction(m::SVector{K, T}, wall, ::Val{D}) where {K, T, D}

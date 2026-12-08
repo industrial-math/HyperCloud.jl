@@ -49,7 +49,7 @@ struct SlipWall end
 @inline function (::SlipWall)(eq::EulerEquation{D, M, T}, U::State{M, T}, wall::WallPoint{D, T}) where {D, M, T}
     V  = cons2prim(eq, U)
     ρ, p = V[1], V[M]
-    u  = Space{D, T}(ntuple(d -> V[1 + d], Val(D)))
+    u  = Space{D, T}(ntuple(@inline(d -> V[1 + d]), Val(D)))
     n  = wall.normal
     ur = u - wall.velocity                       # relative to the wall
     un = sum(ur .* n)
@@ -86,9 +86,12 @@ end
 end
 
 # Component whose velocity is that of `k` with the node index along axis `d` flipped (symmetric node sets)
+# The stride `NV1^(d − 1)` of the node index along axis `d` in the component index, for a run-time `d` (a select among
+# constants: the power is a call the GPU compiler keeps)
+@inline _axis_stride(::BGKEquation{D, M, T, NV1}, d::Int) where {D, M, T, NV1} = _entry(SVector{D, Int}(ntuple(@inline(a -> NV1^(a - 1)), Val(D))), d)
 @inline function _flipped_index(eq::BGKEquation{D, M, T, NV1, NV}, k::Int, d::Int) where {D, M, T, NV1, NV}
     idx  = _node_index(eq, k, d)
-    return k + (NV1 + 1 - 2 * idx) * NV1^(d - 1)
+    return k + (NV1 + 1 - 2 * idx) * _axis_stride(eq, d)
 end
 
 # The mass fluxes through a wall (normal `n` into the wall, moving at `w`) on the grid of `eq`: the incident flux `Φin` of
@@ -110,7 +113,8 @@ end
 @inline _returning((Φin, Φout)::Tuple{T, T}, default::T) where {T} = Φout < zero(T) ? max(Φin, zero(T)) / (-Φout) : default
 
 # Bracketing node index `i` (nodes[i] ≤ x ≤ nodes[i+1], clamped to the grid) and the linear weight of node i + 1
-@inline function _bracket(nodes::SVector{NV1, T}, x::T) where {NV1, T}
+@inline function _bracket(nodes::AbstractVector{T}, x::T) where {T}
+    NV1 = length(nodes)
     i = 1
     @inbounds while i < NV1 - 1 && nodes[i + 1] < x
         i += 1
@@ -121,14 +125,14 @@ end
 
 # f (block starting at `off`: 0 for f, NV for h) interpolated multilinearly at the velocity `v` on the tensor grid
 @inline function _interp_f(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, v::Space{D, T}, off::Int) where {D, M, T, NV1, NV}
-    br = ntuple(d -> _bracket(eq.nodes, v[d] - eq.center[d]), Val(D))
+    br = ntuple(@inline(d -> _bracket(_grid_axis(eq), v[d] - eq.center[d])), Val(D))
     acc = zero(T)
     @inbounds for corner in 0:(2^D - 1)
         k, wt = 1, one(T)
         for d in 1:D
             hi = (corner >> (d - 1)) & 1 == 1
             i, t = br[d]
-            k  += (hi ? i : i - 1) * NV1^(d - 1)
+            k  += (hi ? i : i - 1) * _axis_stride(eq, d)
             wt *= hi ? t : one(T) - t
         end
         acc += wt * f[off + k]
@@ -142,7 +146,7 @@ end
     # the grid is centred at the wall's normal velocity (it used to be taken for any static wall, which reflected
     # about the grid centre: with :PDE_vcenter != 0 the wall was penetrable)
     if ax > 0 && eq.center[ax] == w[ax]
-        return State{M, T}(ntuple(k -> (@inbounds f[_flipped_index(eq, k, ax)]), Val(M)))
+        return State{M, T}(ntuple(@inline(k -> (@inbounds f[_flipped_index(eq, k, ax)])), Val(M)))
     end
     # Otherwise the components leaving the wall ((v - w)⋅n < 0) take the reflection of f at their reflected velocity:
     # the discrete equilibrium of the reflected macroscopic state (density and internal energy kept, velocity
@@ -153,7 +157,7 @@ end
     # t = 0.1). If a discrete equilibrium does not exist, the whole of f is interpolated.
     U  = moments(eq, f)
     ρ  = U[1]
-    u  = Space{D, T}(ntuple(d -> U[1 + d], Val(D))) / ρ
+    u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
     ur = u - (2 * sum((u - w) .* n)) * n
     Ur = SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
     Mf, ok1 = equilibrium(eq, U)
@@ -284,7 +288,7 @@ end
 # The ghost state of a mixture is the species' ghost states one after the other. A diffuse wall at the thermodynamic
 # temperature T_w emits species s at its thermal speed θ_w,s = k_B T_w / m_s, each with its own zero-flux density.
 @inline (::SlipWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} =
-    _cat(map((s, b) -> _specular(s, b, wall.normal, wall.velocity), eq.species, _blocks(eq, f)))
+    _cat(map(@inline((s, b) -> _specular(s, b, wall.normal, wall.velocity)), eq.species, _blocks(eq, f)))
 
 @inline (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
 @inline function (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T}
@@ -292,6 +296,7 @@ end
     Tw = _gas_wall(wd) ? _mixture_temperature(eq, species_moments(eq, fw)) : T(wd.temperature)
     Tw > zero(T) || return f
     return _cat(map(eq.species, _blocks(eq, f), _blocks(eq, fw), Tuple(eq.masses)) do s, b, bw, m
+        @inline
         _species_wall(wd, eq, m, Tw)(s, b, wall, bw)
     end)
 end

@@ -27,6 +27,9 @@ struct ExplicitMixtureBlockRelaxation{B <: MixtureBlocks} <: AbstractExplicitBlo
 end
 
 const _MixtureBlockCollision = Union{MixtureBlockRelaxation, ExplicitMixtureBlockRelaxation}
+# (the kernel form of the stepper, `kernel_tables`: with the equation's)
+Adapt.adapt_structure(to, st::MixtureBlockRelaxation) = MixtureBlockRelaxation(Adapt.adapt(to, st.blocks))
+Adapt.adapt_structure(to, st::ExplicitMixtureBlockRelaxation) = ExplicitMixtureBlockRelaxation(Adapt.adapt(to, st.blocks))
 
 # The collision term of a block run of the mixture (see `bgk_sources`)
 _gas(mb::MixtureBlocks) = mb.mix
@@ -56,17 +59,18 @@ end
     U, Tn, spd = ok && Δ > zero(T) ? _relaxed_moments(eq, Δ, n, Ut, Tt) : (Ut, Tt, true)
     good = ok && spd
     pairs = ntuple(Val(L * L)) do i
+        @inline
         s, r = (i - 1) ÷ L + 1, (i - 1) % L + 1
         rate = @inbounds eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
         if good && rate > zero(T)
-            α, okm = _select(sp -> equilibrium_parameters(sp, _pair_target(eq, s, r, n, U, Tn)), eq.species, s)
+            α, okm = _select(@inline(sp -> equilibrium_parameters(sp, _pair_target(eq, s, r, n, U, Tn))), eq.species, s)
             (α, rate, okm)
         else
             (zero(SVector{D + 2, T}), rate, true)
         end
     end
     return MixtureBlockParams{L * L, D + 2, T}(SVector{L * L, SVector{D + 2, T}}(map(first, pairs)),
-                                                 SVector{L * L, T}(map(x -> x[2], pairs)), good && all(map(last, pairs)))
+                                                 SVector{L * L, T}(map(@inline(x -> x[2]), pairs)), good && all(map(last, pairs)))
 end
 
 # The species of a block as a static value (`Val(s)`, an unrolled chain over the run-time `s`), and the loops over the

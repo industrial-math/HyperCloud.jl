@@ -261,4 +261,54 @@
         @test run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(:Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)), :PDE_block_width => 8,
                                                                 :PDE_devices => 2))) === nothing
     end
+
+    @testset "A mixture of one species with conservative walls (standard pipeline): wall_scale is not ambiguous" begin
+        # (HyperCloud's mixture method and HyperCloudCore's default for one conserved quantity were ambiguous for L = 1)
+        mix1 = BGKMixture(Val(1), (1.0,), fill(1.0, 1, 1), (velocity_grid(:uniform, 16, 6.0),); epsilon = 1e-2)
+        U1 = mixture_state(mix1, (1.0,), (0.0,), (1.0,))
+        f1 = first(equilibrium(mix1.species[1], SVector{3}(U1)))
+        @test HyperCloudCore.wall_scale(mix1, f1, SVector(2.0)) == 2.0 * f1
+        conf = merge(bgk_wall_base(; tmax = 0.02), Dict{Symbol, Any}(:PDE_name => :bgk_mixture, :PDE_masses => (1.0,), :PDE_lambda => fill(1.0, 1, 1),
+                     :PDE_epsilon => 1e-2, :PDE_Nv => 16, :PDE_vmax => (6.0,), :IC_uL => Tuple(U1), :IC_uR => Tuple(U1), :Grid_volumes => :mls,
+                     :Grid_bc => BCD(1 => diffuse_wall(1.0; conservative = true), 2 => diffuse_wall(2.0; conservative = true))))
+        delete!(conf, :PDE_tau); delete!(conf, :PDE_gamma)
+        @test run_bgk_simulation(conf) !== nothing
+    end
+
+    @testset "The kernels of a block run with conservative walls: no run-time index into the kernel arguments" begin
+        # The GPU rules HyperCloudCore checks on the host (`kernel_ir_findings`, its docs/src/gpu_roadmap.md): a run-time index
+        # into a static vector of the kernel arguments (the velocity grid, the species' offsets, the masses), or a closure
+        # kept as a call, copies all arguments of a GPU kernel to local memory (kilobytes per thread in the wall kernels of
+        # the lid cavity on a V100). Every kernel of a step of the mixture in blocks with a cold conservative wall and a
+        # moving one at the temperature of the gas (local faces), the slip and diffuse ghost walls compiled in.
+        lam  = [19.96 1.153; 1.153 17.52]
+        mix  = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
+        cons(T) = diffuse_wall(T; conservative = true)
+        U0 = mixture_state(mix, (1.0, 0.3), (0.0, 0.0), (1.0, 1.0))
+        conf = merge(bgk_wall_base(; tmax = 0.01), Dict{Symbol, Any}(:PDE_name => :bgk_mixture, :PDE_masses => (1.0, 10.0), :PDE_lambda => lam,
+                     :PDE_epsilon => 1e-2, :PDE_Nv => 16, :PDE_vmax => (6.0, 3.0), :PDE_block_width => 8, :IC_uL => Tuple(U0), :IC_uR => Tuple(U0),
+                     :Grid_volumes => :mls, :Grid_bc => BCD(1 => cons(1.0), 2 => diffuse_wall(:gas; conservative = true, velocity = (0.1,)))))
+        delete!(conf, :PDE_tau); delete!(conf, :PDE_gamma)
+        # (a backend that records the kernels, `HyperCloudCore.record_launch!`; its method of `foreach_particle` is removed
+        # again: a fourth method would leave the calls on the abstract backend uninferred, and they would allocate)
+        @eval struct _RecordingBackend <: HyperCloudCore.ExecutionBackend
+            launches::Vector{Any}
+        end
+        @eval HyperCloudCore.foreach_particle(body::F, b::_RecordingBackend, N::Int, args::Tuple) where {F} =
+            (HyperCloudCore.record_launch!(b.launches, body, args); foreach_particle(body, PolyesterBackend(), N, args))
+        rb  = Base.invokelatest(_RecordingBackend, Any[])
+        sim = try
+            Base.invokelatest(with_backend, () -> run_bgk_simulation(conf), rb)
+        finally
+            Base.delete_method(only(methods(HyperCloudCore.foreach_particle, Tuple{Any, _RecordingBackend, Int, Tuple})))
+        end
+        @test sim !== nothing
+        found = HyperCloudCore.kernel_ir_findings(rb.launches; skip = r"^_block_reduce_all!")   # (the snapshots reduce on the host form)
+        @test any(f -> occursin("_wall_half_body!", f.label), found) && any(f -> occursin("_wall_emit_body!", f.label), found)
+        bad = [(f.label, f.dynamic) for f in found if !isempty(f.dynamic)]
+        @test isempty(bad)
+        isempty(bad) || @info "run-time indices into the kernel arguments" bad
+        # no closure kept as a call
+        @test !any(f -> any(c -> occursin(r"^(#\d+|\S*##\d+) ", c), f.calls), found)
+    end
 end

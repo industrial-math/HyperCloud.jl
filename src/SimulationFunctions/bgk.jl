@@ -124,7 +124,7 @@ end
 
 function _solve(run::_BlockRun, (method, bs), pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
-    return solve_equation(method, bk, pg, bs, tmax, dt; reduce = (Y, N, nb, i) -> block_moments(bk, Y, N, nb, i),
+    return solve_equation(method, bk, pg, bs, tmax, dt; reduce = @inline((Y, N, nb, i) -> block_moments(bk, Y, N, nb, i)),
                           adaptivity = adaptivity, snapshot_fields = _snapshot_fields(params), params = params, kwargs...)
 end
 
