@@ -192,9 +192,10 @@ the conservative Lagrangian frame of the single state has no block form), and th
 it applies and as the reflection off the node grid otherwise, as on the single state). Moving boundary pieces (a
 piston) and the particle adaptivity work on every block; the storage follows the backend (the parameter arrays of the
 collision included), and `set_memory_limit!` reserves the block stepper and the block state (the state arrays count
-`nb` elements per particle). The collision's reduction is
-given in the additive form of HyperCloudCore's `block_partial` (the moments of a block range), which a block state split
-over devices exchanges.
+`nb` elements per particle). The block forms give their moments per block (`block_moments(bk, U, b)`, the contribution
+of the components a block holds, an `h` value of the Chu reduction included whatever block its `f` value lies in);
+HyperCloudCore sums them over the blocks of a particle (on a split state over every device's blocks, then over the
+devices), and the collision, the frame velocity and the admissibility finalize the sums.
 
 ## Gas mixtures
 
@@ -279,11 +280,12 @@ ExplicitBGKRelaxation
 equilibrium_parameters
 equilibrium_component
 BGKBlocks
-block_moments
+HyperCloudCore.block_moments(::BGKBlocks{D, W, T}, ::State{W, T}, ::Int) where {D, W, T}
 BGKBlockRelaxation
 ExplicitBGKBlockRelaxation
 MixtureBlocks
 species_of_block
+HyperCloudCore.block_moments(::MixtureBlocks{D, W, T, NB, L}, ::State{W, T}, ::Int) where {D, W, T, NB, L}
 HyperCloud.species_block_moments
 MixtureBlockRelaxation
 ExplicitMixtureBlockRelaxation

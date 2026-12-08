@@ -43,12 +43,8 @@ end
 HyperCloudCore.reduction_type(st::_MixtureBlockCollision) = _mixture_params_type(st.blocks)
 _mixture_params_type(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = MixtureBlockParams{L * L, D + 2, T}
 
-# The additive form: the species' moments of a block range add up over ranges
-HyperCloudCore.reduction_partial_type(st::_MixtureBlockCollision) = _mixture_partial_type(st.blocks)
-_mixture_partial_type(::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = SVector{L * (D + 2), T}
-@inline HyperCloudCore.block_partial(st::_MixtureBlockCollision, p, Y, N, nb, blocks::UnitRange, pg, t) =
-    block_moments(st.blocks, Y, N, nb, p, blocks)
-@inline function HyperCloudCore.finalize_reduction(st::_MixtureBlockCollision, p, moms_flat::SVector{Q, T}, pg, t, dt_coeff) where {Q, T}
+# The parameters from the species' moments of the particle (the equation's `block_moments`, summed by HyperCloudCore)
+@inline function HyperCloudCore.finalize_reduction(st::_MixtureBlockCollision, moms_flat::SVector{Q, T}, dt_coeff, p, pg, t) where {Q, T}
     mb = st.blocks
     moms = _split_species(mb, moms_flat)
     return _mixture_block_params(mb, mb.mix, moms, dt_coeff)

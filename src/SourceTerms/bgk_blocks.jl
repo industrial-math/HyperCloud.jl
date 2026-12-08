@@ -43,13 +43,9 @@ end
 HyperCloudCore.reduction_type(st::_BGKBlockCollision) = _bgk_params_type(st.blocks)
 _bgk_params_type(::BGKBlocks{D, W, T}) where {D, W, T} = BGKBlockParams{D + 2, T}
 
-# The additive form: the moments of the velocities of a block range add up over ranges (a state split over devices
-# exchanges them); the parameters follow from the sum
-HyperCloudCore.reduction_partial_type(st::_BGKBlockCollision) = _bgk_partial_type(st.blocks)
-_bgk_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{D + 2, T}
-@inline HyperCloudCore.block_partial(st::_BGKBlockCollision, p, Y, N, nb, blocks::UnitRange, pg, t) =
-    block_moments(st.blocks, Y, N, nb, p, blocks)
-@inline function HyperCloudCore.finalize_reduction(st::_BGKBlockCollision, p, U::SVector{P, T}, pg, t, dt_coeff) where {P, T}
+# The parameters from the moments of the particle (HyperCloudCore sums the equation's `block_moments` over the blocks, on a
+# state split over devices over every part's blocks and then over the parts)
+@inline function HyperCloudCore.finalize_reduction(st::_BGKBlockCollision, U::SVector{P, T}, dt_coeff, p, pg, t) where {P, T}
     eq = st.blocks.eq
     α, ok = equilibrium_parameters(eq, U)
     τ  = ok ? relaxation_time(eq, U) : one(T)

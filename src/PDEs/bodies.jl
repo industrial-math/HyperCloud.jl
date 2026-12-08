@@ -66,27 +66,24 @@ function _kinetic_traction(m::SVector{K, T}, wall, ::Val{D}) where {K, T, D}
 end
 HyperCloudCore.wall_traction(::Union{BGKEquation{D}, BGKMixture{D}}, m::SVector, wall) where {D} = _kinetic_traction(m, wall, Val(D))
 
-# --- the block forms ---------------------------------------------------------------------------------------------------
-# (the `f` values of a species from the block-major array: its blocks start at `boff`)
-@inline function _species_stress_from_blocks(sp::BGKEquation{D, Ms, T, NV1, NV}, Y, N::Int, p::Int, boff::Int, ::Val{W}) where {D, Ms, T, NV1, NV, W}
+# --- the block forms (per block; HyperCloudCore sums them over the blocks; the traction is the whole equation's) ---------
+# (the `f` values among the components `off + 1 … off + W` of a species' state, one block `U`; the `h` values carry none)
+@inline function _species_block_stress(sp::BGKEquation{D, Ms, T, NV1, NV}, U::State{W, T}, off::Int) where {D, Ms, T, NV1, NV, W}
     s = zero(SVector{_n_stress(Val(D)), T})
-    @inbounds for k in 1:NV
+    @inbounds for j in 1:W
+        k = off + j
+        k <= NV || continue
         v, w = velocity_node(sp, k)
-        fk = _block_component(Y, N, p, boff, Val(W), k)
-        s += (w * fk) * _stress_term(v)
+        s += (w * U[j]) * _stress_term(v)
     end
     return s
 end
-@inline HyperCloudCore.block_stress_moments(bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int) where {D, W, T} =
-    _species_stress_from_blocks(bk.eq, Y, N, p, 0, Val(W))
-@inline function HyperCloudCore.block_stress_moments(mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, p::Int) where {D, W, T, NB, L}
-    parts = ntuple(Val(L)) do s
-        boff = @inbounds mb.block_offsets[s]
-        (@inbounds mb.mix.masses[s]) * _select(sp -> _species_stress_from_blocks(sp, Y, N, p, boff, Val(W)), mb.mix.species, s)
-    end
-    return sum(parts)
+@inline HyperCloudCore.block_stress_moments(bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T} =
+    _species_block_stress(bk.eq, U, (b - 1) * W)
+@inline function HyperCloudCore.block_stress_moments(mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T}
+    s, bl = species_of_block(mb, b)
+    return (@inbounds mb.mix.masses[s]) * _select(@inline(sp -> _species_block_stress(sp, U, (bl - 1) * W)), mb.mix.species, s)
 end
-HyperCloudCore.wall_traction(::Union{BGKBlocks{D}, MixtureBlocks{D}}, m::SVector, wall) where {D} = _kinetic_traction(m, wall, Val(D))
 
 # --- the temperature of the gas at a wall (a diffuse wall without a temperature of its own) ----------------------------
 # Single gas: θ = p / ρ of the moments. Mixture: the thermodynamic temperature of the mixture,

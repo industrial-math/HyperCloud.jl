@@ -1,4 +1,4 @@
-export BGKBlocks, block_moments
+export BGKBlocks
 
 # =========================================================================
 # THE BGK EQUATION AS A BLOCK EQUATION (HyperCloudCore's block pipeline)
@@ -14,8 +14,9 @@ per-velocity upwind dissipation of `RusanovFlux`, `UpwindFlux`, `AlignedRusanovF
 ([`BGKBlockRelaxation`](@ref)) couples the blocks through the moments. `W` must divide `M`.
 
 The equation object is `eq` itself (its small node tables); only the state is distributed, so the state
-length `M` can be thousands of components without compiling anything of that size. [`block_moments`](@ref)
-reduces the moments of a particle from a `BlockState`; `set_initial_conditions!(bs, bk, pg, IC)` starts every particle
+length `M` can be thousands of components without compiling anything of that size. HyperCloudCore's
+`block_moments(bk, bs, p)` reduces the moments of a particle from a `BlockState` (the sum over the blocks of the
+per-block contribution `block_moments(bk, U, b)`); `set_initial_conditions!(bs, bk, pg, IC)` starts every particle
 in the discrete Maxwellian of the macroscopic initial state.
 """
 struct BGKBlocks{D, W, T, NB, EQ <: BGKEquation{D}} <: HyperbolicPDE{D, W, T}
@@ -51,71 +52,47 @@ end
 @inline HyperCloudCore.block_transport_speeds(bk::BGKBlocks, d::Int, b::Int) = _block_speeds(bk, b, d)
 
 """
-    block_moments(bk::BGKBlocks, Y, N, nb, p[, blocks::UnitRange]) -> State{D + 2}
-    block_moments(bk::BGKBlocks, bs::BlockState, p) -> State{D + 2}
+    block_moments(bk::BGKBlocks, U::State{W}, b::Int) -> SVector{D + 2}
 
-Macroscopic state `(ρ, ρu..., E)` of particle `p` from a block-major state array `Y` (block `b` at
-`Y[(b − 1) N + p]`) or a `BlockState`: the quadrature of [`moments`](@ref) over the blocks, summed in the same
-order as for a single state (the `h` value of a velocity is read from its block). With `blocks` the contribution of
-the components in those blocks only (the additive form of the reduction: an `f` value gives its mass, momentum and
-kinetic energy, an `h` value its internal energy, so the contributions of disjoint block ranges add up to the whole).
-Runs inside kernels.
+The contribution of block `b` (state `U`) of a particle to its macroscopic state `(ρ, ρu..., E)`, the quadrature of
+[`moments`](@ref) over the components of the block (HyperCloudCore's per-block hook, which HyperCloudCore sums over the
+blocks: `block_moments(bk, Y, N, nb, p)` for a block-major array, `block_moments(bk, bs, p)` for a `BlockState`): an `f`
+value gives its mass, momentum and kinetic energy, an `h` value of the Chu reduction its internal energy, whatever block
+the `f` value of its velocity lies in. The sum over the blocks agrees with `moments` of the single state to round-off
+(the order of the sum differs). Runs inside kernels.
 """
-@inline block_moments(bk::BGKBlocks, Y, N::Int, nb::Int, p::Int) = block_moments(bk, Y, N, nb, p, 1:nb)
-@inline block_moments(bk::BGKBlocks{D, W}, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) where {D, W} =
-    _species_moments_from_blocks(bk.eq, Y, N, p, 0, Val(W), blocks)
+@inline HyperCloudCore.block_moments(bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T} =
+    _species_block_moments(bk.eq, U, (b - 1) * W)
 
 # Component `k` of a species' state at particle `p` of a block-major array `Y` (blocks of `W` components, block `b` at
 # `Y[(b − 1) N + p]`; the species' blocks follow the first `boff`, none before a single gas)
 @inline _block_component(Y, N::Int, p::Int, boff::Int, ::Val{W}, k::Int) where {W} = @inbounds Y[(boff + (k - 1) ÷ W) * N + p][(k - 1) % W + 1]
 
-# Number moments of a species (the `moments` of its BGKEquation, summed in the same order) from the block-major array, its
-# blocks after the first `boff`; with `blocks` (global block indices) the contribution of the components in those blocks
-# only (the additive form: an `f` value gives its mass, momentum and kinetic energy, an `h` value its internal energy)
-@inline _species_moments_from_blocks(sp::BGKEquation{D, Ms, T, NV1, NV}, Y, N::Int, p::Int, boff::Int, ::Val{W}) where {D, Ms, T, NV1, NV, W} =
-    _species_moments_from_blocks(sp, Y, N, p, boff, Val(W), (boff + 1):(boff + Ms ÷ W))     # (all blocks of the species, f and h)
-@inline function _species_moments_from_blocks(sp::BGKEquation{D, Ms, T, NV1, NV}, Y, N::Int, p::Int, boff::Int, ::Val{W},
-                                              blocks::UnitRange) where {D, Ms, T, NV1, NV, W}
+# The contribution of the components `off + 1 … off + W` of a species' state (one block, `U`) to its number moments
+@inline function _species_block_moments(sp::BGKEquation{D, Ms, T, NV1, NV}, U::State{W, T}, off::Int) where {D, Ms, T, NV1, NV, W}
     m = zero(SVector{D + 2, T})
-    c_lo = max(1, (first(blocks) - 1 - boff) * W + 1)          # the species' components in the range
-    c_hi = (last(blocks) - boff) * W
-    k_lo, k_hi = c_lo, min(NV, c_hi)
-    @inbounds for k in k_lo:k_hi
-        v, w = velocity_node(sp, k)
-        fk = _block_component(Y, N, p, boff, Val(W), k)
-        e  = T(0.5) * sum(abs2, v) * fk
-        if _has_h(sp)
-            kh = k + NV
-            c_lo <= kh <= c_hi && (e += _block_component(Y, N, p, boff, Val(W), kh))
-        end
-        m += w * SVector{D + 2, T}(fk, (fk * v)..., e)
-    end
-    if _has_h(sp)                          # the h values in the range whose f lies outside it (none for the whole range)
-        @inbounds for kh in max(NV + 1, c_lo):min(2NV, c_hi)
-            k = kh - NV
-            k_lo <= k <= k_hi && continue
-            _, w = velocity_node(sp, k)
-            hk = _block_component(Y, N, p, boff, Val(W), kh)
-            m += w * SVector{D + 2, T}(ntuple(i -> i == D + 2 ? hk : zero(T), Val(D + 2)))
+    @inbounds for j in 1:W
+        k = off + j
+        if k <= NV                                   # an f value: mass, momentum, kinetic energy
+            v, w = velocity_node(sp, k)
+            fk = U[j]
+            m += w * SVector{D + 2, T}(fk, (fk * v)..., T(0.5) * sum(abs2, v) * fk)
+        else                                         # an h value of the Chu reduction: internal energy
+            _, w = velocity_node(sp, k - NV)
+            m += w * SVector{D + 2, T}(ntuple(i -> i == D + 2 ? U[j] : zero(T), Val(D + 2)))
         end
     end
     return m
 end
-block_moments(bk::BGKBlocks, bs::BlockState, p::Int) = block_moments(bk, parent(bs.data), bs.N[], bs.nb, p)
 
 # The Lagrangian movers of the block pipeline move the particle with the mean velocity of the moments, and the PAD of
 # MOOD across the blocks is the positivity of density and temperature of the moments (the per-block check of the pipeline
-# covers finiteness; individual f_k may dip below zero, as for the single state). Both in the additive form, which a state
-# split over devices exchanges (HyperCloudCore's `BlockDevices`) and from which Core's `block_fluid_velocity` and
-# `block_admissible` follow: the moments of a block range, the velocity and the admissibility from the summed moments
-HyperCloudCore.fluid_velocity_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{D + 2, T}
-@inline HyperCloudCore.block_fluid_velocity_partial(bk::BGKBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
-    block_moments(bk, Y, N, nb, p, blocks)
+# covers finiteness; individual f_k may dip below zero, as for the single state): both from the summed moments, on a
+# state split over devices too (HyperCloudCore exchanges the moments)
 @inline HyperCloudCore.finalize_fluid_velocity(bk::BGKBlocks, U::SVector) = _primitives(bk.eq, U)[2]
-HyperCloudCore.admissible_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{D + 2, T}
-@inline HyperCloudCore.block_admissible_partial(bk::BGKBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
-    block_moments(bk, Y, N, nb, p, blocks)
 @inline HyperCloudCore.finalize_admissible(bk::BGKBlocks, U::SVector) = _admissible_moments(bk.eq, U)
+# (the hooks that do not depend on the layout of the state, `wall_species`, `wall_face`, `wall_traction`, forward to it)
+HyperCloudCore.parent_equation(bk::BGKBlocks) = bk.eq
 
 # The wave speed bound in a frame moving at `shift`: the exact largest relative node speed (the default `v_max + |shift|`
 # over-estimated it)

@@ -51,6 +51,8 @@
         @test all(b -> (@inferred HCC.wall_emission(face, BlockOf(bk, b), nothing)) ≈ State{8, Float64}(ntuple(j -> fw[(b - 1) * 8 + j], 8)), 1:4)
         @test sum(HCC.wall_mass(BlockOf(bk, b), Y[b]) for b in 1:HCC.num_blocks(bk)) ≈ 1.3
         @test sum(HCC._halves(RusanovFlux(), BlockOf(bk, b), BlockOf(bk, b), Y[b], Val(1)) for b in 1:4) ≈ half
+        # (the species and the face of the block form are the BGK equation's, through `parent_equation`)
+        @test HCC.wall_species(bk) == 1 && HCC.wall_face(w1.op, bk) == face
         # the mixture: every species with its own Maxwellian and its own density
         lam = [19.96 1.153; 1.153 17.52]
         mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
@@ -67,6 +69,8 @@
         Em = HCC.wall_emission(fmx, mix, nothing)
         @test all(b -> HCC.wall_emission(fmx, BlockOf(mb, b), nothing) ≈ State{8, Float64}(ntuple(j -> Em[(b - 1) * 8 + j], 8)), 1:HCC.num_blocks(mb))
         @test [HCC.wall_block_species(mb, b) for b in 1:HCC.num_blocks(mb)] == [1, 1, 1, 1, 2, 2, 2, 2]
+        @test HCC.wall_species(mb) == 2 && HCC.wall_face(w1.op, mb) == fmx                # (the mixture's, `parent_equation`)
+        @test_throws ArgumentError HCC.wall_species(LinearAdvection(((2.0,),), Float64))  # (neither its own nor a parent's)
         # nothing of this may be left to run time: it runs in device kernels (see the note at the load's tests)
         allocs(f::F, args...) where {F} = (f(args...); @allocated f(args...))
         @test allocs(HCC.wall_emission, face, eq, nothing) == 0 && allocs(HCC.wall_emission, fmx, mix, nothing) == 0
