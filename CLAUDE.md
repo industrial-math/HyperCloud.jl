@@ -55,7 +55,7 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 - Extend by dispatch on `Val(name)`: e.g. a new IC is a functor plus
   `build_ic(::Val{:my_ic}, conf::Dict, ctx::Dict)`; equations the same way via
   `build_equation`. New equations implement the HyperCloudCore API (`flux`,
-  `max_eigenvalue`, `wave_speed`, `is_admissible`, `cons2prim`, and HyperCloud's `prim2cons`,
+  `max_eigenvalue(eq, U, d, shift)`, `wave_speed`, `is_admissible`, `cons2prim`, and HyperCloud's `prim2cons`,
   `fluid_velocity` for Lagrangian movers) and should provide `analytical_solution` where
   one exists.
 - Parameter dicts are hashed by PDEStudioCore to name cache files: renaming keys or
