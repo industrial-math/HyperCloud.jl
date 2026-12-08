@@ -66,29 +66,40 @@ kinetic energy, an `h` value its internal energy, so the contributions of disjoi
 Runs inside kernels.
 """
 @inline block_moments(bk::BGKBlocks, Y, N::Int, nb::Int, p::Int) = block_moments(bk, Y, N, nb, p, 1:nb)
-@inline function block_moments(bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) where {D, W, T}
-    eq = bk.eq
-    NV = num_velocities(eq)
-    m  = zero(SVector{D + 2, T})
-    k_lo = (first(blocks) - 1) * W + 1
-    k_hi = min(last(blocks) * W, NV)
-    b_lo, b_hi = first(blocks), last(blocks)
+@inline block_moments(bk::BGKBlocks{D, W}, Y, N::Int, nb::Int, p::Int, blocks::UnitRange) where {D, W} =
+    _species_moments_from_blocks(bk.eq, Y, N, p, 0, Val(W), blocks)
+
+# Component `k` of a species' state at particle `p` of a block-major array `Y` (blocks of `W` components, block `b` at
+# `Y[(b − 1) N + p]`; the species' blocks follow the first `boff`, none before a single gas)
+@inline _block_component(Y, N::Int, p::Int, boff::Int, ::Val{W}, k::Int) where {W} = @inbounds Y[(boff + (k - 1) ÷ W) * N + p][(k - 1) % W + 1]
+
+# Number moments of a species (the `moments` of its BGKEquation, summed in the same order) from the block-major array, its
+# blocks after the first `boff`; with `blocks` (global block indices) the contribution of the components in those blocks
+# only (the additive form: an `f` value gives its mass, momentum and kinetic energy, an `h` value its internal energy)
+@inline _species_moments_from_blocks(sp::BGKEquation{D, Ms, T, NV1, NV}, Y, N::Int, p::Int, boff::Int, ::Val{W}) where {D, Ms, T, NV1, NV, W} =
+    _species_moments_from_blocks(sp, Y, N, p, boff, Val(W), (boff + 1):(boff + Ms ÷ W))     # (all blocks of the species, f and h)
+@inline function _species_moments_from_blocks(sp::BGKEquation{D, Ms, T, NV1, NV}, Y, N::Int, p::Int, boff::Int, ::Val{W},
+                                              blocks::UnitRange) where {D, Ms, T, NV1, NV, W}
+    m = zero(SVector{D + 2, T})
+    c_lo = max(1, (first(blocks) - 1 - boff) * W + 1)          # the species' components in the range
+    c_hi = (last(blocks) - boff) * W
+    k_lo, k_hi = c_lo, min(NV, c_hi)
     @inbounds for k in k_lo:k_hi
-        v, w = velocity_node(eq, k)
-        fk = Y[((k - 1) ÷ W) * N + p][(k - 1) % W + 1]
+        v, w = velocity_node(sp, k)
+        fk = _block_component(Y, N, p, boff, Val(W), k)
         e  = T(0.5) * sum(abs2, v) * fk
-        if _has_h(eq)
+        if _has_h(sp)
             kh = k + NV
-            b_lo <= (kh - 1) ÷ W + 1 <= b_hi && (e += Y[((kh - 1) ÷ W) * N + p][(kh - 1) % W + 1])
+            c_lo <= kh <= c_hi && (e += _block_component(Y, N, p, boff, Val(W), kh))
         end
         m += w * SVector{D + 2, T}(fk, (fk * v)..., e)
     end
-    if _has_h(eq)                          # the h values in the range whose f lies outside it (none for the whole range)
-        @inbounds for kh in max(NV + 1, k_lo):min(2NV, b_hi * W)
+    if _has_h(sp)                          # the h values in the range whose f lies outside it (none for the whole range)
+        @inbounds for kh in max(NV + 1, c_lo):min(2NV, c_hi)
             k = kh - NV
             k_lo <= k <= k_hi && continue
-            _, w = velocity_node(eq, k)
-            hk = Y[((kh - 1) ÷ W) * N + p][(kh - 1) % W + 1]
+            _, w = velocity_node(sp, k)
+            hk = _block_component(Y, N, p, boff, Val(W), kh)
             m += w * SVector{D + 2, T}(ntuple(i -> i == D + 2 ? hk : zero(T), Val(D + 2)))
         end
     end
@@ -108,11 +119,7 @@ HyperCloudCore.fluid_velocity_partial_type(::BGKBlocks{D, W, T}) where {D, W, T}
 HyperCloudCore.admissible_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{D + 2, T}
 @inline HyperCloudCore.block_admissible_partial(bk::BGKBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
     block_moments(bk, Y, N, nb, p, blocks)
-@inline function HyperCloudCore.finalize_admissible(bk::BGKBlocks{D, W, T}, U::SVector) where {D, W, T}
-    all(isfinite, U) || return false
-    ρ, _, θ = _primitives(bk.eq, U)
-    return ρ > zero(T) && θ > zero(T)
-end
+@inline HyperCloudCore.finalize_admissible(bk::BGKBlocks, U::SVector) = _admissible_moments(bk.eq, U)
 
 # The wave speed bound in a frame moving at `shift`: the exact largest relative node speed (the default `v_max + |shift|`
 # over-estimated it)
@@ -121,12 +128,7 @@ end
 
 # The PAD of MOOD across the blocks: positive density and temperature of the moments (the per-block check of the
 # pipeline covers finiteness; individual f_k may dip below zero, as for the single state)
-@inline function HyperCloudCore.block_admissible(bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int) where {D, W, T}
-    U = block_moments(bk, Y, N, nb, p)
-    all(isfinite, U) || return false
-    ρ, _, θ = _primitives(bk.eq, U)
-    return ρ > zero(T) && θ > zero(T)
-end
+@inline HyperCloudCore.block_admissible(bk::BGKBlocks, Y, N::Int, nb::Int, p::Int) = _admissible_moments(bk.eq, block_moments(bk, Y, N, nb, p))
 
 """
     equilibrium_block(bk::BGKBlocks, U::State{D + 2}, b::Int) -> State{W}
@@ -139,10 +141,7 @@ function equilibrium_block(bk::BGKBlocks{D, W, T}, U::SVector{P, T}, b::Int) whe
     ok || error("equilibrium_block: the macroscopic state $U is not admissible for the BGK equation (ρ > 0, θ > 0)")
     return _equilibrium_block(bk, α, b)
 end
-@inline function _equilibrium_block(bk::BGKBlocks{D, W, T}, α::SVector{P, T}, b::Int) where {D, W, T, P}
-    off = (b - 1) * W
-    return State{W, T}(ntuple(@inline(j -> equilibrium_component(bk.eq, α, off + j)), Val(W)))
-end
+@inline _equilibrium_block(bk::BGKBlocks{D, W}, α::SVector, b::Int) where {D, W} = _maxwellian_block(bk.eq, α, (b - 1) * W, Val(W))
 
 """
     set_initial_conditions!(bs::BlockState, bk::BGKBlocks, pg::ParticleGrid, IC::InitialCondition)
@@ -155,30 +154,40 @@ moments of the Maxwellian off by more than `√ε` relative to the state, as for
 function set_initial_conditions!(bs::BlockState{W, T}, bk::BGKBlocks{D, W, T}, pg::ParticleGrid{D, W, T}, IC::InitialCondition) where {D, W, T}
     eq  = bk.eq
     N   = pg.meta.N
-    nb  = bs.nb
-    off = first(bs.blocks) - 1
     pos = host_view(pg.core.positions, N)
-    buf = Vector{State{W, T}}(undef, nb * N)
+    buf = Vector{State{W, T}}(undef, bs.nb * N)
     n_bad, worst = 0, zero(T)
     for i in 1:N
         U = IC(pos[i])
         length(U) == D + 2 || error("BGK initial conditions give the macroscopic state (ρ, ρu..., E) of length $(D + 2), got $(length(U))")
-        Uv = SVector{D + 2, T}(U)
-        α, ok = equilibrium_parameters(eq, Uv)
-        ok || error("initial state $U at $(pos[i]) is not admissible for the BGK equation (ρ > 0, θ > 0)")
-        ρ, u, θ = _primitives(eq, Uv)
-        scale = SVector{D + 2, T}(ρ, ntuple(_ -> ρ * (sqrt(sum(abs2, u)) + sqrt(θ)), Val(D))..., Uv[D + 2])
-        m, _ = _equilibrium_system(eq, α)
-        r = _scaled_residual(m - Uv, scale)
+        r = _equilibrium_blocks!(buf, bs, eq, SVector{D + 2, T}(U), i, N, 0, HyperCloudCore.num_blocks(bk))
+        r === nothing && error("initial state $U at $(pos[i]) is not admissible for the BGK equation (ρ > 0, θ > 0)")
         r > sqrt(eps(T)) && (n_bad += 1; worst = max(worst, r))
-        for b in 1:nb
-            buf[(b - 1) * N + i] = _equilibrium_block(bk, α, b + off)          # (the global block: `bs` may hold a range)
-        end
     end
-    bs.N[] = N
-    HyperCloudCore.ensure_capacity!(bs.data, nb * N)
-    copyto!(parent(bs.data), 1, buf, 1, nb * N)
+    _store_blocks!(bs, buf, N)
     n_bad > 0 && @warn "BGK initial state: the velocity grid cannot represent the macroscopic state of $n_bad " *
                        "particle(s) (relative moment error up to $worst); enlarge `vmax` or refine the velocity grid"
     return nothing
+end
+
+# The blocks of particle `i` of species `sp` (its blocks `boff + 1 … boff + nbl`, of them those `bs` holds) in the discrete
+# Maxwellian of the macroscopic state `Us`, into the block-major host buffer of `bs`'s blocks; returns the relative moment
+# error of that Maxwellian (`_representation_error`), `nothing` for a state that is not admissible
+function _equilibrium_blocks!(buf::Vector{State{W, T}}, bs::BlockState{W, T}, sp::BGKEquation, Us::SVector, i::Int, N::Int, boff::Int,
+                              nbl::Int) where {W, T}
+    α, ok = equilibrium_parameters(sp, Us)
+    ok || return nothing
+    for bl in 1:nbl
+        gb = boff + bl                                                     # (the global block: `bs` may hold a range)
+        gb in bs.blocks && (buf[(gb - first(bs.blocks)) * N + i] = _maxwellian_block(sp, α, (bl - 1) * W, Val(W)))
+    end
+    return _representation_error(sp, Us, first(_equilibrium_system(sp, α)))
+end
+
+# The block state from the block-major host buffer of its `N` particles
+function _store_blocks!(bs::BlockState, buf::Vector, N::Int)
+    bs.N[] = N
+    HyperCloudCore.ensure_capacity!(bs.data, bs.nb * N)
+    copyto!(parent(bs.data), 1, buf, 1, bs.nb * N)
+    return bs
 end

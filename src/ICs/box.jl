@@ -31,10 +31,10 @@ end
 function build_ic(::Val{:box}, conf::Dict, ctx::Dict)
     T, D, M = ctx[:T]::DataType, ctx[:D]::Int, ctx[:M]::Int
     
-    u_bg = State{M, T}(Tuple(T.(conf[:u_bg])))
-    u_box = State{M, T}(Tuple(T.(conf[:u_box])))
-    mins = Space{D, T}(Tuple(T.(conf[:mins])))
-    maxs = Space{D, T}(Tuple(T.(conf[:maxs])))
+    u_bg = _ic_vector(conf, :u_bg, M, T)
+    u_box = _ic_vector(conf, :u_box, M, T)
+    mins = _ic_vector(conf, :mins, D, T)
+    maxs = _ic_vector(conf, :maxs, D, T)
     
     return Box(u_bg, u_box, mins, maxs)
 end

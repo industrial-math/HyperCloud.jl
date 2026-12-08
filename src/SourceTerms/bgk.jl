@@ -46,9 +46,13 @@ end
     U = moments(st.eq, f)
     f_eq, ok = equilibrium(st.eq, U)
     ok || return f
-    λ = T(dt_coeff) / relaxation_time(st.eq, U)
-    isinf(λ) && return f_eq                 # τ = 0: projection onto the equilibrium (Inf / Inf otherwise)
-    return (f + λ * f_eq) / (one(T) + λ)
+    return _relax(f, f_eq, T(dt_coeff) / relaxation_time(st.eq, U))
+end
+
+# The implicit stage of the collision, `(f + λ M) / (1 + λ)` with `λ = Δt a_ii / τ` (the single state and the blocks)
+@inline function _relax(f::State{K, T}, M::State{K, T}, λ::T) where {K, T}
+    isinf(λ) && return M                    # τ = 0: projection onto the equilibrium (Inf / Inf otherwise)
+    return (f + λ * M) / (one(T) + λ)
 end
 
 """
@@ -103,9 +107,7 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKEquation{D, M, T}, IC:
         Uv = SVector{D + 2, T}(U)
         f, ok = equilibrium(eq, Uv)
         ok || error("initial state $U at $pos is not admissible for the BGK equation (ρ > 0, θ > 0)")
-        ρ, u, θ = _primitives(eq, Uv)
-        scale = SVector{D + 2, T}(ρ, ntuple(_ -> ρ * (sqrt(sum(abs2, u)) + sqrt(θ)), Val(D))..., Uv[D + 2])
-        r = _scaled_residual(moments(eq, f) - Uv, scale)
+        r = _representation_error(eq, Uv, moments(eq, f))
         r > sqrt(eps(T)) && (n_bad[] += 1; worst[] = max(worst[], r))
         f
     end

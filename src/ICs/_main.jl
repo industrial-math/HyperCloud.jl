@@ -42,6 +42,13 @@ end
 # Fallback error for missing implementations
 build_ic(name::Val, conf::Dict, ctx::Dict) = error("Unknown initial condition: $(typeof(name))")
 
+# The value of the IC key `key` (or `value`) as an `SVector{K, T}`: a state (`K = M`) or a point (`K = D`), given as a tuple
+# or vector of `K` numbers (a number for `K = 1`)
+function _ic_vector(conf::Dict, key::Symbol, K::Int, ::Type{T}, value = conf[key]) where {T}
+    length(value) == K || throw(ArgumentError(":IC_$key needs $K values, got $(repr(value))"))
+    return SVector{K, T}(Tuple(T.(value)))
+end
+
 include("box.jl")
 include("gauss.jl")
 include("quadrant_riemann.jl")

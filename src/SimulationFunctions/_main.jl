@@ -20,9 +20,6 @@ function extract_namespace(params::Dict, prefix::Symbol; separator::String="_")
     return extracted
 end
 
-@inline _unwrap(v::SVector{1, T}) where {T} = v[1]
-@inline _unwrap(v) = v
-
 @inline get_D(::HyperbolicPDE{D}) where {D} = D
 @inline get_M(::HyperbolicPDE{D,M}) where {D,M} = M
 

@@ -156,10 +156,8 @@ const _MixtureCollision = Union{MixtureRelaxation, ExplicitMixtureRelaxation}
 # The explicit evaluation Q(f) at the current moments (the explicit term, and the IMEX stages with a_ii = 0 of the
 # implicit one, as for the single gas)
 @inline function evaluate_source(st::_MixtureCollision, f::State{M, T}, p_idx::Int, pg, t::Real) where {M, T}
-    return _mixture_collision(st.eq, f)
-end
-
-@inline function _mixture_collision(eq::BGKMixture{D, M, T, L}, f::State{M, T}) where {D, M, T, L}
+    eq = st.eq
+    L  = num_species(eq)
     blocks = _blocks(eq, f)
     n, U, Tt, ok = _species_state(eq, blocks)
     ok || return zero(f)
@@ -208,9 +206,7 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKMixture{D, M, T, L}, I
             Us  = SVector{D + 2, T}(ntuple(i -> Uv[off + i], Val(D + 2)))
             f, ok = equilibrium(sp, Us)
             ok || error("initial state $Us of species $s at $pos is not admissible for the mixture (n > 0, T > 0)")
-            n, u, θ = _primitives(sp, Us)
-            scale = SVector{D + 2, T}(n, ntuple(_ -> n * (sqrt(sum(abs2, u)) + sqrt(θ)), Val(D))..., Us[D + 2])
-            r = _scaled_residual(moments(sp, f) - Us, scale)
+            r = _representation_error(sp, Us, moments(sp, f))
             r > sqrt(eps(T)) && (n_bad[] += 1; worst[] = max(worst[], r))
             f
         end

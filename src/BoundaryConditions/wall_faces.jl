@@ -49,9 +49,6 @@ function _check_conservative(wd::DiffuseWall)
     return nothing
 end
 
-# `W` components of the Maxwellian with the parameters `α`, from the component `off + 1` of the species' state on
-@inline _maxwellian_block(sp::BGKEquation, α, off::Int, ::Val{W}) where {W} =
-    State{W, eltype(α)}(ntuple(j -> equilibrium_component(sp, α, off + j), Val(W)))
 # The number density carried by the components `off + 1 … off + W` of a species' state
 @inline function _block_mass(sp::BGKEquation{D, M, T, NV1, NV}, U::State{W, T}, off::Int) where {D, M, T, NV1, NV, W}
     n = zero(T)
@@ -63,11 +60,7 @@ end
 end
 # The parameters of the Maxwellian of unit density of a species of the wall at the pairs of a particle: at the velocity
 # `wv` of the wall's piece there (with the wall's sliding velocity) and at the thermal speed `θ`
-@inline function _species_local(sp::BGKEquation{D, M, T}, face::DiffuseFace, θ::T, wv) where {D, M, T}
-    w  = wv + face.slip
-    Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θ)
-    return θ > zero(T) ? equilibrium_parameters(sp, Uw) : (zero(SVector{D + 2, T}), false)
-end
+@inline _species_local(sp::BGKEquation{D, M, T}, face::DiffuseFace, θ::T, wv) where {D, M, T} = _wall_parameters(sp, wv + face.slip, θ)
 # The parameters of the emission of species `s`: the face's for a wall at rest, the particle's otherwise (`nothing`
 # where the wall emits nothing)
 @inline _emission_alpha(face::DiffuseFace, ::Nothing, s::Int) = @inbounds face.alpha[s]
@@ -94,9 +87,7 @@ end
 # own; the others have theirs per particle)
 function _wall_maxwellian(wd::DiffuseWall, eq::BGKEquation{D, M, T}) where {D, M, T}
     _gas_wall(wd) && return zero(SVector{D + 2, T})
-    w  = _slip_velocity(wd, Val(D), T)
-    Uw = SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + eq.K) * T(wd.temperature))
-    α, ok = equilibrium_parameters(eq, Uw)
+    α, ok = equilibrium_parameters(eq, _wall_state(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature)))
     ok || throw(ArgumentError("a conservative diffuse wall: the velocity grid has no discrete Maxwellian at the wall temperature $(wd.temperature)"))
     return α
 end
