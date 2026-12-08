@@ -54,7 +54,11 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
 
         # 4. Time Stepper and initial state
-        stepper = _build_stepper!(context, run, conf, params, pg, IC, adaptivity)
+        # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
+        # that they compile for the run's concrete types when called. Without it inference walked the few methods of
+        # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
+        # at the first run of a session, ~300 GiB allocated, whatever the run.)
+        stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
         _log_memory(context)
 
         # 5. Time Settings
@@ -64,7 +68,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
 
         # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
-        sim_data = _solve(run, stepper, pg, adaptivity, tmax, dt;
+        sim_data = Base.inferencebarrier(_solve)(run, stepper, pg, adaptivity, tmax, dt;
             is_cfl = is_cfl, snapshots = params[:snapshots],
             remove_ghosts = get(params, :remove_ghosts, true),
             show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
