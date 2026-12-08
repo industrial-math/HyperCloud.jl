@@ -1,18 +1,19 @@
-export  run_kinetic_simulation
+export run_kinetic_simulation
 
 """
     run_kinetic_simulation(params::ParamDict) -> Union{AbstractSimData, Nothing}
 
-Manages the execution pipeline for highly coupled kinetic relaxation systems.
-Builds a two-tier equation architecture by first constructing the base macroscopic equation, then constructing the kinetic system and its associated `RelaxationSourceTerm`. Dynamically overwrites the execution context to operate in the higher `NK`-dimensional space during integration. Automatically collapses the `NK`-dimensional kinetic data back into the macroscopic state before returning the output, unless `save_relax` is set to true. BGK configurations (`:PDE_name => :bgk`), which are kinetic already,
-are handed to [`run_bgk_simulation`](@ref).
+An alias of [`run_simulation`](@ref), kept for the parameter sets that name it in `:sim_func_name` (the name is part of
+their hash, and [`create_method`](@ref) names it for IMEX steppers): it runs what the parameters describe, so a BGK
+configuration runs the BGK model and a configuration without a `Kinetic` namespace the direct run. The kinetic
+relaxation, the physics of parameters with `:Kinetic_velocities` (no BGK equation, not named `run_direct_simulation`), builds a two-tier system: the
+macroscopic equation of the `PDE` namespace gives the initial condition, the kinetic system of the `Kinetic` namespace
+and its `RelaxationSourceTerm` are stepped in the higher `NK`-dimensional space. The snapshots hold the macroscopic
+state, or the kinetic states with `:save_relax => true`.
 """
-function run_kinetic_simulation(params::ParamDict)::Union{AbstractSimData, Nothing}
-    _is_bgk(params) && return run_bgk_simulation(params)   # BGK brings its own collision term
-    return _run(params, _Kinetic())
-end
+run_kinetic_simulation(params::ParamDict)::Union{AbstractSimData, Nothing} = run_simulation(params)
 
-"The physics of `run_kinetic_simulation`: the kinetic relaxation system of the macroscopic equation (`Kinetic` namespace)."
+"The kinetic relaxation (`run_simulation` with a `Kinetic` namespace): the kinetic relaxation system of the macroscopic equation."
 struct _Kinetic <: _Physics end
 _banner(::_Kinetic) = "Kinetic N-Dimensional Simulation"
 _label(::_Kinetic) = "Kinetic"

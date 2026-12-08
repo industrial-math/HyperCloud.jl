@@ -214,7 +214,7 @@ end
             @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-9
             @test sim_b.metadata[:finite] && !sim_b.metadata[:stopped_early]
         end
-        # collisionless wave, RK3, forwarded by the kinetic runner
+        # collisionless wave, RK3, named :run_kinetic_simulation (an alias)
         pw = merge(bgk_wave_params(50), Dict{Symbol, Any}(:sim_func_name => :run_kinetic_simulation, :PDE_block_width => 4))
         sim_w = run_sim(pw)
         sim_w0 = run_once(bgk_wave_params(50))                           # (the run of the collisionless convergence test)

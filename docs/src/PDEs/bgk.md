@@ -125,7 +125,7 @@ Use `:MOOD_criterion => :K`, `:MOOD_strategy => :EPD1` and `:MOOD_relative_wall 
 :PDE_name => :bgk, :PDE_D => 1, :PDE_gamma => 1.4,
 :PDE_Nv => 24, :PDE_vmax => 6.0, :PDE_velocity_grid => :uniform,
 :PDE_tau => 1e-3,                       # or :PDE_viscosity => μ_ref, :PDE_omega => ω
-:sim_func_name => :run_bgk_simulation,  # direct and kinetic runners forward BGK runs here
+:sim_func_name => :run_simulation,      # (stored sets: :run_bgk_simulation or another alias; a BGK equation runs BGK)
 ```
 
 Initial conditions give the macroscopic state ``(\rho, \rho\vec u, E)``, exactly as for an Euler
@@ -178,7 +178,7 @@ ts(bk, pg, bs, t, dt)
 U = block_moments(bk, bs, i)                                                   # (ρ, ρu, E) of particle i
 ```
 
-From a configuration, `:PDE_block_width => W` runs the block form through `run_bgk_simulation` (also for a
+From a configuration, `:PDE_block_width => W` runs the block form (see [`run_bgk_simulation`](@ref); also for a
 mixture, [`MixtureBlocks`](@ref) with [`MixtureBlockRelaxation`](@ref): `W` must divide every species' state
 length; `:PDE_blocks_per_launch` sets how many blocks one launch of the scheme's pre-pass and flux pass covers,
 HyperCloudCore's `blocks_per_launch`, the scratch of those passes being replicated that many times; MUSCL streams its
@@ -250,7 +250,7 @@ number density and the total momentum and energy.
 :PDE_masses => (4.0, 40.0), :PDE_lambda => [19.96 1.153; 1.153 17.52], :PDE_kB => 8.3145,
 :PDE_epsilon => 1e-3, :PDE_kappa => 1e-3,
 :PDE_Nv => 30, :PDE_vmax => (125.0, 60.0),       # one velocity grid per species
-:sim_func_name => :run_bgk_simulation,
+:sim_func_name => :run_simulation,
 ```
 
 Initial conditions give the species' number moments, e.g. `:IC_uL => Tuple(mixture_state(eq, n, u, T))`;

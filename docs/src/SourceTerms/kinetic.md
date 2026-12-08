@@ -14,12 +14,12 @@ unchanged. The source is solved implicitly.
 
 ## Setting it up
 
-Use the kinetic pipeline with an IMEX time stepper and the `Kinetic_` namespace:
+Give the `Kinetic_` namespace (it makes [`run_simulation`](@ref) run the kinetic relaxation) and an IMEX time stepper:
 
 ```julia
 vels, idx = generate_relax_params(2.0, D, M)   # speeds ±2 along each axis
 
-params[:sim_func_name]      = :run_kinetic_simulation
+params[:sim_func_name]      = :run_simulation   # (stored sets: :run_kinetic_simulation, an alias)
 params[:Time_stepper]       = :ARS222
 params[:Kinetic_velocities] = vels
 params[:Kinetic_indices]    = idx

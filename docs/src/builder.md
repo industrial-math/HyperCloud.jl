@@ -17,7 +17,7 @@ The builders come from two packages:
 ## Build order and context
 
 The builders share a `context::Dict{Symbol, Any}`. Each one reads what earlier builders stored
-and adds its own result. [`run_direct_simulation`](@ref) runs them in this order:
+and adds its own result. [`run_simulation`](@ref) runs them in this order for a direct run:
 
 | Step | Builder | Reads from `context` | Stores |
 |:-----|:--------|:---------------------|:-------|
@@ -36,7 +36,7 @@ The particle grid is built on a CPU backend and then moved to the device when `:
 device array type, and the time stepper's memory reservation is checked against a fingerprint of
 the grid (see [Running on a GPU](@ref)).
 
-[`run_kinetic_simulation`](@ref) builds the initial condition right after step 1, while `:M`
+The kinetic relaxation (a `Kinetic` namespace) builds the initial condition right after step 1, while `:M`
 still holds the macroscopic size. Then [`build_kinetic_system`](@ref) overwrites `:Equation`
 and `:M` with the kinetic system and puts the relaxation term into `:ImplicitSources`, and the
 remaining steps run on the kinetic variables.

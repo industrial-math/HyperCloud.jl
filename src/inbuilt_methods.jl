@@ -1,17 +1,24 @@
 export create_method, generate_relax_params, get_master_method_dict
 
-# 1. Define the parameters that direct solvers should completely ignore
-# Note: Updated to map to your new flattened namespace keys!
+# The keys the explicit (direct) methods drop from shared parameters (PDEStudioCore's `:ignore`): without the `Kinetic`
+# namespace `run_simulation` runs the equation itself, so one shared configuration serves the direct and the kinetic methods
 const ignore_relax = [:Kinetic_velocities, :Kinetic_epsilon, :Kinetic_indices, :Kinetic_interior_factor, :save_relax]
 
 """
     create_method(timestepper::Symbol, main_gradient::Symbol, order::Int; kwargs...)
 
-Automatically generates a method ParamDict using the strict namespace API, 
-automatically assigns the correct simulation pipeline, and generates a standardized plot label:
+Automatically generates a method ParamDict using the strict namespace API, names the solver (`:sim_func_name`) and
+generates a standardized plot label:
 `"<stepper><scheme><order>"` followed in parentheses by a non-default flux, the limiter (with its mode if not
 `:hard`), and for MOOD the strategy, the criterion if it is not `:U2`, `on 1+4` for `MOOD_components = (1, 4)`,
 `pre` / `CSD` for `MOOD_before_implicit` / `MOOD_shock_only`, and `δ=<MOOD_delta_relax>` if non-zero.
+
+`sim_func_name` is stored as `:sim_func_name` (part of the parameter hash). Without it the name is guessed from the
+stepper: `:run_kinetic_simulation` for the IMEX steppers (`:IMEXEuler`, `:ARS222`, `:ARS233`, `:PRSSP3`, `:SSP332`),
+`:run_direct_simulation` otherwise. Both are aliases of [`run_simulation`](@ref), which takes the physics from the
+parameters, so the guess only labels the method (an IMEX stepper on an equation without a `Kinetic` namespace is a direct
+run); it stays because the name enters the hash of every parameter set built with `create_method`, the master method
+dictionary's included. New configurations may pass `sim_func_name = :run_simulation`.
 """
 function create_method(timestepper::Symbol, main_gradient::Symbol, order::Int;
                        main_flux::Symbol = :AlignedRusanov,
@@ -23,7 +30,8 @@ function create_method(timestepper::Symbol, main_gradient::Symbol, order::Int;
                        custom_label::Union{String, Nothing} = nothing,
                        kwargs...)
                        
-    # Automatically infer the simulation pipeline as a Symbol
+    # The stored solver name, guessed from the stepper when not given (only a label: `run_simulation` takes the physics
+    # from the parameters; the guess stays, since the name enters the hash of every parameter set built here)
     if isnothing(sim_func_name)
         is_imex = timestepper ∈ (:ARS222, :ARS233, :IMEXEuler, :PRSSP3, :SSP332)
         sim_func_name = is_imex ? :run_kinetic_simulation : :run_direct_simulation

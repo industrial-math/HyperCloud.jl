@@ -113,7 +113,7 @@ snapshot stores the record of the steps since the previous one as per-particle f
 | `mood_dropped_steps`, `mood_lowered_steps`, `mood_lowered_edges` | steps below the order of the scheme, steps with an edge below it, the summed share of such edges (`EPD2` lowers edges two hops from a drop, which `particle_orders` does not show) |
 
 ```julia
-sim   = run_direct_simulation(merge(params, Dict{Symbol, Any}(:MOOD_diagnostics => true)))
+sim   = run_simulation(merge(params, Dict{Symbol, Any}(:MOOD_diagnostics => true)))
 k     = length(sim.t)
 share = [d[1] / s[1] for (d, s) in zip(sim.stats[:mood_lowered_steps][k], sim.stats[:mood_steps][k])]   # of the last interval
 why   = mood_reason_names(reduce(|, Int(r[1]) for r in sim.stats[:mood_reasons][k]))

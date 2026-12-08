@@ -1,11 +1,12 @@
 # =========================================================================
 # THE RUN RECIPE
 #
-# `run_direct_simulation`, `run_kinetic_simulation` and `run_bgk_simulation` are one recipe, `_run(params, physics)`:
-# read the namespaces, build the equation, the initial condition, the grid, the scheme and the time stepper, set the
-# initial state, run `solve_equation`, record the memory reservation. The physics (`_Direct`, `_Kinetic`, `_BGK`)
-# answers what differs before the grid (`_setup!`: its checks of the configuration, the initial condition, the equation
-# that is stepped and its sources) and returns the form of the run, which answers the rest:
+# `run_simulation` (and its aliases `run_direct_simulation`, `run_kinetic_simulation`, `run_bgk_simulation`, the names
+# stored parameter sets carry) is one recipe, `_run(params, physics)`: read the namespaces, build the equation, the
+# initial condition, the grid, the scheme and the time stepper, set the initial state, run `solve_equation`, record the
+# memory reservation. The physics (`_Direct`, `_Kinetic`, `_BGK`) follows from the parameters (`_physics`) and answers
+# what differs before the grid (`_setup!`: its checks of the configuration, the initial condition, the equation that is
+# stepped and its sources) and returns the form of the run, which answers the rest:
 #
 #   _build_grid      the particle grid (default `build_run_grid`)
 #   _scheme_conf     the `Scheme` namespace (default as given)
@@ -17,7 +18,46 @@
 # the BGK models (`_BlockRun`) and the block state split over devices (`_DeviceRun`, both in bgk.jl).
 # =========================================================================
 
+export run_simulation
+
+"""
+    run_simulation(params::ParamDict) -> Union{AbstractSimData, Nothing}
+
+Runs the simulation that the flat parameter dictionary `params` describes (the keys are listed in the configuration
+reference) and returns it as a dataset: the snapshots, the metadata and the
+statistics of the run (`solve_equation`). The physics follows from the parameters:
+
+- `:PDE_name => :bgk` or `:bgk_mixture`: the discrete-velocity BGK model or gas mixture with its collision term
+  ([`run_bgk_simulation`](@ref) describes the run);
+- otherwise a `Kinetic` namespace (`:Kinetic_velocities`): the kinetic relaxation system of the macroscopic equation
+  ([`run_kinetic_simulation`](@ref)), unless the run is named `run_direct_simulation` (see below);
+- otherwise the equation itself ([`run_direct_simulation`](@ref)).
+
+Exceptions are caught and logged; the run then returns `nothing`.
+
+# `:sim_func_name`
+
+PDEStudioCore finds the solver of a parameter set by its name `:sim_func_name`, and the name is part of the parameter
+hash. New configurations name `:run_simulation`. `run_direct_simulation`, `run_kinetic_simulation` and
+`run_bgk_simulation`, the names of existing parameter sets (and of [`create_method`](@ref)'s guess), are aliases of
+this function: the name does not choose the physics, the parameters do (a BGK configuration named
+`:run_kinetic_simulation` runs the BGK model, an IMEX method without a `Kinetic` namespace the equation itself). The
+one exception keeps what that runner always did: a run named `run_direct_simulation` (by `:sim_func_name`, or called
+by that name) ignores the `Kinetic` namespace and runs the macroscopic equation, so a direct method merged onto shared
+parameters with `Kinetic` keys stays the direct run its stored results are.
+"""
+run_simulation(params::ParamDict)::Union{AbstractSimData, Nothing} = _run(params, _physics(params))
+
 abstract type _Physics end
+
+# The physics of a run's parameters (see `run_simulation`; `called`: the name the run was called by)
+function _physics(params::ParamDict, called::Symbol = :run_simulation)
+    _is_bgk(params) && return _BGK()
+    # (`run_direct_simulation` always ran the macroscopic equation and ignored the Kinetic namespace)
+    direct_named = called === :run_direct_simulation || get(params, :sim_func_name, nothing) === :run_direct_simulation
+    return haskey(params, :Kinetic_velocities) && !direct_named ? _Kinetic() : _Direct()
+end
+_is_bgk(params::ParamDict) = get(params, :PDE_name, nothing) in (:bgk, :bgk_mixture)
 
 # The namespaces of a run's parameters, each read once (`Grid` configures the domain and the particle grid)
 const _NAMESPACES = (:PDE, :Kinetic, :Grid, :Weight, :Flux, :Limiter, :MOOD, :Scheme, :IC, :Time, :Adapt)
@@ -178,7 +218,7 @@ end
 # block width (they were ignored: one device, the standard form)
 function _refuse_block_form(pde_conf::Dict, what::String)
     get(pde_conf, :block_width, 0) == 0 ||
-        error(":PDE_block_width runs the block form of the BGK models (run_bgk_simulation); it has no effect on $what")
+        error(":PDE_block_width runs the block form of the BGK models (:PDE_name => :bgk or :bgk_mixture); it has no effect on $what")
     return _refuse_block_keys(pde_conf)
 end
 function _refuse_block_keys(pde_conf::Dict)

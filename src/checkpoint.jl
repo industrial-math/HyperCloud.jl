@@ -46,10 +46,9 @@ const _CHECKPOINTING = Ref{Union{Nothing, NamedTuple}}(nothing)
     set_checkpointing!(dir; every = 1200)
     set_checkpointing!(nothing)
 
-Makes every following run of the runners (`run_direct_simulation`, `run_kinetic_simulation`, `run_bgk_simulation`)
-checkpoint itself: the state is saved to `dir/<hash>.jld2` (`calculate_hash` of the run's parameters, the name of its
-result file) every `every` seconds of wall time, a run that finds its file resumes from it, and the file is removed when
-the run is done. A machine setting (it does not enter the run hash), like [`set_memory_limit!`](@ref); `nothing` turns it
+Makes every following run of [`run_simulation`](@ref) (and of its aliases) checkpoint itself: the state is saved to
+`dir/<hash>.jld2` (`calculate_hash` of the run's parameters, the name of its result file) every `every` seconds of wall
+time, a run that finds its file resumes from it, and the file is removed when the run is done. A machine setting (it does not enter the run hash), like [`set_memory_limit!`](@ref); `nothing` turns it
 off (the default). See [`Checkpointing`](@ref).
 """
 function set_checkpointing!(dir::AbstractString; every::Real = 1200)
