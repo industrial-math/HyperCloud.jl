@@ -246,10 +246,32 @@ function DiffuseWall(temperature::Symbol; velocity = nothing, accommodation::Rea
     vel = velocity === nothing ? nothing : SVector{length(velocity), Float64}(velocity...)
     return DiffuseWall{Float64, typeof(vel)}(NaN, vel, Float64(accommodation), conservative)
 end
+
+# The kernel form of a diffuse wall (HyperCloudCore's `kernel_tables`: the operator the kernels of a run get, the plain
+# `DiffuseWall` on the host): its temperature, sliding velocity and accommodation, with whether it is fully diffuse in
+# the type. The kernels of a fully diffuse wall (`FULL = true`, accommodation 1: most walls) contain no specular share,
+# no reflection off the velocity grid and no parameters of it; those of a wall with an accommodation below one
+# (`FULL = false`) are what the plain `DiffuseWall` compiles to.
+struct _DiffuseKernel{FULL, T, V}
+    temperature::T
+    velocity::V
+    accommodation::T
+end
+const _FullDiffuse = _DiffuseKernel{true}
+const _PartialDiffuse = _DiffuseKernel{false}
+# (the operator in either form: the methods of the wall are written for both)
+const _AnyDiffuse = Union{DiffuseWall, _DiffuseKernel}
+Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V}) where {T, V} =
+    _DiffuseKernel{wd.accommodation == 1, T, V}(wd.temperature, wd.velocity, wd.accommodation)
+# Whether the type says that the wall is fully diffuse (the plain operator: its accommodation decides at run time)
+@inline _fully_diffuse(::DiffuseWall) = false
+@inline _fully_diffuse(::_DiffuseKernel{FULL}) where {FULL} = FULL
+
 # Whether the wall takes the temperature of the gas
-@inline _gas_wall(wd::DiffuseWall) = isnan(wd.temperature)
-@inline _slip_velocity(::DiffuseWall{Tw, Nothing}, ::Val{D}, ::Type{T}) where {Tw, D, T} = zero(Space{D, T})
-@inline _slip_velocity(w::DiffuseWall{Tw, <:SVector{D}}, ::Val{D}, ::Type{T}) where {Tw, D, T} = Space{D, T}(w.velocity)
+@inline _gas_wall(wd::_AnyDiffuse) = isnan(wd.temperature)
+@inline _slip_velocity(w::_AnyDiffuse, ::Val{D}, ::Type{T}) where {D, T} = _slip(w.velocity, Val(D), T)
+@inline _slip(::Nothing, ::Val{D}, ::Type{T}) where {D, T} = zero(Space{D, T})
+@inline _slip(v::SVector{D}, ::Val{D}, ::Type{T}) where {D, T} = Space{D, T}(v)
 
 # The macroscopic state of the wall's Maxwellian of unit density at the velocity `w` and thermal speed `θ` on the grid of
 # `sp`, and the parameters of that discrete Maxwellian (`ok = false` for `θ ≤ 0` or where the grid has none)
@@ -258,11 +280,11 @@ end
 @inline _wall_parameters(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
     θ > zero(T) ? equilibrium_parameters(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
 
-HyperCloudCore.uses_wall_state(::DiffuseWall) = true
+HyperCloudCore.uses_wall_state(::_AnyDiffuse) = true
 # (the three-argument form balances at the mirror point: the operator on its own, outside a `MirrorBC`)
-@inline (wd::DiffuseWall)(eq::BGKEquation{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
+@inline (wd::_AnyDiffuse)(eq::BGKEquation{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
 # (`fw` is the interior at the wall point: its incident flux returns; `f`, the mirror image, gives the incident components)
-@inline function (wd::DiffuseWall)(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T, NV1, NV}
+@inline function (wd::_AnyDiffuse)(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T, NV1, NV}
     n  = wall.normal
     w  = wall.velocity + _slip_velocity(wd, Val(D), T)
     θw = _gas_wall(wd) ? _gas_theta(eq, moments(eq, fw)) : T(wd.temperature)
@@ -273,12 +295,13 @@ HyperCloudCore.uses_wall_state(::DiffuseWall) = true
     ok || return f                     # no wall Maxwellian on the grid: the runners refuse such a wall before the run
     # Flux balance of the relative normal velocity at the wall: what the fluid sends into the wall comes back
     ρw  = _returning(_flux_balance(@inline(k -> @inbounds fw[k]), @inline(k -> @inbounds Mw[k]), eq, w, n), zero(T))
-    spec = α < one(T) ? _specular(eq, f, n, w) : f
+    full = _fully_diffuse(wd)          # (the kernel form of a fully diffuse wall: no specular share at all)
+    spec = !full && α < one(T) ? _specular(eq, f, n, w) : f
     return State{M, T}(ntuple(Val(M)) do k
         kk = k > NV ? k - NV : k
         v, _ = velocity_node(eq, kk)
         c = sum((v - w) .* n)
-        @inbounds c > zero(T) ? f[k] : α * ρw * Mw[k] + (one(T) - α) * spec[k]
+        @inbounds c > zero(T) ? f[k] : full ? α * ρw * Mw[k] : α * ρw * Mw[k] + (one(T) - α) * spec[k]
     end)
 end
 
@@ -290,8 +313,8 @@ end
 @inline (::SlipWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} =
     _cat(map(@inline((s, b) -> _specular(s, b, wall.normal, wall.velocity)), eq.species, _blocks(eq, f)))
 
-@inline (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
-@inline function (wd::DiffuseWall)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T}
+@inline (wd::_AnyDiffuse)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
+@inline function (wd::_AnyDiffuse)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T}
     # (a wall at the gas temperature: that of the mixture at the wall point, for every species)
     Tw = _gas_wall(wd) ? _mixture_temperature(eq, species_moments(eq, fw)) : T(wd.temperature)
     Tw > zero(T) || return f
@@ -303,6 +326,8 @@ end
 
 @inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, D, M, T} =
     DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.conservative)
+@inline _species_wall(wd::_DiffuseKernel{FULL, Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {FULL, Tw, V, D, M, T} =
+    _DiffuseKernel{FULL, T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
 
 # -------------------------------------------------------------------------
 # Host-side checks before a run

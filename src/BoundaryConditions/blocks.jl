@@ -123,13 +123,21 @@ end
 
 # --- the diffuse (Maxwell) wall ---------------------------------------------------------------------------------------
 # The parameters of a ghost: the exponential parameters of the unit-density wall Maxwellian of every species, the density
-# that returns the incident flux, whether the wall Maxwellian of the species exists, and the node flip for the specular share
-struct DiffuseBlockParams{L, P, T}
+# that returns the incident flux, whether the wall Maxwellian of the species exists, and the parameters of the specular
+# share (`nothing` for the kernel form of a fully diffuse wall, which has none)
+struct DiffuseBlockParams{L, P, T, S <: Union{Nothing, SVector{L, SpecularParams{P, T}}}}
     alpha::SVector{L, SVector{P, T}}
     rho_w::SVector{L, T}
     ok::SVector{L, Bool}
-    spec::SVector{L, SpecularParams{P, T}}       # the specular share of an accommodation below one
+    spec::S                                      # the specular share of an accommodation below one
 end
+# The parameter type of a wall (`wall_reduction_type`) and the specular parameters of a species in it
+_diffuse_params_type(::_FullDiffuse, L, P, T) = DiffuseBlockParams{L, P, T, Nothing}
+_diffuse_params_type(::Union{DiffuseWall, _PartialDiffuse}, L, P, T) = DiffuseBlockParams{L, P, T, SVector{L, SpecularParams{P, T}}}
+@inline _species_spec(::DiffuseBlockParams{L, P, T, Nothing}, s::Int) where {L, P, T} = nothing
+@inline _species_spec(prm::DiffuseBlockParams, s::Int) = @inbounds prm.spec[s]
+@inline _spec_field(specs::NTuple{L, SpecularParams{P, T}}) where {L, P, T} = SVector{L, SpecularParams{P, T}}(specs)
+@inline _spec_field(::NTuple{L, Nothing}) where {L} = nothing
 
 # The flux balance of species `eq` (its blocks start at `boff`): the incident flux of the mirrored distribution and the
 # emitted flux of the unit-density wall Maxwellian with the parameters α; the returning density is their ratio
@@ -145,8 +153,9 @@ end
 
 # One block of the ghost state of species `eq`: incident components keep the mirrored value, the others take the wall
 # Maxwellian (and the specular share for an accommodation below one)
+# (`spec = nothing`: the kernel form of a fully diffuse wall, the diffuse value without a specular branch)
 @inline function _diffuse_block(eq::BGKEquation{D, M, T, NV1, NV}, U::State{W, T}, off::Int, α::SVector{P, T}, ρw::T, acc::T,
-                                spec::SpecularParams, Y, N::Int, g::Int, boff::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, W, P}
+                                spec::Union{Nothing, SpecularParams}, Y, N::Int, g::Int, boff::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, W, P}
     return State{W, T}(ntuple(Val(W)) do j
         @inline
         k  = off + j
@@ -157,6 +166,7 @@ end
             U[j]
         else
             diffuse = ρw * equilibrium_component(eq, α, k)
+            spec === nothing ? diffuse :
             acc < one(T) ? acc * diffuse + (one(T) - acc) * _specular_component(eq, Y, N, g, boff, spec, k, w, n, Val(W)) : diffuse
         end
     end)
@@ -164,16 +174,17 @@ end
 
 # The specular share of a diffuse wall with an accommodation below one (nothing to reflect otherwise)
 # (`moms()` gives the moments of the incident state, evaluated only for an accommodation below one: a full pass over the
-# ghost's blocks that a fully diffuse wall does not need)
-@inline function _diffuse_specular(wd::DiffuseWall, eq::BGKEquation{D, M, T}, moms::F, Y, N::Int, g::Int, boff::Int,
+# ghost's blocks that a fully diffuse wall does not need; the kernel form of a fully diffuse wall has no specular share)
+@inline _diffuse_specular(::_FullDiffuse, eq::BGKEquation, moms, Y, N::Int, g::Int, boff::Int, w::Space, n::Space, ::Val) = nothing
+@inline function _diffuse_specular(wd::Union{DiffuseWall, _PartialDiffuse}, eq::BGKEquation{D, M, T}, moms::F, Y, N::Int, g::Int, boff::Int,
                                    w::Space{D, T}, n::Space{D, T}, ::Val{W}) where {D, M, T, F, W}
     P = D + 2
     T(wd.accommodation) < one(T) || return SpecularParams{P, T}(0, false, false, zero(SVector{P, T}), zero(SVector{P, T}), one(T))
     return _specular_params(eq, moms(), Y, N, g, boff, w, n, Val(W))
 end
 
-HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D, W, T} = DiffuseBlockParams{1, D + 2, T}
-@inline function HyperCloudCore.block_wall_reduce(wd::DiffuseWall, bk::BGKBlocks{D, W, T}, Y, N, nb, g, wall, Yw) where {D, W, T}
+HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} = _diffuse_params_type(wd, 1, D + 2, T)
+@inline function HyperCloudCore.block_wall_reduce(wd::_AnyDiffuse, bk::BGKBlocks{D, W, T}, Y, N, nb, g, wall, Yw) where {D, W, T}
     eq = bk.eq
     n  = wall.normal
     w  = wall.velocity + _slip_velocity(wd, Val(D), T)
@@ -182,23 +193,23 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D
     α, ok = _wall_parameters(eq, w, θw)
     ρw = ok ? _block_wall_density(eq, α, Yw, N, g, 0, w, n, Val(W)) : zero(T)      # (the incident flux at the wall point)
     spec = _diffuse_specular(wd, eq, @inline(() -> block_moments(bk, Y, N, nb, g)), Y, N, g, 0, w, n, Val(W))
-    return DiffuseBlockParams{1, D + 2, T}(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), SVector{1}(spec))
+    return DiffuseBlockParams(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), _spec_field((spec,)))
 end
-@inline function HyperCloudCore.block_wall_apply(wd::DiffuseWall, bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
+@inline function HyperCloudCore.block_wall_apply(wd::_AnyDiffuse, bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
     (@inbounds prm.ok[1]) || return U
     w = wall.velocity + _slip_velocity(wd, Val(D), T)
-    return _diffuse_block(bk.eq, U, (b - 1) * W, prm.alpha[1], prm.rho_w[1], T(wd.accommodation), prm.spec[1], Y, N, g, 0, w, wall.normal)
+    return _diffuse_block(bk.eq, U, (b - 1) * W, prm.alpha[1], prm.rho_w[1], T(wd.accommodation), _species_spec(prm, 1), Y, N, g, 0, w, wall.normal)
 end
 
-HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = DiffuseBlockParams{L, D + 2, T}
-@inline function HyperCloudCore.block_wall_reduce(wd::DiffuseWall, mb::MixtureBlocks{D, W, T, NB, L}, Y, N, nb, g, wall, Yw) where {D, W, T, NB, L}
+HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = _diffuse_params_type(wd, L, D + 2, T)
+@inline function HyperCloudCore.block_wall_reduce(wd::_AnyDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, Y, N, nb, g, wall, Yw) where {D, W, T, NB, L}
     mix = mb.mix
     n   = wall.normal
     w   = wall.velocity + _slip_velocity(wd, Val(D), T)
     # (a wall at the gas temperature: the mixture's at the wall point, from the blocks of the fit there)
     Tw  = _gas_wall(wd) ? _mixture_temperature(mix, species_block_moments(mb, Yw, N, nb, g)) : T(wd.temperature)
     # (the species' moments of the incident state: for the specular share of an accommodation below one only)
-    moms = T(wd.accommodation) < one(T) ? species_block_moments(mb, Y, N, nb, g) : ntuple(@inline(_ -> zero(SVector{D + 2, T})), Val(L))
+    moms = !_fully_diffuse(wd) && T(wd.accommodation) < one(T) ? species_block_moments(mb, Y, N, nb, g) : ntuple(@inline(_ -> zero(SVector{D + 2, T})), Val(L))
     res = ntuple(Val(L)) do s
         @inline
         boff = @inbounds mb.block_offsets[s]
@@ -210,13 +221,13 @@ HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L
             (α, ok ? _block_wall_density(sp, α, Yw, N, g, boff, w, n, Val(W)) : zero(T), ok, spec)
         end
     end
-    return DiffuseBlockParams{L, D + 2, T}(SVector{L}(map(first, res)), SVector{L}(map(@inline(r -> r[2]), res)), SVector{L, Bool}(map(@inline(r -> r[3]), res)),
-                                            SVector{L, SpecularParams{D + 2, T}}(map(last, res)))
+    return DiffuseBlockParams(SVector{L}(map(first, res)), SVector{L}(map(@inline(r -> r[2]), res)), SVector{L, Bool}(map(@inline(r -> r[3]), res)),
+                              _spec_field(map(last, res)))
 end
-@inline function HyperCloudCore.block_wall_apply(wd::DiffuseWall, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
+@inline function HyperCloudCore.block_wall_apply(wd::_AnyDiffuse, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
     s, bl, boff = _species_block(mb, b)
     (@inbounds prm.ok[s]) || return U          # (a species without a wall Maxwellian is mirrored, the others are not: as the standard form)
     w     = wall.velocity + _slip_velocity(wd, Val(D), T)
-    α, ρw, spec = (@inbounds prm.alpha[s]), (@inbounds prm.rho_w[s]), (@inbounds prm.spec[s])
+    α, ρw, spec = (@inbounds prm.alpha[s]), (@inbounds prm.rho_w[s]), _species_spec(prm, s)
     return _select(@inline(sp -> _diffuse_block(sp, U, (bl - 1) * W, α, ρw, T(wd.accommodation), spec, Y, N, g, boff, w, wall.normal)), mb.mix.species, s)
 end
