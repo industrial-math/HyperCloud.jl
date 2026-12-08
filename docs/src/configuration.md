@@ -58,7 +58,7 @@ The equation representation is read from the same namespace by `parse_representa
 | `:randomness_factor` | — | Jitter per direction as a fraction of the spacing (tuple). |
 | `:seed` | `42` | RNG seed for the jitter. |
 | `:mover` | `:none` | Grid motion: `:none`, `:lagrangian`, `:scaled_lagrangian` (factor `:mover_alpha`) or `:sinusoidal` (amplitude `:mover_amplitude`); see [Moving Grids](@extref HyperCloudCore Moving-Grids-(ALE)). Lagrangian movers need `fluid_velocity` for the equation; all built-in equations define it. With the MUSCL scheme they run in HyperCloudCore's conservative `LagrangianFrame` (the frozen-velocity form gained mass at shocks at a rate independent of the resolution). |
-| `:volumes` | `:shepard` | Particle volume estimator: `:shepard` (`:volumes_sweeps`) or `:mls` (`:volumes_degree`, `:volumes_samples_per_dx`); see [Particle Volumes](@extref HyperCloudCore Particle-Volumes-and-Adaptivity). Used for the initial volumes and, on a moving grid, for the re-estimation after every step and every adaptation call (HyperCloudCore ≥ 0.7.5; before, only the initial volumes). On a moving grid Shepard volumes give a resolution-independent bias in the discrete mass; `:mls` converges but costs about 3 (1-D) to 20 (2-D) time steps per re-estimation. |
+| `:volumes` | `:shepard` | Particle volume estimator: `:shepard` (`:volumes_sweeps`) or `:mls` (`:volumes_degree`, `:volumes_samples_per_dx`); see [Particle Volumes](@extref HyperCloudCore Particle-Volumes-and-Adaptivity). Used for the initial volumes and, on a moving grid, for the re-estimation after every step and every adaptation call. On a moving grid Shepard volumes give a resolution-independent bias in the discrete mass; `:mls` converges but costs about 3 (1-D) to 20 (2-D) time steps per re-estimation. |
 
 !!! note "`:Grid_bc` and `:Grid_bc_map`"
     Boundary conditions are read from `:Grid_bc`; `:Grid_bc_map` is accepted as an alias when `:Grid_bc`
@@ -119,15 +119,15 @@ The schemes are described in HyperCloudCore: [MUSCL](@extref HyperCloudCore MUSC
 
 | Key | Default | Meaning |
 |:----|:--------|:--------|
-| `:Flux_name` | — | `:Rusanov` or `:Upwind`. Required. |
+| `:Flux_name` | — | `:Rusanov`, `:AlignedRusanov` (the dissipation oriented by the signs of the divergence weights, see HyperCloudCore's [MUSCL](@extref HyperCloudCore MUSCL-Reconstruction-and-Limiting)) or `:Upwind`. Required. |
 | `:Limiter_name` | `:none` | `:none`, `:minmod`, `:superbee`, `:VK` (Venkatakrishnan), `:BJ` (Barth–Jespersen). |
 | `:Limiter_mode` | — | Required by every active limiter, e.g. `:hard`. |
-| `:MOOD_criterion` | `:none` | `:none`, `:only`, `:PAD` (admissibility only), `:U1`, `:U2`, `:U3` (the maximum principle up to the non-advective terms of the equation: keeps smooth Euler flow such as vortices and shear layers at full order; needs a HyperCloudCore release with `MOODu3`), `:K` (for the kinetic models, see [MOOD for a kinetic model](@ref); needs a HyperCloudCore release with `MOODk`). For comparisons, the criteria of other a posteriori limiters (HyperCloudCore's "MOOD criteria from the literature"): `:NAD` (the range-relaxed maximum principle), `:SMIN` (the minimum principle of the specific entropy) and `:SPROD` (the entropy-production indicator of eMOOD); the entropy criteria need an equation with an entropy (Euler, BGK in the standard form). |
+| `:MOOD_criterion` | `:none` | `:none`, `:only`, `:PAD` (admissibility only), `:U1`, `:U2`, `:U3` (the maximum principle up to the non-advective terms of the equation: keeps smooth Euler flow such as vortices and shear layers at full order), `:K` (for the kinetic models, see [MOOD for a kinetic model](@ref)). For comparisons, the criteria of other a posteriori limiters (HyperCloudCore's "MOOD criteria from the literature"): `:NAD` (the range-relaxed maximum principle), `:SMIN` (the minimum principle of the specific entropy) and `:SPROD` (the entropy-production indicator of eMOOD); the entropy criteria need an equation with an entropy (Euler, BGK in the standard form). |
 | `:MOOD_strategy` | `:none` | `:EPD0`, `:SEPD0`, `:EPD1`, `:EPD2`. Required when a criterion is set. |
 | `:MOOD_delta_relax` | — | Required by `:U1`/`:U2`/`:U3`/`:K`. Multiplied by the cell volume `prod(dx)`. |
-| `:MOOD_diagnostics` | `false` | `true`: the stepper records what MOOD rejects and why (HyperCloudCore's `MOODDiagnostics`), and every snapshot stores the record of the steps since the previous one as per-particle fields (`mood_rejections`, `mood_reasons`, `mood_component`, `mood_violation`, `mood_range`, `mood_transport`, `mood_drops`, `mood_lowered_steps`, …: [`MOOD_DIAGNOSTIC_FIELDS`](@ref HyperCloud.MOOD_DIAGNOSTIC_FIELDS)), with the rejections per component in the run's metadata. The run itself is unchanged; it is another dataset (the key is a parameter). A method without MOOD (`:MOOD_criterion => :none`) records nothing and stores none of the fields. Not on a state split over devices. Needs a HyperCloudCore release with the diagnostics. |
-| `:MOOD_plateau` | `1e-3` | `:U2` only (HyperCloudCore ≥ 0.7.6): a component that varies across the stencil by less than this fraction of its global range is not checked. Keeps smooth far fields (e.g. a vortex tail) at full order; `0` turns it off. |
-| `:MOOD_curvature_ratio` | `0.5` | `:U2` (HyperCloudCore ≥ 0.7.6), `:U3` and `:K`: Diot's curvature-magnitude test, applied among the nearest neighbours; `0` turns it off. |
+| `:MOOD_diagnostics` | `false` | `true`: the stepper records what MOOD rejects and why (HyperCloudCore's `MOODDiagnostics`), and every snapshot stores the record of the steps since the previous one as per-particle fields (`mood_rejections`, `mood_reasons`, `mood_component`, `mood_violation`, `mood_range`, `mood_transport`, `mood_drops`, `mood_lowered_steps`, …: [`MOOD_DIAGNOSTIC_FIELDS`](@ref HyperCloud.MOOD_DIAGNOSTIC_FIELDS)), with the rejections per component in the run's metadata. The run itself is unchanged; it is another dataset (the key is a parameter). A method without MOOD (`:MOOD_criterion => :none`) records nothing and stores none of the fields. Not on a state split over devices. |
+| `:MOOD_plateau` | `1e-3` | `:U2` only: a component that varies across the stencil by less than this fraction of its global range is not checked. Keeps smooth far fields (e.g. a vortex tail) at full order; `0` turns it off. |
+| `:MOOD_curvature_ratio` | `0.5` | `:U2`, `:U3` and `:K`: Diot's curvature-magnitude test, applied among the nearest neighbours; `0` turns it off. |
 | `:MOOD_tolerance`, `:MOOD_gate` | `0.3`, `8` | `:U3` only: the cap of the tolerance at rough stencils (times `N^(-3/(2D))` and the scale of the state) and the factor on `Δt` times the non-advective rate. `0` for either: no tolerance. |
 | `:MOOD_smooth`, `:MOOD_jump`, `:MOOD_noise` | `0.05`, `0.1`, `1e-3` | `:U3`: when a component counts as rough (second differences against its range over the stencil and against its scale) and when a stencil counts as next to a jump (no tolerance). `:MOOD_smooth` is read by `:K` as well. |
 | `:MOOD_relative`, `:MOOD_relax`, `:MOOD_flat` | `0.02`, `1`, `1e-5` | `:K` only: the tolerance of a smooth component, as a share of its range over the stencil, as a multiple of the implicit (collision) increment of the candidate, and the level relative to the particle's whole distribution below which a component counts as constant. `0` for all three: the strict principle. |
@@ -157,7 +157,7 @@ See HyperCloudCore's [Numerical Flux Functions](@extref HyperCloudCore Numerical
 | `:dt` | Fixed time step, used when `:CFL` is absent. |
 | `:tmax` | Optional override of the global `:tmax`. |
 | `:full_search_per_stage` | `true` rebuilds the neighbour lists at every stage of a moving grid (default `false`). |
-| `:mood_substeps` | `true` (default, HyperCloudCore ≥ 0.7.7): with an explicit SSP tableau MOOD checks the forward Euler substeps `Y + (Δt/C) K` of the canonical Shu–Osher form instead of the stage values, so the admissibility of every substep carries over to every stage and the result (also for `:RK4SSP`, whose final update reuses earlier substeps). `false` checks the stage values. |
+| `:mood_substeps` | `true` (default): with an explicit SSP tableau MOOD checks the forward Euler substeps `Y + (Δt/C) K` of the canonical Shu–Osher form instead of the stage values, so the admissibility of every substep carries over to every stage and the result (also for `:RK4SSP`, whose final update reuses earlier substeps). `false` checks the stage values. |
 
 IMEX steppers treat the source terms implicitly and are used with the kinetic pipeline. See
 HyperCloudCore's [Butcher Tableaus](@extref HyperCloudCore Butcher-Tableaus) for the properties of each
@@ -171,19 +171,18 @@ Optional; mainly for Lagrangian grids. See
 | Key | Default | Meaning |
 |:----|:--------|:--------|
 | `:enabled` | `false` | Insert and merge particles between time steps. |
-| `:max_gap`, `:min_gap` | by the dimension, `0.5` | Pair distances (in units of the spacing) above which a particle is inserted and below which a pair is merged. `:max_gap` is `1.6` in 1-D and 2-D and `1.6 √(D/2)` above (1.96 in 3-D; HyperCloudCore ≥ 0.9.10): the longest diagonal of a lattice cell must not count as a gap. |
+| `:max_gap`, `:min_gap` | by the dimension, `0.5` | Pair distances (in units of the spacing) above which a particle is inserted and below which a pair is merged. `:max_gap` is `1.6` in 1-D and 2-D and `1.6 √(D/2)` above (1.96 in 3-D): the longest diagonal of a lattice cell must not count as a gap. |
 | `:clearance` | by the dimension | Free radius required around an insertion point: `0.7` in 1-D and 2-D, `0.7 √(D/2)` above (0.86 in 3-D). |
 | `:samples_per_dx` | `2` | Lattice resolution of the conservative remap. |
 | `:exclude_reduced_order` | `true` | No events near particles whose MOOD order was lowered. |
-| `:max_events` | unlimited | At most this many insertions/merges per round (HyperCloudCore ≥ 0.7.5). |
-| `:max_rounds` | `8` | A call repeats detection, remaps and neighbour search until no pair violates the rules, at most this many times (HyperCloudCore ≥ 0.9.10; `1`: one round per step, as before). |
+| `:max_events` | unlimited | At most this many insertions/merges per round. |
+| `:max_rounds` | `8` | A call repeats detection, remaps and neighbour search until no pair violates the rules, at most this many times (`1`: one round per step). |
 
 Every adaptation call is exactly conservative with respect to `Σ V_i U_i`, also with several events per call
-and, on a moving grid, across the volume re-estimation that follows (HyperCloudCore ≥ 0.7.5; with 0.7.4 and
-earlier, calls with several events in 2-D/3-D and the next re-estimation were not, see
+and, on a moving grid, across the volume re-estimation that follows (see
 [Particle insertion and merging](@extref HyperCloudCore Particle-insertion-and-merging)).
 
-On a moving cloud with open boundaries the same call keeps the cloud inside the region (HyperCloudCore ≥ 0.9.10):
+On a moving cloud with open boundaries the same call keeps the cloud inside the region:
 an interior particle that has left the region is removed with its content (the outflow), unless it crossed a wall
 (`MirrorBC`), where it is put back onto the wall, and the gaps between the cloud and a boundary it receded from
 (an inflow) are refilled with seeds between the first interior particles and the ghosts. What leaves and what the

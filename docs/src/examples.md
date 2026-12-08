@@ -1,7 +1,7 @@
 # Examples
 
-HyperCloud ships with benchmark configurations covering the built-in equations and the simulation
-pipelines.
+HyperCloud ships with example configurations (standard test problems) covering the built-in equations and the
+simulation pipelines.
 
 ## Running an example
 
@@ -23,7 +23,7 @@ using HyperCloud
 @sim euler_1d_sod
 ```
 
-## Available benchmarks
+## Available examples
 
 ### 1D piston (`euler_1d_piston`)
 
