@@ -35,17 +35,17 @@ end
 
 # Species data of a state: number densities n (L), velocities U (L × D, one row per species), thermodynamic
 # temperatures Tt (L), and whether every species is physical.
-@inline _species_state(eq::BGKMixture, blocks::Tuple) = _species_state_from_moments(eq, map((s, b) -> moments(s, b), eq.species, blocks))
+@inline _species_state(eq::BGKMixture, blocks::Tuple) = _species_state_from_moments(eq, map(@inline((s, b) -> moments(s, b)), eq.species, blocks))
 @inline function _species_state_from_moments(eq::BGKMixture{D, M, T, L}, moms::Tuple) where {D, M, T, L}
-    prim = map((s, m) -> _primitives(s, m), eq.species, moms)
-    n  = SVector{L, T}(ntuple(s -> (@inbounds prim[s][1]), Val(L)))
-    U  = SMatrix{L, D, T}(ntuple(i -> (@inbounds prim[(i - 1) % L + 1][2][(i - 1) ÷ L + 1]), Val(L * D)))
-    θ  = SVector{L, T}(ntuple(s -> (@inbounds prim[s][3]), Val(L)))
+    prim = map(@inline((s, m) -> _primitives(s, m)), eq.species, moms)
+    n  = SVector{L, T}(ntuple(@inline(s -> (@inbounds prim[s][1])), Val(L)))
+    U  = SMatrix{L, D, T}(ntuple(@inline(i -> (@inbounds prim[(i - 1) % L + 1][2][(i - 1) ÷ L + 1])), Val(L * D)))
+    θ  = SVector{L, T}(ntuple(@inline(s -> (@inbounds prim[s][3])), Val(L)))
     ok = all(isfinite, n) && all(isfinite, U) && all(isfinite, θ) && all(>(zero(T)), n) && all(>(zero(T)), θ)
     return n, U, θ .* eq.masses ./ eq.kB, ok
 end
 
-@inline _row(U::SMatrix{L, D, T}, s::Int) where {L, D, T} = Space{D, T}(ntuple(d -> (@inbounds U[s, d]), Val(D)))
+@inline _row(U::SMatrix{L, D, T}, s::Int) where {L, D, T} = Space{D, T}(ntuple(@inline(d -> (@inbounds U[s, d])), Val(D)))
 
 # Number moments (n_s, n_s U_sr, e_sr) of n_s M_sr: the Maxwellian of species s against r at the mixture velocity
 # U_sr and temperature T_sr of the BBGSP model (for ν_sr = λ_sr n_r); s = r gives species s' own Maxwellian.
@@ -69,19 +69,25 @@ end
 # (m_s + m_r)², both symmetric positive definite. (A plain function: the matrices are rebuilt entry by entry, which
 # a closure capturing them would box.)
 @inline function _mixture_systems(eq::BGKMixture{D, M, T, L}, μ::T, n::SVector{L, T}, ρ::SVector{L, T}, ndof::T) where {D, M, T, L}
-    A = SMatrix{L, L, T}(ntuple(i -> (i - 1) % L == (i - 1) ÷ L ? (@inbounds ρ[(i - 1) % L + 1]) : zero(T), Val(L * L)))
-    B = SMatrix{L, L, T}(ntuple(i -> (i - 1) % L == (i - 1) ÷ L ? (@inbounds T(0.5) * ndof * eq.kB * n[(i - 1) % L + 1]) : zero(T), Val(L * L)))
-    @inbounds for s in 1:L, r in 1:L
-        s == r && continue
-        ms, mr = eq.masses[s], eq.masses[r]
-        d = eq.lambda[s, r] * n[s] * n[r] * ms * mr / (ms + mr)
-        c = ndof * eq.kB * eq.lambda[s, r] * n[s] * n[r] * ms * mr / (ms + mr)^2
-        A = setindex(A, A[s, s] + μ * d, s, s)
-        A = setindex(A, A[s, r] - μ * d, s, r)
-        B = setindex(B, B[s, s] + μ * c, s, s)
-        B = setindex(B, B[s, r] - μ * c, s, r)
+    A = SMatrix{L, L, T}(ntuple(@inline(i -> (i - 1) % L == (i - 1) ÷ L ? (@inbounds ρ[(i - 1) % L + 1]) : zero(T)), Val(L * L)))
+    B = SMatrix{L, L, T}(ntuple(@inline(i -> (i - 1) % L == (i - 1) ÷ L ? (@inbounds T(0.5) * ndof * eq.kB * n[(i - 1) % L + 1]) : zero(T)), Val(L * L)))
+    # (the loops over the species pairs unrolled, in the same order: with run-time `s`, `r` the masses and the constants
+    # of the equation, kernel arguments, were indexed at run time, which copies all arguments to local memory on a GPU)
+    return _unrolled_fold((A, B), Val(L * L)) do (A, B), i
+        @inline
+        s, r = (i - 1) ÷ L + 1, (i - 1) % L + 1
+        s == r && return (A, B)
+        @inbounds begin
+            ms, mr = eq.masses[s], eq.masses[r]
+            d = eq.lambda[s, r] * n[s] * n[r] * ms * mr / (ms + mr)
+            c = ndof * eq.kB * eq.lambda[s, r] * n[s] * n[r] * ms * mr / (ms + mr)^2
+            A = setindex(A, A[s, s] + μ * d, s, s)
+            A = setindex(A, A[s, r] - μ * d, s, r)
+            B = setindex(B, B[s, s] + μ * c, s, s)
+            B = setindex(B, B[s, r] - μ * c, s, r)
+        end
+        (A, B)
     end
-    return A, B
 end
 
 # Right-hand side of the temperature equation of species s: its thermal energy before the stage, the kinetic energy
@@ -91,16 +97,16 @@ end
     @inbounds begin
         Us = _row(Un, s)
         Es = T(0.5) * ndof * n[s] * eq.kB * Tt[s] + T(0.5) * ρ[s] * (sum(abs2, _row(U, s)) - sum(abs2, Us))
-        ex = zero(T)
-        for r in 1:L
-            r == s && continue
-            ms, mr = eq.masses[s], eq.masses[r]
+        ex = _unrolled_fold(zero(T), Val(L)) do ex, r                   # (unrolled, see `_mixture_systems`)
+            @inline
+            r == s && return ex
+            ms, mr = @inbounds eq.masses[s], eq.masses[r]
             a   = mr / (ms + mr)
             γ   = ms * a^2 / ndof
             Ur  = _row(Un, r)
             Usr = (one(T) - a) * Us + a * Ur
-            ex += eq.lambda[s, r] * n[r] * (T(0.5) * ρ[s] * (sum(abs2, Us) - sum(abs2, Usr)) -
-                                             T(0.5) * ndof * n[s] * γ * sum(abs2, Us - Ur))
+            @inbounds ex + eq.lambda[s, r] * n[r] * (T(0.5) * ρ[s] * (sum(abs2, Us) - sum(abs2, Usr)) -
+                                                      T(0.5) * ndof * n[s] * γ * sum(abs2, Us - Ur))
         end
         return Es - μ * ex
     end
@@ -116,10 +122,10 @@ end
     ρ    = eq.masses .* n
     ndof = T(D) + eq.K
     A, B = _mixture_systems(eq, μ, n, ρ, ndof)
-    cols = ntuple(d -> _spd_solve(A, SVector{L, T}(ntuple(s -> (@inbounds ρ[s] * U[s, d]), Val(L)))), Val(D))
-    all(c -> c[2], cols) || return U, Tt, false
-    Un = SMatrix{L, D, T}(ntuple(i -> (@inbounds cols[(i - 1) ÷ L + 1][1][(i - 1) % L + 1]), Val(L * D)))
-    E  = SVector{L, T}(ntuple(s -> _thermal_rhs(eq, s, μ, n, ρ, ndof, U, Un, Tt), Val(L)))
+    cols = ntuple(@inline(d -> _spd_solve(A, SVector{L, T}(ntuple(@inline(s -> (@inbounds ρ[s] * U[s, d])), Val(L))))), Val(D))
+    all(@inline(c -> c[2]), cols) || return U, Tt, false
+    Un = SMatrix{L, D, T}(ntuple(@inline(i -> (@inbounds cols[(i - 1) ÷ L + 1][1][(i - 1) % L + 1])), Val(L * D)))
+    E  = SVector{L, T}(ntuple(@inline(s -> _thermal_rhs(eq, s, μ, n, ρ, ndof, U, Un, Tt)), Val(L)))
     Tn, spd = _spd_solve(B, E)
     return Un, Tn, spd
 end
@@ -134,6 +140,7 @@ end
     U, Tn, spd = _relaxed_moments(eq, Δ, n, Ut, Tt)
     spd || return f
     parts = map(eq.species, blocks, _indices(eq)) do sp, b, s
+        @inline
         num  = b
         den  = one(T)
         good = true
@@ -162,6 +169,7 @@ const _MixtureCollision = Union{MixtureRelaxation, ExplicitMixtureRelaxation}
     n, U, Tt, ok = _species_state(eq, blocks)
     ok || return zero(f)
     parts = map(eq.species, blocks, _indices(eq)) do sp, b, s
+        @inline
         acc  = zero(b)
         good = true
         for r in 1:L

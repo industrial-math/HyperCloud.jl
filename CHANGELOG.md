@@ -4,6 +4,26 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+Needs the HyperCloudCore release with its pull requests #81 and #82.
+
+### Changed
+
+- GPU: `BGKEquation` gives its velocity grid to the kernels as device arrays (HyperCloudCore's `kernel_tables`), and
+  the closures of the kernel paths are inlined: the block kernels of BGK and mixture runs no longer keep a copy of
+  their arguments in local memory. With HyperCloudCore's dedicated wall kernels the conservative walls of a He–Ar lid
+  cavity cost 1.32× the ordinary ones per step on a V100 instead of 2.4×. Block runs change at round-off
+  (≤ 5e-14); hashes are unchanged. (#78, #79)
+
+- Adapt.jl is a direct dependency (`Adapt = "4"`): HyperCloud defines `adapt_structure` methods for the kernel
+  forms of its equations. It was loaded through HyperCloudCore already; nothing new is installed. (#79)
+
+### Fixed
+
+- A one-species `:bgk_mixture` with conservative walls in the standard pipeline threw a `MethodError` (an ambiguity
+  in `wall_scale`). (#79)
+
+## [0.9.0] - 2026-12-08
+
 A breaking release that needs the matching breaking HyperCloudCore release. Results, data hashes and stored metadata of
 existing configurations are unchanged (bitwise, except block runs at round-off ≤ 5e-14 and standard runs with fitted
 walls at ≤ 2e-14); see *Migration* at the end of this section.
@@ -321,7 +341,8 @@ walls at ≤ 2e-14); see *Migration* at the end of this section.
 
 - First registered release of the physics and workflow layer split off HyperCloudCore: linear advection, Burgers and Euler equations, kinetic relaxation source terms, initial conditions, `build_equation` and the reference solutions, the runners `run_direct_simulation` and `run_kinetic_simulation`, the `@sim`/`@plot`/`@backup` macros and the built-in examples. Requires HyperCloudCore 0.5.1 and PDEStudioCore 0.3.
 
-[Unreleased]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.8...HEAD
+[Unreleased]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.8...v0.9.0
 [0.8.8]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.5...v0.8.6

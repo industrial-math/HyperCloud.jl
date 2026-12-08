@@ -30,6 +30,8 @@ function BGKBlocks(eq::BGKEquation{D, M, T}, ::Val{W}) where {D, M, T, W}
 end
 
 HyperCloudCore.num_blocks(::BGKBlocks{D, W, T, NB}) where {D, W, T, NB} = NB
+# (the kernel form, `kernel_tables`: the equation's, with its grid on the stepper's storage)
+Adapt.adapt_structure(to, bk::BGKBlocks{D, W, T, NB}) where {D, W, T, NB} = (eq = Adapt.adapt(to, bk.eq); BGKBlocks{D, W, T, NB, typeof(eq)}(eq))
 num_velocities(bk::BGKBlocks) = num_velocities(bk.eq)
 
 # The velocities of the components of block `b` along axis `d` (node-table lookups with a run-time offset)
@@ -69,19 +71,18 @@ the `f` value of its velocity lies in. The sum over the blocks agrees with `mome
 
 # The contribution of the components `off + 1 … off + W` of a species' state (one block, `U`) to its number moments
 @inline function _species_block_moments(sp::BGKEquation{D, Ms, T, NV1, NV}, U::State{W, T}, off::Int) where {D, Ms, T, NV1, NV, W}
-    m = zero(SVector{D + 2, T})
-    @inbounds for j in 1:W
+    return _unrolled_fold(zero(SVector{D + 2, T}), Val(W)) do m, j
+        @inline
         k = off + j
-        if k <= NV                                   # an f value: mass, momentum, kinetic energy
+        @inbounds if k <= NV                         # an f value: mass, momentum, kinetic energy
             v, w = velocity_node(sp, k)
             fk = U[j]
-            m += w * SVector{D + 2, T}(fk, (fk * v)..., T(0.5) * sum(abs2, v) * fk)
+            m + w * SVector{D + 2, T}(fk, (fk * v)..., T(0.5) * sum(abs2, v) * fk)
         else                                         # an h value of the Chu reduction: internal energy
             _, w = velocity_node(sp, k - NV)
-            m += w * SVector{D + 2, T}(ntuple(i -> i == D + 2 ? U[j] : zero(T), Val(D + 2)))
+            m + w * SVector{D + 2, T}(ntuple(@inline(i -> i == D + 2 ? U[j] : zero(T)), Val(D + 2)))
         end
     end
-    return m
 end
 
 # The Lagrangian movers of the block pipeline move the particle with the mean velocity of the moments, and the PAD of

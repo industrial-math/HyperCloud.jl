@@ -4,6 +4,7 @@ version = "0.9.0"
 authors = ["Pascal Jung <dev@blackslash.win>"]
 
 [deps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 HyperCloudCore = "61b85536-db47-4754-9d50-4ccb1001a5ed"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
@@ -16,6 +17,7 @@ Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [compat]
+Adapt = "4"
 Dates = "1"
 HyperCloudCore = "0.10"
 JLD2 = "0.6, 1"

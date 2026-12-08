@@ -63,6 +63,12 @@ end
 
 _dmt(::BGKEquation{D, M, T}) where {D, M, T} = (D, M, T)
 
+# The kernel form (`kernel_tables`) and the other `Adapt` targets: those of the species
+function Adapt.adapt_structure(to, mix::BGKMixture{D, M, T, L, S, LL}) where {D, M, T, L, S, LL}
+    species = map(@inline(sp -> Adapt.adapt(to, sp)), mix.species)
+    return BGKMixture{D, M, T, L, typeof(species), LL}(species, mix.masses, mix.lambda, mix.epsilon, mix.kappa, mix.kB, mix.K, mix.max_speed)
+end
+
 function BGKMixture(species::Tuple{Vararg{BGKEquation}}, masses, lambda; epsilon::Real = 1, kappa::Real = epsilon,
                     kB::Real = 1)
     L = length(species)
@@ -133,7 +139,7 @@ end
 # species have different grids.
 @inline _indices(::BGKMixture{D, M, T, L}) where {D, M, T, L} = ntuple(identity, Val(L))
 
-@inline _component_speeds(eq::BGKMixture, ::Val{d}) where {d} = _cat(map(s -> _component_speeds(s, Val(d)), eq.species))
+@inline _component_speeds(eq::BGKMixture, ::Val{d}) where {d} = _cat(map(@inline(s -> _component_speeds(s, Val(d))), eq.species))
 
 # --- moments -------------------------------------------------------------------------------------------------
 """
@@ -143,7 +149,7 @@ Number moments `(n_s, n_s u_s…, e_s)` of every species (the `moments` of its [
 of `f`).
 """
 @inline species_moments(eq::BGKMixture{D, M, T}, f::State{M, T}) where {D, M, T} =
-    map((s, b) -> moments(s, b), eq.species, _blocks(eq, f))
+    map(@inline((s, b) -> moments(s, b)), eq.species, _blocks(eq, f))
 
 """
     moments(eq::BGKMixture, f::State) -> SVector{L (D + 2)}
@@ -170,7 +176,7 @@ of the mixture (`U` is the mass-averaged velocity, `E` the total energy with the
 end
 @inline function _mixture_velocity(eq::BGKMixture{D, M, T}, sm::Tuple) where {D, M, T}
     mm = _mass_weighted(eq, sm)
-    return Space{D, T}(ntuple(d -> (@inbounds mm[1 + d]), Val(D))) / mm[1]
+    return Space{D, T}(ntuple(@inline(d -> (@inbounds mm[1 + d])), Val(D))) / mm[1]
 end
 
 """
@@ -182,8 +188,9 @@ macroscopic state of [`moments`](@ref).
 @inline function species_primitives(eq::BGKMixture{D, M, T, L}, U::SVector{P, T}) where {D, M, T, L, P}
     P == L * (D + 2) || throw(ArgumentError("species_primitives: a state of length $(L * (D + 2)) expected, got $P"))
     return map(eq.species, Tuple(eq.masses), _indices(eq)) do sp, m, s
+        @inline
         off = (s - 1) * (D + 2)
-        Us  = SVector{D + 2, T}(ntuple(i -> (@inbounds U[off + i]), Val(D + 2)))
+        Us  = SVector{D + 2, T}(ntuple(@inline(i -> (@inbounds U[off + i])), Val(D + 2)))
         n, u, θ = _primitives(sp, Us)
         (n, u, m * θ / eq.kB)
     end
@@ -221,7 +228,7 @@ end
 
 "Admissible mixture state (MOOD PAD): every species finite with positive density and temperature."
 @inline is_admissible(eq::BGKMixture{D, M, T}, U::State{M, T}) where {D, M, T} =
-    all(map((s, b) -> is_admissible(s, b), eq.species, _blocks(eq, U)))
+    all(map(@inline((s, b) -> is_admissible(s, b)), eq.species, _blocks(eq, U)))
 
 # The mass-averaged mixture velocity: a Lagrangian cloud follows the mixture
 @inline fluid_velocity(eq::BGKMixture{D, M, T}, U::State{M, T}) where {D, M, T} = _mixture_velocity(eq, species_moments(eq, U))

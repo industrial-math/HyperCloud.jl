@@ -51,12 +51,11 @@ end
 
 # The number density carried by the components `off + 1 … off + W` of a species' state
 @inline function _block_mass(sp::BGKEquation{D, M, T, NV1, NV}, U::State{W, T}, off::Int) where {D, M, T, NV1, NV, W}
-    n = zero(T)
-    @inbounds for j in 1:W
+    return _unrolled_fold(zero(T), Val(W)) do n, j
+        @inline
         k = off + j
-        k <= NV && (n += velocity_node(sp, k)[2] * U[j])
+        k <= NV ? n + velocity_node(sp, k)[2] * (@inbounds U[j]) : n
     end
-    return n
 end
 # The parameters of the Maxwellian of unit density of a species of the wall at the pairs of a particle: at the velocity
 # `wv` of the wall's piece there (with the wall's sliding velocity) and at the thermal speed `θ`
@@ -112,31 +111,19 @@ end
     return DiffuseLocal{1, D + 2, T}(SVector{1}(α), ok)
 end
 @inline HyperCloudCore.wall_emission(face::DiffuseFace{1}, w::BlockOf{D, W, T, <:BGKBlocks}, loc) where {D, W, T} =
-    _emits(loc) ? _block_maxwellian(w.eq.eq, _emission_alpha(face, loc, 1), (w.b - 1) * W, w.speeds, Val(W)) : zero(State{W, T})
-# The Maxwellian of a block from the velocities of its components: the block's row of the stepper's table of transport speeds
-# where the block equation carries it (in the kernels of the flux pass and of the wall faces, `BlockOf(eq, b, speeds)`), the
-# species' nodes otherwise. The same numbers (`equilibrium_component` with the node's velocity, which is the table's entry);
-# a node looked up at a run-time index made a device kernel copy its whole argument tuple, the equation with it, to local
-# memory (3.9 kB per work-item of the wall-pair and emission kernels of the He–Ar lid cavity).
-@inline _block_maxwellian(sp::BGKEquation, α, off::Int, ::Nothing, ::Val{W}) where {W} = _maxwellian_block(sp, α, off, Val(W))
-@inline function _block_maxwellian(sp::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, off::Int, a::SVector{D}, ::Val{W}) where {D, M, T, NV1, NV, P, W}
-    return State{W, T}(ntuple(@inline(j -> _equilibrium_at(sp, α, off + j, Space{D, T}(ntuple(@inline(d -> (@inbounds a[d][j])), Val(D))))), Val(W)))
-end
-# (`equilibrium_component` / `_equilibrium_value` with the velocity `v` of component `k` given)
-@inline function _equilibrium_at(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, k::Int, v::Space{D, T}) where {D, M, T, NV1, NV, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    G  = exp(dot(α, SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))) + c * log(T(2π) * θh))
-    return k > NV ? c * θh * G : G
-end
+    _emits(loc) ? _maxwellian_block(w.eq.eq, _emission_alpha(face, loc, 1), (w.b - 1) * W, Val(W)) : zero(State{W, T})
 @inline HyperCloudCore.wall_mass(w::BlockOf{D, W, T, <:BGKBlocks}, U::State{W, T}) where {D, W, T} = _block_mass(w.eq.eq, U, (w.b - 1) * W)
 
 # --- the gas mixture: every species with its own Maxwellian and its own density ---------------------------------------
 HyperCloudCore.wall_species(::BGKMixture{D, M, T, L}) where {D, M, T, L} = L
 @inline HyperCloudCore.wall_mass(eq::BGKMixture{D, M, T}, f::State{M, T}) where {D, M, T} =
-    _cat(map((s, b) -> HyperCloudCore.wall_mass(s, b), eq.species, _blocks(eq, f)))
+    _cat(map(@inline((s, b) -> HyperCloudCore.wall_mass(s, b)), eq.species, _blocks(eq, f)))
 @inline HyperCloudCore.wall_scale(eq::BGKMixture{D, M, T, L}, f::State{M, T}, s::SVector{L}) where {D, M, T, L} =
-    _cat(map((b, x) -> x * b, _blocks(eq, f), Tuple(s)))
+    _cat(map(@inline((b, x) -> x * b), _blocks(eq, f), Tuple(s)))
+# (one species: the method above and HyperCloudCore's default for one conserved quantity, `wall_scale(eq, U, s::SVector{1})`,
+# were ambiguous, a MethodError of a standard run of a one-species mixture with conservative walls; the same numbers)
+@inline HyperCloudCore.wall_scale(eq::BGKMixture{D, M, T, 1}, f::State{M, T}, s::SVector{1}) where {D, M, T} =
+    _cat(map(@inline((b, x) -> x * b), _blocks(eq, f), Tuple(s)))
 function HyperCloudCore.wall_face(wd::DiffuseWall, eq::BGKMixture{D, M, T, L}) where {D, M, T, L}
     _check_conservative(wd)
     α = SVector{L}(map((sp, m) -> _wall_maxwellian(_species_wall(wd, eq, m), sp), eq.species, Tuple(eq.masses)))
@@ -146,7 +133,7 @@ end
 # The wall's Maxwellians of the species for the pairs of a particle with the species moments `sm`
 @inline function _mixture_local(face::DiffuseFace{L}, mix::BGKMixture{D, M, T, L}, sm, x) where {L, D, M, T}
     Tw = isnan(face.temperature) ? _mixture_temperature(mix, sm) : face.temperature
-    parts = map((sp, k) -> _species_local(sp, face, k * Tw, x), mix.species, Tuple(face.kbm))
+    parts = map(@inline((sp, k) -> _species_local(sp, face, k * Tw, x)), mix.species, Tuple(face.kbm))
     return DiffuseLocal{L, D + 2, T}(SVector{L}(map(first, parts)), all(map(last, parts)))
 end
 @inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, Ui::State{M, T}, x) where {L, D, M, T} =
@@ -154,14 +141,12 @@ end
 @inline function HyperCloudCore.wall_emission(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, loc) where {L, D, M, T}
     _emits(loc) || return zero(State{M, T})
     return _cat(map(eq.species, _blocks(eq, zero(State{M, T})), ntuple(identity, Val(L))) do sp, b, s
+        @inline
         _maxwellian_block(sp, _emission_alpha(face, loc, s), 0, Val(length(b)))
     end)
 end
 
 # --- the mixture on blocks ---------------------------------------------------------------------------------------------
-# (`@inline` closures: a closure the compiler does not inline is a call that takes the kernel's arguments by reference,
-# and a device kernel then copies all of them to local memory: 3.8 kB per work-item of the wall kernels of the He–Ar lid
-# cavity)
 # (`wall_species` and `wall_face` are those of the mixture, through `parent_equation`)
 @inline HyperCloudCore.wall_block_species(mb::MixtureBlocks, b::Int) = species_of_block(mb, b)[1]
 @inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, mb::MixtureBlocks{D, W, T, NB, L}, Y, N::Int, nb::Int, p::Int, x) where {L, D, W, T, NB} =
@@ -171,7 +156,7 @@ end
     mb = w.eq
     s, bl = species_of_block(mb, w.b)
     α = _emission_alpha(face, loc, s)
-    return _select(@inline(sp -> _block_maxwellian(sp, α, (bl - 1) * W, w.speeds, Val(W))), mb.mix.species, s)
+    return _select(@inline(sp -> _maxwellian_block(sp, α, (bl - 1) * W, Val(W))), mb.mix.species, s)
 end
 @inline function HyperCloudCore.wall_mass(w::BlockOf{D, W, T, <:MixtureBlocks}, U::State{W, T}) where {D, W, T}
     mb = w.eq

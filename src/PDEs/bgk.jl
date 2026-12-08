@@ -153,9 +153,12 @@ The transport is linear and diagonal (velocity `k` moves with `v_k`): the flux i
 Rusanov and Upwind fluxes reduce to exact upwinding per velocity (dissipation `|v_{k,d}|` instead of the
 largest speed for every component), and `max_eigenvalue` is the largest node speed. The equation object
 is a small bits type (nodes, weights, center, `K`, `γ`, the relaxation model); node indices are resolved
-at compile time, so there are no per-velocity arrays in the kernels.
+at compile time. The kernels of a block stepper get the equation with its velocity grid as arrays on the stepper's
+storage (HyperCloudCore's `kernel_tables`: the velocity and weight of every node, read with the run-time index of a
+block's component; a run-time index into the `SVector`s of the equation, an argument of the kernel, copied all
+arguments of a GPU kernel to local memory); the values are the same.
 """
-struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel} <: DiscreteVelocityEquation{D, M, T}
+struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel, G} <: DiscreteVelocityEquation{D, M, T}
     nodes::SVector{NV1, T}
     weights::SVector{NV1, T}
     center::SVector{D, T}
@@ -163,6 +166,7 @@ struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel} <: DiscreteVeloci
     K::T
     gamma::T
     relaxation::R
+    grid::G           # `nothing`, or (kernel form) the grid as arrays: `nodes[k] = (v_k..., w_k)` for k ≤ NV, `axis` the 1-D nodes
 end
 
 function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T}, gamma::Real,
@@ -178,8 +182,22 @@ function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T},
     smax = SVector{D, T}(ntuple(d -> maximum(abs, c[d] .+ nodes), Val(D)))
     rel = _convert_relaxation(T, relaxation)
     _check_relaxation(rel)
-    return BGKEquation{D, M, T, NV1, NV, typeof(rel)}(nodes, weights, c, smax, T(K), T((D + K + 2) / (D + K)), rel)
+    return BGKEquation{D, M, T, NV1, NV, typeof(rel), Nothing}(nodes, weights, c, smax, T(K), T((D + K + 2) / (D + K)), rel, nothing)
 end
+
+# The equation with the grid `g` (`nothing`: the equation of the host)
+_with_grid(eq::BGKEquation{D, M, T, NV1, NV, R}, g) where {D, M, T, NV1, NV, R} =
+    BGKEquation{D, M, T, NV1, NV, R, typeof(g)}(eq.nodes, eq.weights, eq.center, eq.max_speed, eq.K, eq.gamma, eq.relaxation, g)
+
+# The kernel form for a stepper with arrays of type `AT` (HyperCloudCore's `kernel_tables`): the velocity and the weight
+# of every node, `(v..., w)` as `velocity_node` gives them, and the 1-D nodes, as arrays of type `AT`. Every other `Adapt`
+# target moves the arrays it holds (a kernel view, a device copy).
+function Adapt.adapt_structure(::KernelTables{AT}, eq::BGKEquation{D, M, T, NV1, NV}) where {AT, D, M, T, NV1, NV}
+    host = _with_grid(eq, nothing)
+    rows = [SVector{D + 1, T}(velocity_node(host, k)[1]..., velocity_node(host, k)[2]) for k in 1:NV]
+    return _with_grid(eq, (nodes = Adapt.adapt(AT, rows), axis = Adapt.adapt(AT, collect(eq.nodes))))
+end
+Adapt.adapt_structure(to, eq::BGKEquation) = _with_grid(eq, Adapt.adapt(to, eq.grid))
 
 """
     num_velocities(eq::BGKEquation) -> Int
@@ -193,6 +211,20 @@ _is_collisionless(eq::BGKEquation) = _is_collisionless(eq.relaxation)
 
 @inline _has_h(::BGKEquation{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
 
+# What the Newton solve of the conservative Maxwellian reads of the kernel form of an equation: `K` and the grid's arrays.
+# `equilibrium_parameters` is a call the GPU compiler keeps (it is large, and inlined into a kernel that calls it several
+# times it costs registers there), and a call that gets the equation gets a pointer into the kernel arguments, which then
+# are all copied to local memory; this small value is built in the kernel instead. The host form solves on the equation.
+struct _GridView{D, M, T, NV1, NV, G}
+    K::T
+    grid::G
+end
+const _NewtonEq{D, M, T, NV1, NV} = Union{BGKEquation{D, M, T, NV1, NV}, _GridView{D, M, T, NV1, NV}}
+@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, Nothing}) where {D, M, T, NV1, NV, R} = eq
+@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, G}) where {D, M, T, NV1, NV, R, G} = _GridView{D, M, T, NV1, NV, G}(eq.K, eq.grid)
+@inline _has_h(::_GridView{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
+@inline velocity_node(g::_GridView, k::Int) = _velocity_node(g.grid, g, k)
+
 # 1-D node index along `d` of state component `k` (the `h` components share the nodes of `f`), the first
 # axis running fastest.
 _node_index(NV1::Int, NV::Int, k::Int, d::Int) = ((k - 1) % NV) ÷ NV1^(d - 1) % NV1 + 1
@@ -205,7 +237,29 @@ _node_index(NV1::Int, NV::Int, k::Int, d::Int) = ((k - 1) % NV) ÷ NV1^(d - 1) %
 end
 @inline _node_index(eq::BGKEquation, k::Int, d::Int) = @inbounds _node_table(eq)[k][d]
 
-@inline _velocity_component(eq::BGKEquation, k::Int, d::Int) = @inbounds eq.center[d] + eq.nodes[_node_index(eq, k, d)]
+# `op(…op(op(init, 1), 2)…, N)`: the loop `for j in 1:N; acc = op(acc, j); end` unrolled, in the same order (the same
+# round-off). For the loops over the components of a block (`N = W`) in kernel code: in a loop `U[j]` is a run-time index
+# into a static vector, which puts the vector into local memory on a GPU; unrolled, every index is a constant.
+@generated function _unrolled_fold(op::F, init, ::Val{N}) where {F, N}
+    ex = :init
+    for j in 1:N
+        ex = :(op($ex, $j))
+    end
+    return Expr(:block, Expr(:meta, :inline), ex)
+end
+
+@inline _velocity_component(eq::BGKEquation, k::Int, d::Int) = _velocity_component(eq.grid, eq, k, d)
+@inline _velocity_component(::Nothing, eq::BGKEquation, k::Int, d::Int) = @inbounds eq.center[d] + eq.nodes[_node_index(eq, k, d)]
+@inline _velocity_component(g, eq::BGKEquation, k::Int, d::Int) = @inbounds g.nodes[_grid_row(eq, k)][d]
+# The row of the grid of component `k` (the `h` components share the nodes of `f`)
+@inline _grid_row(::_NewtonEq{D, M, T, NV1, NV}, k::Int) where {D, M, T, NV1, NV} = k > NV ? k - NV : k
+# The 1-D nodes (sorted) as the kernels read them with a run-time index
+@inline _grid_axis(eq::BGKEquation) = _grid_axis(eq.grid, eq)
+@inline _grid_axis(::Nothing, eq::BGKEquation) = eq.nodes
+@inline _grid_axis(g, eq::BGKEquation) = g.axis
+# Entry `i` of a short static vector (the axes) for a run-time `i`, as a chain of selects: a run-time index into a vector of
+# the equation would copy the kernel's arguments to local memory on a GPU
+@inline _entry(v::SVector{N}, i::Int) where {N} = _unrolled_fold(@inline((x, j) -> ifelse(i == j, (@inbounds v[j]), x)), (@inbounds v[1]), Val(N))
 
 """
     velocity_node(eq::BGKEquation, k::Int) -> (v::Space{D, T}, w::T)
@@ -213,10 +267,15 @@ end
 Velocity and quadrature weight of state component `k` (components `NV + 1 … 2 NV` of `h` share the
 nodes of `f`).
 """
-@inline function velocity_node(eq::BGKEquation{D, M, T}, k::Int) where {D, M, T}
-    v = Space{D, T}(ntuple(d -> _velocity_component(eq, k, d), Val(D)))
-    w = prod(ntuple(d -> (@inbounds eq.weights[_node_index(eq, k, d)]), Val(D)))
+@inline velocity_node(eq::BGKEquation, k::Int) = _velocity_node(eq.grid, eq, k)
+@inline function _velocity_node(::Nothing, eq::BGKEquation{D, M, T}, k::Int) where {D, M, T}
+    v = Space{D, T}(ntuple(@inline(d -> _velocity_component(eq, k, d)), Val(D)))
+    w = prod(ntuple(@inline(d -> (@inbounds eq.weights[_node_index(eq, k, d)])), Val(D)))
     return v, w
+end
+@inline function _velocity_node(g, eq::_NewtonEq{D, M, T}, k::Int) where {D, M, T}
+    e = @inbounds g.nodes[_grid_row(eq, k)]
+    return Space{D, T}(ntuple(@inline(d -> (@inbounds e[d])), Val(D))), (@inbounds e[D + 1])
 end
 
 # Velocities of all state components along axis `d`, unrolled with literal node indices.
@@ -248,9 +307,9 @@ grid (`E` includes the energy `Σ w_k h_k` of the unresolved degrees of freedom)
 end
 
 # Density, velocity and temperature θ = p / ρ of a macroscopic state.
-@inline function _primitives(eq::BGKEquation{D, M, T}, U::SVector{P, T}) where {D, M, T, P}
+@inline function _primitives(eq::_NewtonEq{D, M, T}, U::SVector{P, T}) where {D, M, T, P}
     ρ = U[1]
-    u = Space{D, T}(ntuple(d -> U[1 + d], Val(D))) / ρ
+    u = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
     θ = T(2) * (U[P] - T(0.5) * ρ * sum(abs2, u)) / ((T(D) + eq.K) * ρ)
     return ρ, u, θ
 end
@@ -264,7 +323,7 @@ end
 # ψ_k = (1, v_k, |v_k|²/2) and θ̂ = -1/α_E. Its moments are the gradient of the convex dual potential
 # Φ(α) = Σ_k w_k exp(α·ψ_k) (2π θ̂)^(K/2), so the Newton matrix (the Hessian of Φ) is symmetric positive
 # definite. Returns the moments m(α), the Hessian J(α) and the moment scale.
-@inline function _equilibrium_system(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
+@inline function _equilibrium_system(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
     θh = -one(T) / α[P]
     c  = T(0.5) * eq.K
     lognorm = c * log(T(2π) * θh)
@@ -280,7 +339,7 @@ end
         S2 += G * (ψ * ψ')
     end
     _has_h(eq) || return S1, S2
-    eP = SVector{P, T}(ntuple(i -> i == P ? one(T) : zero(T), Val(P)))
+    eP = SVector{P, T}(ntuple(@inline(i -> i == P ? one(T) : zero(T)), Val(P)))
     m  = S1 + (c * θh * S0) * eP
     J  = S2 + (c * θh) * (S1 * eP' + eP * S1') + ((c^2 + c) * θh^2 * S0) * (eP * eP')
     return m, J
@@ -360,7 +419,8 @@ end
 The exponential parameters `α` of the conservative discrete Maxwellian `f_k = exp(α·ψ_k)` of
 [`equilibrium`](@ref) (the Newton iteration without building the state), `ok` as there.
 """
-function equilibrium_parameters(eq::BGKEquation{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P}
+@inline equilibrium_parameters(eq::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(eq), U)
+function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P}
     ρ, u, θ = _primitives(eq, U)
     (isfinite(ρ) && isfinite(θ) && all(isfinite, u) && ρ > zero(T) && θ > zero(T)) || return zero(SVector{P, T}), false
 
@@ -425,7 +485,7 @@ end
 # ρ, ρ(|u| + √θ) and E as in `equilibrium`: above `√ε` the velocity grid cannot represent `U` (the initial conditions warn)
 @inline function _representation_error(eq::BGKEquation{D, M, T}, U::SVector{P, T}, m::SVector{P, T}) where {D, M, T, P}
     ρ, u, θ = _primitives(eq, U)
-    scale = SVector{P, T}(ρ, ntuple(_ -> ρ * (sqrt(sum(abs2, u)) + sqrt(θ)), Val(D))..., U[P])
+    scale = SVector{P, T}(ρ, ntuple(@inline(_ -> ρ * (sqrt(sum(abs2, u)) + sqrt(θ))), Val(D))..., U[P])
     return _scaled_residual(m - U, scale)
 end
 
@@ -493,7 +553,7 @@ standard form.
     HyperCloudCore.entropy_density(euler_limit(eq), moments(eq, f))
 "`(div u, Σ_d |∂_d p| / p)` of the moments of the distribution `f` with the gradient `G` (see the method of `EulerEquation`)."
 @inline HyperCloudCore.shock_sensor(eq::BGKEquation{D, M, T}, f::State{M, T}, G) where {D, M, T} =
-    HyperCloudCore.shock_sensor(euler_limit(eq), moments(eq, f), ntuple(d -> moments(eq, @inbounds(G[d])), Val(D)))
+    HyperCloudCore.shock_sensor(euler_limit(eq), moments(eq, f), ntuple(@inline(d -> moments(eq, @inbounds(G[d]))), Val(D)))
 
 # The transport is linear and diagonal: HyperCloudCore's `transport_speeds` hook (the velocities of all components along
 # `d`). With it Core's `RusanovFlux` (and `UpwindFlux`, `AlignedRusanovFlux`) is the exact upwind flux of every velocity,
@@ -515,7 +575,7 @@ end
 # The largest relative node speed along `d` in a frame moving at `shift` (the bound of the standard and the block forms,
 # over all velocities): the nodes are sorted (`velocity_grid`), so it is at one of the outermost two
 @inline _max_relative_speed(eq::BGKEquation{D, M, T}, d::Int, shift::T) where {D, M, T} =
-    @inbounds max(abs(eq.center[d] + eq.nodes[1] - shift), abs(eq.center[d] + eq.nodes[end] - shift))
+    @inbounds max(abs(_entry(eq.center, d) + eq.nodes[1] - shift), abs(_entry(eq.center, d) + eq.nodes[end] - shift))
 
 # =========================================================================
 # ANALYTIC CLOSURE (collisionless limit)
