@@ -4,7 +4,71 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
-See the open pull requests; filled in at release.
+A breaking release that needs the matching breaking HyperCloudCore release. Results, data hashes and stored metadata of
+existing configurations are unchanged (bitwise, except block runs at round-off ≤ 5e-14 and standard runs with fitted
+walls at ≤ 2e-14); see *Migration* at the end of this section.
+
+### Breaking
+
+- `EquationRepresentation`, `Conservative` and the representation parameter of `EulerEquation` are removed
+  (`EulerEquation{D, M, T}`, `EulerEquation(Val(D), T, gamma)`); `:PDE_representation` stays accepted
+  (`:conservative` is ignored, anything else is an error naming the key), so stored hashes don't change. (#69)
+- The exported `BONITO_*` / `CONFIG_*` `Ref`s are replaced by `set_bonito_server!(; url, port, proxy)` and
+  `set_config_paths!(paths; root)`; `resolve_config_path`, `backup_config` and the helpers lose their unused module
+  argument. (#69)
+- `saveData!` and `equilibrium_block` are no longer exported; the `:Kinetic_save_relax` alias of `:save_relax` and the
+  7-argument diffuse `block_wall_reduce` are removed. (#69)
+- The block forms give their moments per block (`block_moments(eq, U, b)`, HyperCloudCore's hook); the range forms,
+  the partial-type methods and `solve_equation(devs, …; partial_type)` are gone (`reduce_partial = (U, b) -> …`).
+  (#70)
+- The equations implement only the shifted bound `max_eigenvalue(eq, U, d, shift)`. (#71)
+- Adapted to HyperCloudCore's `wave_speed`, `transport_speeds`, block builder and wall-face closure: HyperCloud's own
+  `RusanovFlux`/`UpwindFlux` methods, `block_data`, the 4-argument `block_flux` and the wall pair functions are gone,
+  and the hooks Core now derives are dropped (144 → about 100 methods on HyperCloudCore functions). (#64, #68)
+
+### Added
+
+- `run_simulation(params)`: one entry point that picks the physics from the parameters; `run_direct_simulation`,
+  `run_kinetic_simulation` and `run_bgk_simulation` are aliases, and `:sim_func_name => :run_simulation` works.
+  (#72)
+- A precompile workload (PrecompileTools, a new dependency): the first run of a session takes 2–4 s instead of
+  28–38 s for linear advection, BGK and block BGK, 15 s instead of 35 s for a 2-D Euler run with MOOD;
+  precompilation takes about 55 s. (#72)
+- `prim2cons` (moved from HyperCloudCore). (#69)
+- Docs: Verification and Benchmarks pages, a Changelog page. (#67)
+
+### Changed
+
+- One run recipe for the five run paths (`_run(params, physics)`). (#63)
+- The first run of a session no longer pays ~190 s of compilation (an inference barrier in the runner). (#66)
+- BGK and mixtures share their moments, admissibility, Maxwellian blocks, wall flux balances, relaxation steps and
+  snapshot store; IC values of the wrong length are an `ArgumentError` naming the key. (#65)
+- `analytical_solution` of a mixture config warns and returns `nothing`. (#65)
+
+### Fixed
+
+- Runners, snapshot times, walls and input checks (A1 review of 0.8.7). (#61)
+
+### Removed
+
+- `NCRepresentation` and the `pre_solve_update!` import. (#62)
+
+### Migration
+
+| Old | New |
+|:--|:--|
+| `EulerEquation(Val(D), T, γ, Conservative())`, `Conservative`, `EquationRepresentation` | `EulerEquation(Val(D), T, γ)` |
+| `HyperCloudCore.prim2cons` | `HyperCloud.prim2cons` |
+| `HyperCloud.BONITO_LISTEN_URL[] = …` etc. | `set_bonito_server!(url = …, port = …, proxy = …)` |
+| `HyperCloud.CONFIG_SEARCH_PATHS[]`, `CONFIG_ROOT_OVERWRITE[]` | `set_config_paths!(paths; root)` |
+| `resolve_config_path(mod, name)`, `backup_config(mod, …)` | without the module |
+| `:Kinetic_save_relax` | `:save_relax` |
+| `saveData!`, `equilibrium_block` | internal (`HyperCloud.saveData!`, …) |
+| `block_moments(bk, Y, N, nb, p, blocks)` | `block_moments(bk, U, b)` per block (Core sums) |
+| `solve_equation(devs, …; reduce_partial, partial_type)` | `reduce_partial = (U, b) -> …` |
+| `max_eigenvalue(eq, U, d)` methods | `max_eigenvalue(eq, U, d, shift)` |
+| `ts.inner` | `ts.stages` |
+| `HyperCloudCore._extract_order` | `scheme_order` |
 
 ## [0.8.8] - 2026-12-06
 
