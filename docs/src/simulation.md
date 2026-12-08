@@ -22,25 +22,14 @@ The three runners follow the same steps, sharing one `context` dictionary (see
 6. **Apply the initial condition.**
 7. **Integrate** with [`solve_equation`](@ref) up to `tmax`, using either a fixed `dt` or a CFL
    number.
-8. **Package**: `solve_equation` returns the run as an `AbstractSimData` (a PDEStudioCore `LSimData`, see
-   [Return value](@ref)). It holds the snapshots and the statistics `Runtime` (wall-clock seconds), `k_step` (number
-   of steps), `final_particle_count` and `particle_count` per snapshot. A run with a free body (see [Free bodies](@ref)) also stores the body's state per snapshot
-   (`body_x`, `body_angle`, `body_force`, …) and its trajectory in the metadata (`bodies`). It also holds the per-particle fields of
-   `:snapshot_fields` (default volumes and consistency orders, one value per particle and snapshot). With a
-   [memory limit](@ref "Memory limit") the runner adds `reserved_particles` and `reserved_bytes`.
-   The dataset's `metadata` (PDEStudioCore ≥ 0.5: information about the run that is not data and is never
-   plotted) holds `:hypercloudcore` (the HyperCloudCore version), `:backend`, `:float_type`, `:steps`,
-   `:t_final` (the time reached), `:stopped_early` (`true` if the run stopped before `tmax`, e.g. after a
-   blow-up) and `:finite` (`false` if the last stored state is not finite: a blow-up the time step does not see,
-   with a fixed `dt` or constant wave speeds, is only detected at stored snapshots and can reach `tmax`). A
-   blown-up run is cached like any other, so check both flags before using it. The pipeline adds its
-   `:provenance` (PDEStudioCore, Julia and HyperCloud versions, host, threads, git commit, wall time).
-   `load_sim_data(params).metadata` returns all of it; PDEStudioCore's `sim_data_table()` lists the stored runs.
+8. **Package**: `solve_equation` returns the run as an `AbstractSimData` (a PDEStudioCore `LSimData`) with the
+   snapshots, the statistics (`Runtime`, `k_step`, particle counts, the per-particle snapshot fields, a free body's
+   state) and the run's metadata (versions, backend, steps, whether it stopped early or blew up); see
+   [Return value](@ref). The pipeline adds its `:provenance` (PDEStudioCore, Julia and HyperCloud versions, host,
+   threads, git commit, wall time). `load_sim_data(params).metadata` returns all of it; PDEStudioCore's
+   `sim_data_table()` lists the stored runs.
 
 The simulation precision is `params[:T]` (default `Float64`).
-
-The returned object holds one entry per snapshot: `sim.x[k]` are the positions, `sim.u[k]`
-the states and `sim.t[k]` the time of snapshot `k`.
 
 !!! warning "Errors are caught"
     All three runners catch every exception, log it with `@error` (including the backtrace), and
@@ -72,7 +61,7 @@ with_backend(() -> run_direct_simulation(params), ROCBackend())   # the same, sc
   active particles back. The returned `sim` therefore holds plain host arrays.
 - Particle adaptivity works; a step that actually inserts or merges particles copies the grid to the
   host and back.
-- All schemes, including `:WENO`, and all grid movers run on the device (since HyperCloudCore 0.6.1).
+- All schemes, including `:WENO`, and all grid movers run on the device.
   What still runs on the host is listed under
   [Not yet on the device](@extref HyperCloudCore Not-yet-on-the-device).
 - Custom equations, boundary conditions and source terms run inside the time step and must

@@ -26,14 +26,16 @@ function bgk_block_runs(eq, W, state, tableau; N = 60, tend = 0.1, cfl = 0.3, pe
         pg_s.rhos[i] = f
     end
     sources_s = HC._is_collisionless(eq.relaxation) ? () : (explicit ? (ExplicitBGKRelaxation(eq),) : (BGKRelaxation(eq),))
-    ts_s = GeneralRKTimeStepper(eq, MUSCL(Float64, 1, M, 2, limiter, RusanovFlux()), MOOD(NoMOOD()), sources_s, tableau)
+    # (the steppers are built through an inference barrier: the schemes' types are not inferred here, and inferring the
+    # constructors with abstract schemes costs ~3 min of compilation; called, they compile for the concrete types)
+    ts_s = Base.inferencebarrier(GeneralRKTimeStepper)(eq, MUSCL(Float64, 1, M, 2, limiter, RusanovFlux()), MOOD(NoMOOD()), sources_s, tableau)
     # the block pipeline
     pg_b = bgk_block_grid(N, W; periodic = periodic)
     bs   = BlockState(bk, pg_b)
     set_block_states!((x, b) -> equilibrium_block(bk, state(x[1]), b), bs, pg_b)
     sources_b = HC._is_collisionless(eq.relaxation) ? () :
                 (explicit ? (BlockSourceTerm(ExplicitBGKBlockRelaxation(bk)),) : (BlockSourceTerm(BGKBlockRelaxation(bk)),))
-    ts_b = BlockTimeStepper(bk, MUSCL(Float64, 1, W, 2, limiter, RusanovFlux()), sources_b, tableau)
+    ts_b = Base.inferencebarrier(BlockTimeStepper)(bk, MUSCL(Float64, 1, W, 2, limiter, RusanovFlux()), sources_b, tableau)
     # the same initial data
     dev0 = maximum(maximum(abs.(block_view(bs, b)[i] - pg_s.rhos[i][((b - 1) * W + 1):(b * W)])) for b in 1:bs.nb, i in 1:pg_s.meta.N)
     dt = cfl * (1 / N) / eq.max_speed[1]
@@ -190,7 +192,7 @@ end
         p = merge(bgk_sod_params(120), Dict{Symbol, Any}(:PDE_block_width => 8))
         @test HC._block_scheme_conf(p)[:streamed] === true
         @test HC._block_scheme_conf(merge(p, Dict{Symbol, Any}(:Scheme_streamed => false)))[:streamed] === false
-        sim_d = run_bgk_simulation(p)
+        sim_d = run_once(p)                                              # (the block run of the next testset)
         sim_s = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:Scheme_streamed => true)))
         sim_b = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:Scheme_streamed => false)))
         @test sim_d !== nothing && sim_s !== nothing && sim_b !== nothing
@@ -204,7 +206,7 @@ end
     @testset "Configuration pipeline: :PDE_block_width runs the block form, the moments agree with the standard run" begin
         p = bgk_sod_params(120)                                            # ARS222, VK, τ = 1e-5, Dirichlet / outflow
         sim_s = run_bgk_simulation(p)
-        sim_b = run_bgk_simulation(merge(p, Dict{Symbol, Any}(:PDE_block_width => 8)))
+        sim_b = run_once(merge(p, Dict{Symbol, Any}(:PDE_block_width => 8)))
         @test sim_s !== nothing && sim_b !== nothing
         if sim_s !== nothing && sim_b !== nothing
             @test sim_b.x[end] == sim_s.x[end] && sim_b.t[end] == sim_s.t[end]
@@ -215,7 +217,7 @@ end
         # collisionless wave, RK3, forwarded by the kinetic runner
         pw = merge(bgk_wave_params(50), Dict{Symbol, Any}(:sim_func_name => :run_kinetic_simulation, :PDE_block_width => 4))
         sim_w = run_sim(pw)
-        sim_w0 = run_sim(bgk_wave_params(50))
+        sim_w0 = run_once(bgk_wave_params(50))                           # (the run of the collisionless convergence test)
         @test sim_w !== nothing && sim_w0 !== nothing
         sim_w !== nothing && sim_w0 !== nothing &&
             @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_w.u[end], sim_w0.u[end])) < 1e-12
@@ -395,7 +397,7 @@ end
         p = merge(bgk_sod_params(120), Dict{Symbol, Any}(:Limiter_name => :none, :Scheme_order => 3))
         for crit in ((:MOOD_criterion => :U1, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3), (:MOOD_criterion => :PAD, :MOOD_strategy => :EPD1))
             pm = merge(p, Dict{Symbol, Any}(crit...))
-            sim_s = run_bgk_simulation(pm)
+            sim_s = run_once(pm)
             sim_b = run_bgk_simulation(merge(pm, Dict{Symbol, Any}(:PDE_block_width => 8)))
             @test sim_s !== nothing && sim_b !== nothing
             if sim_s !== nothing && sim_b !== nothing
@@ -435,16 +437,15 @@ end
         end
         # K, the criterion for kinetic models: every component against itself and against the scale of the particle's
         # whole distribution (a reduction over all blocks), the collision increment of the candidate in its tolerance.
-        # The block form is the standard run at every width; the tube stays within its initial densities
+        # The block form is the standard run (W = 8: 4 blocks; another width was a compilation of its own, the reduction over
+        # the blocks is the same); the tube stays within its initial densities
         pk = merge(p, Dict{Symbol, Any}(:MOOD_criterion => :K, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-3, :MOOD_diagnostics => true,
                                         :snapshots => 2))
         err_k, sim_s = euler_l1(pk)
         @test sim_s !== nothing
         if sim_s !== nothing
-            for w in (4, 8)
-                sim_b = run_bgk_simulation(merge(pk, Dict{Symbol, Any}(:PDE_block_width => w)))
-                @test sim_b !== nothing && maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-8
-            end
+            sim_b = run_bgk_simulation(merge(pk, Dict{Symbol, Any}(:PDE_block_width => 8)))
+            @test sim_b !== nothing && maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sim_b.u[end], sim_s.u[end])) < 1e-8
             ρ0 = extrema(u -> u[1], sim_s.u[1])
             ρ  = extrema(u -> u[1], sim_s.u[end])
             @test ρ[2] < ρ0[2] + 1e-3 * (ρ0[2] - ρ0[1]) && ρ[1] > ρ0[1] - 1e-3 * (ρ0[2] - ρ0[1])
@@ -457,10 +458,11 @@ end
         end
         @test build_mood(Dict{Symbol, Any}(:criterion => :K, :strategy => :EPD2, :delta_relax => 1e-4),
                          Dict{Symbol, Any}(:T => Float64, :Grid => pg)).criterion isa HC.MOODk
-        # The comparison criteria that work per block: the check before the collision (:MOOD_before_implicit, here around
-        # the maximum principle: the criterion of Willems et al. at this order) and the range-relaxed maximum principle
-        # (:NAD); the block form is the standard run
-        for crit in ((:MOOD_criterion => :U1, :MOOD_delta_relax => 1e-3, :MOOD_before_implicit => true), (:MOOD_criterion => :NAD, :MOOD_delta0 => 1e-5))
+        # The check before the collision (:MOOD_before_implicit, here around the maximum principle: the criterion of Willems
+        # et al. at this order) works per block: the block form is the standard run. (The range-relaxed maximum principle,
+        # :NAD, has no kinetic hook: HyperCloudCore's unit_block.jl checks it on blocks against the standard run under a
+        # relaxation, sims_sod.jl through the runner.)
+        for crit in ((:MOOD_criterion => :U1, :MOOD_delta_relax => 1e-3, :MOOD_before_implicit => true),)
             pc = merge(p, Dict{Symbol, Any}(:MOOD_strategy => :EPD1, crit...))
             sim_s = run_bgk_simulation(pc)
             sim_b = run_bgk_simulation(merge(pc, Dict{Symbol, Any}(:PDE_block_width => 8)))
@@ -490,8 +492,8 @@ end
         # close to the standard run with the conservative Lagrangian frame
         pl = merge(bgk_sod_params(200), Dict{Symbol, Any}(:Grid_mover => :lagrangian, :Grid_volumes => :mls, :Grid_volumes_degree => 2,
                                                          :Grid_randomness_factor => (0.2,), :snapshots => 2))
-        sim_s = run_bgk_simulation(pl)
-        sim_b = run_bgk_simulation(merge(pl, Dict{Symbol, Any}(:PDE_block_width => 8)))
+        sim_s = run_once(pl)                                                       # (the run of sims_bgk.jl's Lagrangian Sod)
+        sim_b = run_once(merge(pl, Dict{Symbol, Any}(:PDE_block_width => 8)))       # (the reference of the adaptivity test)
         @test sim_s !== nothing && sim_b !== nothing
         if sim_s !== nothing && sim_b !== nothing
             @test sim_b.metadata[:finite] && !sim_b.metadata[:stopped_early]
@@ -510,10 +512,9 @@ end
     end
 
     @testset "Adaptivity on the block form: the Lagrangian Sod with particle management, every block managed alike" begin
-        pl = merge(bgk_sod_params(200), Dict{Symbol, Any}(:Grid_mover => :lagrangian, :Grid_volumes => :mls, :Grid_volumes_degree => 2,
-                                                         :Grid_randomness_factor => (0.2,), :snapshots => 2, :Adapt_enabled => true,
-                                                         :PDE_block_width => 8))
-        sim = run_bgk_simulation(pl)
+        pl0 = merge(bgk_sod_params(200), Dict{Symbol, Any}(:Grid_mover => :lagrangian, :Grid_volumes => :mls, :Grid_volumes_degree => 2,
+                                                          :Grid_randomness_factor => (0.2,), :snapshots => 2, :PDE_block_width => 8))
+        sim = run_bgk_simulation(merge(pl0, Dict{Symbol, Any}(:Adapt_enabled => true)))
         @test sim !== nothing
         if sim !== nothing
             @test sim.metadata[:finite] && !sim.metadata[:stopped_early]
@@ -523,7 +524,7 @@ end
             @test 0.3 * (1 / 200) < minimum(hs) && maximum(hs) < 2.2 * (1 / 200)                     # the spacing rules held
         end
         # without the adaptivity the Lagrangian cloud violates the spacing rules (compressed at the shock, stretched in the fan)
-        sim0 = run_bgk_simulation(merge(pl, Dict{Symbol, Any}(:Adapt_enabled => false)))
+        sim0 = run_once(pl0)                                                       # (the block run of the moving-grid test)
         @test sim0 !== nothing
         if sim0 !== nothing
             hs0 = diff(sort([x[1] for x in sim0.x[end]]))

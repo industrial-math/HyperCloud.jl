@@ -84,4 +84,4 @@ Every available key is listed in the [Configuration Reference](configuration.md)
 | `time_integration.jl` | The time loop [`solve_equation`](@ref) and snapshot storage. |
 | `Builder/reference.jl` | [`analytical_solution`](@ref) and the [`analytic_closure`](@ref) interface. |
 | `macros.jl` | [`@sim`](@ref), [`@plot`](@ref), [`@backup`](@ref). |
-| `Examples/` | Ready-to-run benchmarks: `euler_1d_sod`, `euler_1d_piston`, `burgers_kinetic`, `bgk_1d_sod`, `advection_2d`. |
+| `Examples/` | Ready-to-run examples: `euler_1d_sod`, `euler_1d_piston`, `burgers_kinetic`, `bgk_1d_sod`, `advection_2d`. |

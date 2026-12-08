@@ -64,7 +64,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
 
         # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
-        sim_data = _solve(run, stepper, pg, adaptivity, tmax, dt;
+        sim_data = Base.inferencebarrier(_solve)(run, stepper, pg, adaptivity, tmax, dt;
             is_cfl = is_cfl, snapshots = params[:snapshots],
             remove_ghosts = get(params, :remove_ghosts, true),
             show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
