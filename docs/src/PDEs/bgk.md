@@ -170,7 +170,7 @@ eq  = BGKEquation(Val(1), nodes, weights, 1.4, ConstantRelaxationTime(1e-3))    
 bk  = BGKBlocks(eq, Val(8))                                                    # blocks of 8 components
 pg  = ParticleGrid(geom, (dx,), weight, 8)
 bs  = BlockState(bk, pg)
-set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)          # the Maxwellian of the macroscopic IC
+set_initial_conditions!(bs, bk, pg, ic)                                        # the Maxwellian of the macroscopic IC
 ts  = BlockTimeStepper(bk, MUSCL(Float64, 1, 8, 2, VenkatakrishnanLimiter(:hard), RusanovFlux()),
                        (BlockSourceTerm(BGKBlockRelaxation(bk)),), IMEX_ARS222_Tableau(Float64))
 ts(bk, pg, bs, t, dt)
@@ -279,7 +279,6 @@ ExplicitBGKRelaxation
 equilibrium_parameters
 equilibrium_component
 BGKBlocks
-equilibrium_block
 block_moments
 BGKBlockRelaxation
 ExplicitBGKBlockRelaxation

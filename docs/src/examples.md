@@ -88,5 +88,5 @@ Transport of a Gaussian pulse along the diagonal.
 
 Copy one of the example functions, change the parameters, and run it with `@sim` or `@plot`.
 The [Configuration Reference](configuration.md) lists every key. Saving the function as
-`my_case.jl` in a folder listed in `CONFIG_SEARCH_PATHS` lets you call `@sim my_case` from any
+`my_case.jl` in a folder of the configuration search paths ([`set_config_paths!`](@ref)) lets you call `@sim my_case` from any
 session without including the file first.

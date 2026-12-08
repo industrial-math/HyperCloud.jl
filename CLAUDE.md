@@ -31,7 +31,7 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 
 | Path | Contents |
 |:-----|:---------|
-| `src/PDEs/` | Equations (`Conservative` form; `NCRepresentation` is only an extension point, no non-conservative form is implemented), `analytical_solution` |
+| `src/PDEs/` | Equations (conservative form), `prim2cons`, `analytical_solution` |
 | `src/ICs/` | Initial condition functors and `build_ic` |
 | `src/BoundaryConditions/` | Wall operators for HyperCloudCore's `MirrorBC`: `SlipWall` (Euler, BGK specular), `DiffuseWall` (BGK), `slip_wall`/`diffuse_wall` |
 | `src/SourceTerms/` | Kinetic relaxation source terms |
@@ -41,7 +41,7 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 | `src/checkpoint.jl` | Checkpoints for exact restarts (`set_checkpointing!`, `Checkpointing`, JLD2 files keyed by the run hash) |
 | `src/inbuilt_methods.jl` | `create_method`, master method dictionary |
 | `src/Examples/` | Exported example functions (`euler_1d_sod`, …) used by `@sim`/`@plot` |
-| `src/macros.jl` | `@sim`, `@plot`, `@backup`, Bonito/config path settings |
+| `src/macros.jl` | `@sim`, `@plot`, `@backup`, the settings `set_bonito_server!`, `set_config_paths!` |
 
 ## Configuration model
 
@@ -55,7 +55,7 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 - Extend by dispatch on `Val(name)`: e.g. a new IC is a functor plus
   `build_ic(::Val{:my_ic}, conf::Dict, ctx::Dict)`; equations the same way via
   `build_equation`. New equations implement the HyperCloudCore API (`flux`,
-  `max_eigenvalue`, `velocity`, `is_admissible`, `prim2cons`/`cons2prim`,
+  `max_eigenvalue`, `wave_speed`, `is_admissible`, `cons2prim`, and HyperCloud's `prim2cons`,
   `fluid_velocity` for Lagrangian movers) and should provide `analytical_solution` where
   one exists.
 - Parameter dicts are hashed by PDEStudioCore to name cache files: renaming keys or

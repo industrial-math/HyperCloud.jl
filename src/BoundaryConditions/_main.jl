@@ -46,7 +46,7 @@ Operator of a reflecting (slip, adiabatic) wall for [`MirrorBC`](@extref HyperCl
 """
 struct SlipWall end
 
-@inline function (::SlipWall)(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, wall::WallPoint{D, T}) where {D, M, T}
+@inline function (::SlipWall)(eq::EulerEquation{D, M, T}, U::State{M, T}, wall::WallPoint{D, T}) where {D, M, T}
     V  = cons2prim(eq, U)
     ρ, p = V[1], V[M]
     u  = Space{D, T}(ntuple(d -> V[1 + d], Val(D)))

@@ -1,26 +1,13 @@
-export EquationRepresentation, Conservative, analytical_solution
+export analytical_solution, prim2cons
 
 """
-    EquationRepresentation
+    prim2cons(eq::HyperbolicPDE, V::State) -> State
 
-Abstract base type for categorizing the mathematical formulation of a PDE system.
-
-# Subtypes
-- `Conservative`: the conservative form, the only one implemented.
+The conservative state of the primitive state `V`; the inverse of HyperCloudCore's `cons2prim`. Optional: the default
+is the identity (an equation whose primitive and conservative variables agree needs no method). Used for initial and
+wall states given in primitive variables; runs inside kernels.
 """
-abstract type EquationRepresentation end
-struct Conservative <: EquationRepresentation end
-
-# --- Representation Parsing ---
-# Only the conservative form is implemented: `:primitive`, `:lagrangian` and any other name are rejected.
-function parse_representation(pde_conf::Dict)
-    rep_sym = get(pde_conf, :representation, :conservative)::Symbol
-    return _parse_representation(Val(rep_sym), pde_conf)
-end
-
-_parse_representation(::Val{:conservative}, pde_conf::Dict) = Conservative()
-_parse_representation(::Val{R}, pde_conf::Dict) where {R} = throw(ArgumentError(
-    "PDE representation :$R is not supported; only :conservative is implemented"))
+@inline prim2cons(eq::HyperbolicPDE, u::State) = u
 
 include("burgers.jl")
 include("linear_advection.jl")

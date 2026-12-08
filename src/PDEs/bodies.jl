@@ -18,8 +18,8 @@
 The conserved state: the load of an Euler gas on a free body ([`wall_traction`](@extref HyperCloudCore.wall_traction))
 is its pressure at the wall, taken from the state fitted there.
 """
-@inline HyperCloudCore.stress_moments(::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}) where {D, M, T} = SVector{M, T}(U)
-function HyperCloudCore.wall_traction(eq::EulerEquation{D, M, T, <:Conservative}, m::SVector{M, T}, wall) where {D, M, T}
+@inline HyperCloudCore.stress_moments(::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T} = SVector{M, T}(U)
+function HyperCloudCore.wall_traction(eq::EulerEquation{D, M, T}, m::SVector{M, T}, wall) where {D, M, T}
     rho = max(m[1], _euler_floor(T))
     p   = (eq.gamma - one(T)) * (m[M] - T(0.5) * rho * _euler_speed_sq(m, rho, Val(D)))
     return max(p, zero(T)) * wall.normal

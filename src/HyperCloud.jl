@@ -5,7 +5,7 @@ using Reexport
 @reexport using PDEStudioCore
 @reexport using HyperCloudCore
 
-import HyperCloudCore: flux, max_eigenvalue, is_admissible, prim2cons, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
+import HyperCloudCore: flux, max_eigenvalue, is_admissible, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
 
 using StaticArrays
 using LinearAlgebra
@@ -37,8 +37,6 @@ include("macros.jl")
 
 export @sim, @plot, @backup
 export enable_progress_bar!, set_progress_interval!
-export BONITO_LISTEN_URL, BONITO_LISTEN_PORT, BONITO_PROXY_URL, BONITO_IS_CONFIGURED
-export CONFIG_SEARCH_PATHS, CONFIG_ROOT_OVERWRITE
 
 function __init__()
     set_target_module!(@__MODULE__)

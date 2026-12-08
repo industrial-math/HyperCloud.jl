@@ -62,7 +62,7 @@ Every available key is listed in the [Configuration Reference](configuration.md)
 ## Workflow
 
 1. **Configure.** Write a function returning a `SimulationConfig`, either in your script or as
-   `name.jl` in one of the `CONFIG_SEARCH_PATHS` folders (see [Execution Macros](macros.md)).
+   `name.jl` in one of the configuration search paths ([`set_config_paths!`](@ref)) (see [Execution Macros](macros.md)).
 2. **Run.** `@sim name` builds and runs every active method and caches the results.
 3. **Visualize.** `@plot name` loads the configuration into the PDEStudio GUI.
 4. **Archive.** `@backup name` copies the configuration file, with a timestamp in its name, into the `backups`

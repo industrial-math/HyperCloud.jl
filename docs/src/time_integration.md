@@ -36,7 +36,7 @@ stopping the run. If no wave moves at all (an infinite CFL step with a finite st
   so `t[k]` can lie slightly after the target.
 - The final state is always stored in the last slot.
 
-[`saveData!`](@ref) copies positions and states (and the snapshot fields, see below) into new
+Every snapshot copies positions and states (and the snapshot fields, see below) into new
 arrays, so later steps do not modify stored snapshots. With `remove_ghosts = true` only non-boundary particles are kept. The runners
 pass `:remove_ghosts` from the configuration (default `true`); `solve_equation` itself defaults
 to `false`.
@@ -133,7 +133,6 @@ sim.metadata[:mood_diagnostics][:component_rejections][k]                       
 
 ```@docs
 solve_equation
-saveData!
 snapshot_field
 DEFAULT_SNAPSHOT_FIELDS
 HyperCloud.MOOD_DIAGNOSTIC_FIELDS

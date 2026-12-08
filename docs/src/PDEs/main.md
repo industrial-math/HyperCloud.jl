@@ -21,7 +21,8 @@ HyperCloudCore's [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE
 
 The functions run inside the time step, on a GPU as device code, so they have to follow
 HyperCloudCore's [rules for kernel bodies](@extref HyperCloudCore Rules-for-kernel-bodies).
-Import them from HyperCloudCore before adding methods (`import HyperCloudCore: flux, max_eigenvalue`).
+Import them from HyperCloudCore before adding methods (`import HyperCloudCore: flux, max_eigenvalue`); `prim2cons` is
+HyperCloud's own ([`prim2cons`](@ref), `HyperCloud.prim2cons`).
 
 A builder method makes the equation available from configurations:
 
@@ -31,13 +32,6 @@ function HyperCloud.build_equation(::Val{:my_pde}, pde_conf::Dict, context::Dict
     return MyPDE{pde_conf[:D], T}()
 end
 ```
-
-## Representations
-
-Equations carry a representation tag, a subtype of `EquationRepresentation`, and methods such as
-`flux` and `max_eigenvalue` dispatch on it. `Conservative` is the conservative form and the only
-one implemented, so `parse_representation` accepts only `:representation => :conservative` and raises an `ArgumentError` for `:primitive`, `:lagrangian`
-or any other name.
 
 ## Exact solutions
 
@@ -90,5 +84,5 @@ end
 ```@docs
 analytical_solution
 analytic_closure
-EquationRepresentation
+prim2cons
 ```

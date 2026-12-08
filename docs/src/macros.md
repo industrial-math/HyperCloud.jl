@@ -5,13 +5,12 @@ handle plugin loading and world-age issues for you.
 
 ## Global settings
 
-| Variable | Meaning |
-|:---------|:--------|
-| `CONFIG_SEARCH_PATHS` | Folders searched recursively for `name.jl` (default `["configs", "experiments"]`). |
-| `CONFIG_ROOT_OVERWRITE` | Project root for that search. Defaults to `PDEStudioCore.get_save_path()`. |
-| `BONITO_LISTEN_URL`, `BONITO_LISTEN_PORT`, `BONITO_PROXY_URL` | Server settings for browser plots with `WGLMakie`. |
+| Setter | Meaning |
+|:-------|:--------|
+| [`set_config_paths!`](@ref)`(paths; root)` | Folders searched recursively for `name.jl` (default `["configs", "experiments"]`), below the project `root` (default: `PDEStudioCore.get_save_path()`). |
+| [`set_bonito_server!`](@ref)`(; url, port, proxy)` | Server settings for browser plots with `WGLMakie`. |
 
-All of them are `Ref`s, e.g. `HyperCloud.CONFIG_SEARCH_PATHS[] = ["my_cases"]`.
+E.g. `set_config_paths!(["my_cases"])`; an argument left out keeps its value, and both return the current settings.
 
 ## `@sim`
 
@@ -26,7 +25,7 @@ Runs the configuration returned by `name()`:
 
 1. If a function `name` exists in the calling module, it is used (by the same rule as a file, below: it takes no
    arguments).
-2. Otherwise the macro searches `CONFIG_SEARCH_PATHS` for `name.jl` and includes it. The file ends with the
+2. Otherwise the macro searches the configuration search paths for `name.jl` and includes it. The file ends with the
    `SimulationConfig`, or with a function without arguments that returns it (e.g. `function name() … end`), which is
    called. A function with arguments, also optional (`name(N = 12)`) or keyword ones, and any other last value are
    refused with an `ArgumentError` (PDEStudioCore's `load_config_file`, which PDEStudio uses too).
@@ -78,7 +77,7 @@ The backend is chosen from what is loaded in the calling module:
 
 - `GLMakie`: a local window.
 - `WGLMakie`: plots are served by a Bonito server (configured once per session with the
-  `BONITO_*` settings). If Bonito itself is not loaded, a warning is printed.
+  settings of `set_bonito_server!`). If Bonito itself is not loaded, a warning is printed.
 - Neither: a warning is printed and the figure is returned without being displayed.
 
 ## `@backup`
@@ -87,7 +86,7 @@ The backend is chosen from what is loaded in the calling module:
 @backup name
 ```
 
-Copies the file that defines `name` into the `backups` folder of the first of the `CONFIG_SEARCH_PATHS`
+Copies the file that defines `name` into the `backups` folder of the first of the configuration search paths
 below the project root (`configs/backups` with the default settings, wherever the file itself lies), with a
 timestamp in the file name (`name_YYYYMMDD_HHMMSS.jl`). `name` is resolved as in `@sim`: for a function of
 the calling module, the file of its first method is copied. Use it to archive the exact configuration
@@ -99,4 +98,6 @@ behind a result.
 @sim
 @plot
 @backup
+set_config_paths!
+set_bonito_server!
 ```

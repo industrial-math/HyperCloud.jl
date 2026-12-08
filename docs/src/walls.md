@@ -83,7 +83,7 @@ DiffuseWall
 slip_wall
 diffuse_wall
 HyperCloud.BODY_STATISTICS
-HyperCloudCore.stress_moments(::EulerEquation{D, M, T, <:Conservative}, ::State{M, T}) where {D, M, T}
+HyperCloudCore.stress_moments(::EulerEquation{D, M, T}, ::State{M, T}) where {D, M, T}
 HyperCloudCore.stress_moments(::BGKEquation{D, M, T, NV1, NV}, ::State{M, T}) where {D, M, T, NV1, NV}
 euler_1d_piston
 exact_piston

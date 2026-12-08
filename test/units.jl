@@ -6,8 +6,7 @@
 # -------------------------------------------------------------------------
 @testset "Macro utilities & simulation launchers" begin
     # Save global state so later testsets (e.g. Examples) are not affected
-    old_root   = HyperCloud.CONFIG_ROOT_OVERWRITE[]
-    old_paths  = HyperCloud.CONFIG_SEARCH_PATHS[]
+    old_config = set_config_paths!()
     old_bonito = HyperCloud.BONITO_IS_CONFIGURED[]
 
     test_dir = mktempdir()
@@ -15,8 +14,8 @@
     mkdir(mock_configs_dir)
 
     try
-        HyperCloud.CONFIG_ROOT_OVERWRITE[] = test_dir
-        HyperCloud.CONFIG_SEARCH_PATHS[] = ["mock_configs"]
+        @test set_config_paths!(["mock_configs"]; root = test_dir) == (paths = ["mock_configs"], root = test_dir)
+        @test set_config_paths!("mock_configs") == (paths = ["mock_configs"], root = test_dir)     # (a single folder; the root kept)
         
         @eval Main begin
             function my_local_sim()
@@ -97,6 +96,10 @@
         end
 
         @testset "@plot backend routing" begin
+            # the server settings: an argument left out keeps its value
+            old_server = set_bonito_server!()
+            @test set_bonito_server!(port = 9999) == (url = old_server.url, port = 9999, proxy = old_server.proxy)
+            @test set_bonito_server!(; old_server...) == old_server
             HyperCloud.BONITO_IS_CONFIGURED[] = false
 
             # No backend: warns but still returns the figure
@@ -128,13 +131,12 @@
             @test_throws ArgumentError @eval MockOldPDEStudio @plot optional_config
             # a configuration file is handed to a studio that loads files as its path, to the other one as the configuration
             @test (@eval MockPDEStudio @plot test_plugin) == "mock_figure"
-            @test MockPDEStudio.BOUND[] == HyperCloud.resolve_config_path(MockPDEStudio, "test_plugin")
+            @test MockPDEStudio.BOUND[] == HyperCloud.resolve_config_path("test_plugin")
             @test_logs (:warn, r"No Makie backend found!") match_mode = :any @eval MockOldPDEStudio @plot test_plugin
             @test MockOldPDEStudio.BOUND[] isa SimulationConfig
         end
     finally
-        HyperCloud.CONFIG_ROOT_OVERWRITE[] = old_root
-        HyperCloud.CONFIG_SEARCH_PATHS[]  = old_paths
+        set_config_paths!(old_config.paths; root = old_config.root)
         HyperCloud.BONITO_IS_CONFIGURED[] = old_bonito
     end
 end
@@ -167,12 +169,11 @@ end
         @test_throws ErrorException build_equation(Dict{Symbol, Any}(:D => 1), ctxT)
         @test_throws ErrorException build_equation(Dict{Symbol, Any}(:name => :navier_stokes), ctxT)
 
-        # Only the conservative representation exists; the others raise a clear error (no UndefVarError)
+        # `:PDE_representation` stays accepted (stored parameters): `:conservative` is ignored, any other value refused
         eu_conf = Dict{Symbol, Any}(:name => :euler, :D => 1, :gamma => 1.4)
-        @test build_equation(merge(eu_conf, Dict(:representation => :conservative)), ctxT).rep isa Conservative
+        @test build_equation(merge(eu_conf, Dict(:representation => :conservative)), ctxT) === build_equation(eu_conf, ctxT)
         for rep in (:primitive, :lagrangian, :bogus)
-            @test_throws r"not supported; only :conservative" build_equation(merge(eu_conf, Dict(:representation => rep)), ctxT)
-            @test_throws ArgumentError build_equation(merge(eu_conf, Dict(:representation => rep)), ctxT)
+            @test_throws r"PDE_representation => :.*only `:conservative`" build_equation(merge(eu_conf, Dict(:representation => rep)), ctxT)
         end
     end
 
@@ -406,7 +407,7 @@ end
 
     @testset "Euler (2D, conservative)" begin
         γ = 1.4
-        eq = EulerEquation(Val(2), Float64, γ, Conservative())
+        eq = EulerEquation(Val(2), Float64, γ)
         ρ, u, v, p = 1.2, 0.3, -0.4, 0.9
         V = State{4, Float64}(ρ, u, v, p)
         E = p / (γ - 1) + 0.5 * ρ * (u^2 + v^2)
@@ -1320,7 +1321,7 @@ end
     end
 
     @testset "Euler: Sod shock tube" begin
-        eq = EulerEquation(Val(1), Float64, 1.4, Conservative())
+        eq = EulerEquation(Val(1), Float64, 1.4)
         SOD_LEFT  = State{3, Float64}(1.0, 0.0, 2.5)
         SOD_RIGHT = State{3, Float64}(0.125, 0.0, 0.25)
         exact_sod = analytic_closure(eq, Riemann(SOD_LEFT, SOD_RIGHT, Space{1}(0.0), Space{1}(1.0)),
@@ -1371,7 +1372,7 @@ end
     end
 
     @testset "Euler: vacuum generation (Toro, Sec. 4.6)" begin
-        eq = EulerEquation(Val(1), Float64, 1.4, Conservative())
+        eq = EulerEquation(Val(1), Float64, 1.4)
         geom = test_domain((-1.0,), (1.0,), false)
         cons(ρ, u, p) = State{3, Float64}(ρ, ρ * u, p / 0.4 + 0.5 * ρ * u^2)
         t = 0.1   # the fan heads (-0.72/0.72 and -0.62/0.91) are still inside [-1, 1]
@@ -1400,7 +1401,7 @@ end
         # Toro, Riemann Solvers, Table 4.2 (γ = 1.4): (ρL, uL, pL, ρR, uR, pR) -> (p*, u*). Scaled copies (p × 1e-8,
         # u × 1e-4: the same solution in other units) test the relative tolerances; the absolute tolerance and floor
         # 1e-9 gave p* = 1e-9 instead of 1.9e-11 for Test 2 there
-        eq = EulerEquation(Val(1), T, T(1.4), Conservative())
+        eq = EulerEquation(Val(1), T, T(1.4))
         geom = build_domain(Dict{Symbol, Any}(:domain => :rectangular, :mins => (-1.0,), :maxs => (1.0,), :periodic => false),
                             Dict{Symbol, Any}(:T => T, :D => 1))
         cons(ρ, u, p) = State{3, T}(ρ, ρ * u, p / 0.4 + 0.5 * ρ * u^2)
@@ -1421,7 +1422,7 @@ end
     end
 
     @testset "Missing closure warns" begin
-        eq2 = EulerEquation(Val(2), Float64, 1.4, Conservative())
+        eq2 = EulerEquation(Val(2), Float64, 1.4)
         ic  = Gauss(State{4, Float64}(1.0, 0.0, 0.0, 2.5), Space{2, Float64}(0.0, 0.0), 1.0)
         @test_logs (:warn, r"No Analytical Solution") analytic_closure(eq2, ic, test_domain((-1.0, -1.0), (1.0, 1.0), true))
     end

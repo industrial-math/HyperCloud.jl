@@ -1,4 +1,4 @@
-export BGKBlocks, equilibrium_block, block_moments
+export BGKBlocks, block_moments
 
 # =========================================================================
 # THE BGK EQUATION AS A BLOCK EQUATION (HyperCloudCore's block pipeline)
@@ -15,8 +15,8 @@ per-velocity upwind dissipation of `RusanovFlux`, `UpwindFlux`, `AlignedRusanovF
 
 The equation object is `eq` itself (its small node tables); only the state is distributed, so the state
 length `M` can be thousands of components without compiling anything of that size. [`block_moments`](@ref)
-reduces the moments of a particle from a `BlockState`, [`equilibrium_block`](@ref) gives one block of the
-discrete Maxwellian of a macroscopic state (initial conditions).
+reduces the moments of a particle from a `BlockState`; `set_initial_conditions!(bs, bk, pg, IC)` starts every particle
+in the discrete Maxwellian of the macroscopic initial state.
 """
 struct BGKBlocks{D, W, T, NB, EQ <: BGKEquation{D}} <: HyperbolicPDE{D, W, T}
     eq::EQ
@@ -126,7 +126,8 @@ HyperCloudCore.admissible_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = S
     equilibrium_block(bk::BGKBlocks, U::State{D + 2}, b::Int) -> State{W}
 
 Block `b` of the conservative discrete Maxwellian of the macroscopic state `U` (for initial conditions:
-`set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)`). Errors for a non-physical `U`.
+`set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)`; `set_initial_conditions!` does this for an
+`InitialCondition`). Errors for a non-physical `U`. Internal.
 """
 function equilibrium_block(bk::BGKBlocks{D, W, T}, U::SVector{P, T}, b::Int) where {D, W, T, P}
     α, ok = equilibrium_parameters(bk.eq, U)
