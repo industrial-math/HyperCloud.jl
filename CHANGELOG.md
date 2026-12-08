@@ -14,6 +14,9 @@ Needs the HyperCloudCore release with its pull requests #81 and #82.
   cavity cost 1.32× the ordinary ones per step on a V100 instead of 2.4×. Block runs change at round-off
   (≤ 5e-14); hashes are unchanged. (#78, #79)
 
+- Adapt.jl is a direct dependency (`Adapt = "4"`): HyperCloud defines `adapt_structure` methods for the kernel
+  forms of its equations. It was loaded through HyperCloudCore already; nothing new is installed. (#79)
+
 ### Fixed
 
 - A one-species `:bgk_mixture` with conservative walls in the standard pipeline threw a `MethodError` (an ambiguity

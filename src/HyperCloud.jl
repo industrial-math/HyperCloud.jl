@@ -6,8 +6,8 @@ using Reexport
 @reexport using HyperCloudCore
 
 import HyperCloudCore: flux, max_eigenvalue, is_admissible, cons2prim, wave_speed, fluid_velocity, implicit_solve, evaluate_source
-# (Adapt through HyperCloudCore, which depends on it: the kernel forms of the kinetic equations, `kernel_tables`)
-using HyperCloudCore: Adapt, KernelTables
+# (the kernel forms of the kinetic equations: `adapt_structure` methods for HyperCloudCore's `kernel_tables`)
+using Adapt
 
 using StaticArrays
 using LinearAlgebra
