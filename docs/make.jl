@@ -12,6 +12,19 @@ links = InterLinks(
     ),
 )
 
+# The changelog page shows the root CHANGELOG.md. Julia's Markdown has no link reference definitions, so the
+# reference lines are dropped, and every version heading gets a plain anchor and its compare link below it.
+let text = read(joinpath(@__DIR__, "..", "CHANGELOG.md"), String)
+    refs = Dict(m[1] => m[2] for m in eachmatch(r"^\[([^\]]+)\]: (\S+)$"m, text))
+    text = replace(text, r"^\[[^\]]+\]: \S+\n?"m => "")
+    text = replace(text, r"^## \[[^\]]+\].*$"m => function (line)
+        version, rest = match(r"^## \[([^\]]+)\](.*)$", line)
+        link = haskey(refs, version) ? "\n\n[Changes on GitHub]($(refs[version]))" : ""
+        "## [$version$rest](@id changelog-$version)$link"
+    end)
+    write(joinpath(@__DIR__, "src", "changelog.md"), rstrip(text) * "\n")
+end
+
 makedocs(;
     modules=[HyperCloud],
     # Explicit, so the build does not depend on the name or URL of the `origin` remote.
@@ -52,6 +65,7 @@ makedocs(;
         "Builder API" => "builder.md",
         "Verification" => "verification.md",
         "Benchmarks" => "benchmarks.md",
+        "Changelog" => "changelog.md",
         "AI Signoff Report" => "aisignoff.md",
     ],
 )
