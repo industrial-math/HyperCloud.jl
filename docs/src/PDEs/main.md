@@ -12,9 +12,9 @@ HyperCloudCore's [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE
 | Function | Required | Returns |
 |:---------|:---------|:--------|
 | `flux(eq, U)` | yes | `Flux{D, M, T}`: the physical flux ``F_d(U)`` for every direction `d`. |
-| `max_eigenvalue(eq, U, d)` | yes | Largest absolute wave speed in direction `d` (used for the CFL step and Rusanov flux). |
+| `max_eigenvalue(eq, U, d, shift)` | yes (derived for scalar laws from `wave_speed` and for `transport_speeds`) | The wave speed bound: the largest ``\lvert\lambda - \mathrm{shift}\rvert`` in direction `d` (the CFL step and the Rusanov flux with `shift = 0`, the relative wave speed in the frame of a moving particle). `max_eigenvalue(eq, U, d)` is its value at `shift = 0`. |
 | `prim2cons(eq, V)`, `cons2prim(eq, U)` | optional | Conversion between primitive and conservative variables (default: the identity, right for scalar laws). |
-| `wave_speed`, `is_admissible`, `nonadvective_rate`, `state_scale`, `max_eigenvalue(eq, U, d, shift)`, `transport_speeds`, the entropy and shock-sensor hooks, `stress_moments` | depends on the scheme, criterion or feature | The signed speed of a scalar equation (upwind schemes, WENO, `UpwindFlux`), MOOD's admissibility and tolerances, the relative wave speed on moving grids, the load on a free body: see the [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE{D,-M,-T})) for which needs which. |
+| `wave_speed`, `is_admissible`, `nonadvective_rate`, `state_scale`, `transport_speeds`, the entropy and shock-sensor hooks, `stress_moments` | depends on the scheme, criterion or feature | The signed speed of a scalar equation (upwind schemes, WENO, `UpwindFlux`), MOOD's admissibility and tolerances, the speeds of a linear diagonal transport, the load on a free body: see the [API Contracts](@extref HyperCloudCore A-new-PDE-(HyperbolicPDE{D,-M,-T})) for which needs which. |
 | `fluid_velocity(eq, U)` | Lagrangian grid movers | Velocity the particles move with, a `Space{D, T}`. |
 | `kinetic_wave_speed(eq, d, k)` | kinetic systems | Speed of kinetic variable `k` in direction `d`. |
 | `analytic_closure(eq, ic, geom)` | optional | Exact solution, see below. |

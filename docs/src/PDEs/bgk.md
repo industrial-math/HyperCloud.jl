@@ -66,7 +66,8 @@ The flux is ``v_{k,d} f_k``. The transport is linear and diagonal, so the Rusano
 velocity is its exact upwind flux: `RusanovFlux`, `UpwindFlux` and `AlignedRusanovFlux` use the
 dissipation ``|v_{k,d}|`` per component instead of the largest node speed for all components (which
 smears the slow velocities; on a smooth collisionless wave it costs a factor 2 to 10 in the error).
-`max_eigenvalue` is the largest node speed, which sets the CFL time step.
+`max_eigenvalue` is the largest node speed, which sets the CFL time step (in a moving frame the largest relative node
+speed).
 
 The PAD of MOOD (`is_admissible`) asks for positive density and temperature; individual ``f_k`` may
 dip below zero.

@@ -41,7 +41,6 @@ end
 # (The closures of the block's kernel functions are `@inline`: one that the compiler kept as a call captured the whole
 # equation, and on a GPU every call built that closure in local memory, a copy of the equation per pair and axis; the
 # flux pass of a 3600-component mixture spent 15 ms per block in it; `closure_calls` in the tests checks them.)
-@inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks, U::State, d::Int, b::Int) = @inbounds bk.eq.max_speed[d]
 
 # The node speeds of a block are its transport speeds (HyperCloudCore's `block_transport_speeds`): Core's numerical fluxes
 # dissipate every velocity of the block with its own speed (also through UpwindFlux, AlignedRusanovFlux and in the ALE
@@ -94,8 +93,8 @@ end
 # (the hooks that do not depend on the layout of the state, `wall_species`, `wall_face`, `wall_traction`, forward to it)
 HyperCloudCore.parent_equation(bk::BGKBlocks) = bk.eq
 
-# The wave speed bound in a frame moving at `shift`: the exact largest relative node speed (the default `v_max + |shift|`
-# over-estimated it)
+# The wave speed bound of every block in a frame moving at `shift`: the largest relative node speed over all velocities
+# (not of the block: the block CFL takes the minimum over the blocks; `shift = 0`: the largest node speed `max_speed[d]`)
 @inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
     _max_relative_speed(bk.eq, d, T(shift))
 

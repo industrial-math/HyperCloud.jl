@@ -22,7 +22,7 @@ given as conservative variables.
 - **Variables.** `prim2cons` maps ``(\rho, \vec u, p) \mapsto (\rho, \rho\vec u, E)``. `cons2prim`
   is its inverse and floors density and pressure at ``10^{-9}``.
 - **Flux.** The flux of the conservative variables.
-- **Wave speed.** `max_eigenvalue` returns ``|u_d| + c`` with ``c = \sqrt{\gamma p / \rho}``, using
+- **Wave speed.** `max_eigenvalue` returns ``|u_d - \mathrm{shift}| + c`` (``|u_d| + c`` on a grid at rest) with ``c = \sqrt{\gamma p / \rho}``, using
   a ``10^{-9}`` floor on density and pressure, from conservative variables.
 
 - **Admissibility.** [`is_admissible`](@ref) accepts finite conservative states with positive

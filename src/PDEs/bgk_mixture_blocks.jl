@@ -63,7 +63,6 @@ end
 end
 
 # (`@inline` closures in the kernel functions: see the BGK blocks; the block flux is Core's default from the transport speeds)
-@inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks, U::State, d::Int, b::Int) = @inbounds mb.mix.max_speed[d]
 # (the node speeds as the block's transport speeds, see the BGK blocks; Core derives the block flux and the speed of a
 # block of one velocity from them)
 @inline HyperCloudCore.block_transport_speeds(mb::MixtureBlocks, d::Int, b::Int) = _block_speeds(mb, b, d)
@@ -92,8 +91,9 @@ Runs inside kernels.
 """
 @inline species_block_moments(mb::MixtureBlocks, Y, N::Int, nb::Int, p::Int) = _split_species(mb, block_moments(mb, Y, N, nb, p))
 
+# (the bound of the whole mixture over all species and velocities, see the BGK blocks)
 @inline HyperCloudCore.block_max_eigenvalue(mb::MixtureBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
-    maximum(map(@inline(sp -> _max_relative_speed(sp, d, T(shift))), mb.mix.species))
+    _max_relative_speed(mb.mix, d, T(shift))
 
 # The Lagrangian movers move the particle with the mass-averaged mixture velocity, and the PAD of MOOD across the blocks
 # asks every species for finite moments, positive density and temperature: both from the summed species' moments

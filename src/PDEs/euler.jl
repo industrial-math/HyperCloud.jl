@@ -199,24 +199,14 @@ where `div_u < −σ_v` or `grad_p > σ_p`.
     return (_euler_divergence(U, G, rho, Val(D)), gp / p)
 end
 
-@inline function max_eigenvalue(eq::EulerEquation{D, M, T}, U::State{M, T}, d::Int) where {D, M, T}
-    rho = max(U[1], _euler_floor(T))
-    m_d = U[1+d]
-    E = U[M]
-    
-    m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))
-    p = max((eq.gamma - one(T)) * (E - T(0.5) * m_sq / rho), _euler_floor(T))
-    c = sqrt(eq.gamma * p / rho)
-    
-    return abs(m_d / rho) + c
-end
-
-# Moving grids: material velocity and exact relative wave speed |u_d − w| + c
+# Moving grids: the material velocity
 @inline function fluid_velocity(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     return Space{D, T}(ntuple(d -> U[1+d] / rho, Val(D)))
 end
 
+# The wave speed bound in a frame moving at `shift`, the exact |u_d − shift| + c (HyperCloudCore's hook; `shift = 0` on a
+# grid at rest: |u_d| + c)
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T}, U::State{M, T}, d::Int, shift::Real) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))

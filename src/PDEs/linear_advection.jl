@@ -37,16 +37,15 @@ end
     end)
 end
 
-@inline function max_eigenvalue(eq::LinearAdvection, U::State, d::Int)
-    return eq.max_eigs[d]
-end
+# The wave speed bound in a frame moving at `shift` (HyperCloudCore's hook; `shift = 0` on a grid at rest): the exact
+# relative speed |c_d − shift| of scalar advection; for a system the precomputed spectral radius plus |shift| (safe: the
+# bound of a coupled system's eigenvalues is not tabulated)
+@inline max_eigenvalue(eq::LinearAdvection{D, M, T}, U::State, d::Int, shift::Real) where {D, M, T} =
+    M == 1 ? abs(eq.vel[d][1, 1] - T(shift)) : eq.max_eigs[d] + abs(T(shift))
 
 # The signed speed of scalar advection (the upwind schemes, WENO, UpwindFlux; systems need none). HyperCloudCore derives
 # the transport velocity of the Lagrangian movers from it (`fluid_velocity`: the speeds along all axes).
 @inline wave_speed(eq::LinearAdvection{D, 1}, U::State, d::Int) where {D} = eq.vel[d][1, 1]
-
-# Moving grids (scalar systems only): the exact relative wave speed
-@inline max_eigenvalue(eq::LinearAdvection{D, 1, T}, U::State, d::Int, shift::Real) where {D, T} = abs(eq.vel[d][1, 1] - T(shift))
 
 # Fulfill the core API for kinetic relaxation speeds
 @inline function kinetic_wave_speed(eq::LinearAdvection{D, NK, T}, d::Int, k::Int) where {D, NK, T}

@@ -28,7 +28,8 @@ In a configuration: `:PDE_name => :linear, :PDE_velocities => ((1.0,), (1.0,))`.
 ## Implementation
 
 - **Wave speeds.** The constructor precomputes the spectral radius of every ``A_d``;
-  `max_eigenvalue` returns it without any work at run time.
+  `max_eigenvalue` returns it without any work at run time (in a moving frame: the exact relative speed
+  ``|a_d - \mathrm{shift}|`` of a scalar equation, the spectral radius plus ``|\mathrm{shift}|`` of a system).
 - **Variables.** `prim2cons` and `cons2prim` are the identity.
 - **Moving grids.** For scalar equations (`M = 1`), `fluid_velocity` returns the advection
   velocity; a Lagrangian grid then carries the solution exactly.

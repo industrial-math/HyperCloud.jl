@@ -214,9 +214,10 @@ end
 # HYPERCLOUDCORE API
 # =========================================================================
 
-@inline max_eigenvalue(eq::BGKMixture, U::State, d::Int) = @inbounds eq.max_speed[d]
-
-# (the shifted bound of the moving frames is HyperCloudCore's default from the `transport_speeds`, see the BGK equation)
+# The wave speed bound in a frame moving at `shift`: the largest relative node speed over the species (HyperCloudCore's
+# hook; at `shift = 0` the largest node speed `max_speed[d]`, the same number)
+@inline max_eigenvalue(eq::BGKMixture{D, M, T}, U::State, d::Int, shift::Real) where {D, M, T} = _max_relative_speed(eq, d, T(shift))
+@inline _max_relative_speed(eq::BGKMixture, d::Int, shift) = maximum(map(@inline(sp -> _max_relative_speed(sp, d, shift)), eq.species))
 
 "Admissible mixture state (MOOD PAD): every species finite with positive density and temperature."
 @inline is_admissible(eq::BGKMixture{D, M, T}, U::State{M, T}) where {D, M, T} =

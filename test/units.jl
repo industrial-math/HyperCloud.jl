@@ -387,6 +387,10 @@ end
         @test F[1][1] ≈ 3.0
         @test F[2][1] ≈ -4.5
         @test (@inferred HC.max_eigenvalue(eq, U, 2)) ≈ 3.0
+        # the wave speed bound is the shifted hook; at shift 0 the precomputed spectral radius, bit for bit
+        @test all(d -> HC.max_eigenvalue(eq, U, d) === eq.max_eigs[d], 1:2) && HC.max_eigenvalue(eq, U, 1, 0.5) == 1.5
+        eq2 = LinearAdvection(((1.0, -2.0),), Float64)               # a system: the spectral radius plus |shift|
+        @test HC.max_eigenvalue(eq2, State{2, Float64}(1.0, 1.0), 1) === 2.0 && HC.max_eigenvalue(eq2, State{2, Float64}(1.0, 1.0), 1, -0.5) == 2.5
         @test HC.kinetic_wave_speed(eq, 2, 1) ≈ -3.0
         @test HC.wave_speed(eq, U, 1) == 2.0
         @test HC.prim2cons(eq, U) == U
@@ -400,6 +404,7 @@ end
         @test F[1][1] ≈ 4.5
         @test F[2][1] ≈ 4.5
         @test (@inferred HC.max_eigenvalue(eq, u, 1)) ≈ 3.0
+        @test HC.max_eigenvalue(eq, u, 1, -1.0) == 2.0               # (HyperCloudCore's scalar default |u − shift|)
         @test HC.wave_speed(eq, u, 2) == -3.0
         @test HC.get_D(eq) == 2
         @test HC.get_M(eq) == 1
@@ -423,6 +428,7 @@ end
         c = sqrt(γ * p / ρ)
         @test (@inferred HC.max_eigenvalue(eq, U, 1)) ≈ abs(u) + c
         @test HC.max_eigenvalue(eq, U, 2) ≈ abs(v) + c
+        @test HC.max_eigenvalue(eq, U, 1) === HC.max_eigenvalue(eq, U, 1, 0.0) && HC.max_eigenvalue(eq, U, 1, u) ≈ c
 
         # Positivity floors in cons2prim
         Vbad = HC.cons2prim(eq, State{4, Float64}(1.0, 0.0, 0.0, -1.0))
@@ -603,6 +609,11 @@ end
         end
         eqc = BGKEquation(Val(2), nodes, w, 2.0, ConstantRelaxationTime(1.0); center = (1.0, 0.0))
         @test eqc.max_speed ≈ [1 + 5 * 5 / 6, 5 * 5 / 6]
+        # the wave speed bound: the largest node speed at shift 0 and the maximum over all components in a moving frame
+        # (Core's default from the transport speeds), bit for bit
+        z = zero(State{HC.get_M(eqc), Float64})
+        @test all(d -> HC.max_eigenvalue(eqc, z, d) === eqc.max_speed[d], 1:2)
+        @test all(s -> HC.max_eigenvalue(eqc, z, 1, s) === maximum(abs.(HC.transport_speeds(eqc, 1) .- s)), (0.3, -1.7, 2.5))
         v, wk = velocity_node(eqc, 8)                                 # node (2, 2) of the 6×6 grid
         @test v ≈ [1.0 + nodes[2], nodes[2]] && wk ≈ w[2]^2
     end
@@ -860,6 +871,8 @@ end
         @test HC.fluid_velocity(mix, f) ≈ SVector(-0.1 / 4)
         @test HC.is_admissible(mix, f) && !HC.is_admissible(mix, -f)
         @test HC.max_eigenvalue(mix, f, 1) == 7.5 && HC.max_eigenvalue(mix, f, 1, 1.0) ≈ 8.5
+        @test HC.max_eigenvalue(mix, f, 1) === mix.max_speed[1]
+        @test all(s -> HC.max_eigenvalue(mix, f, 1, s) === maximum(abs.(HC.transport_speeds(mix, 1) .- s)), (1.0, -0.3, 6.0))
         @test_throws ArgumentError BGKMixture(Val(1), (1.0,), lam, ((nodes1, w1), (nodes2, w2)))          # one mass, two grids
         @test_throws ArgumentError BGKMixture(Val(1), (1.0, -1.0), lam, ((nodes1, w1), (nodes2, w2)))
         @test_throws ArgumentError BGKMixture(Val(1), (1.0, 10.0), [1.0 2.0; 3.0 4.0], ((nodes1, w1), (nodes2, w2)))
