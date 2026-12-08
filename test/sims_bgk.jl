@@ -93,9 +93,6 @@ mixture_wave_params(N; epsilon = 1e-2, kappa = epsilon, masses = (1.0, 10.0), la
                 @test length(s_kin.u[end][1]) == HC.get_M(eq) == 16
                 @test all(i -> moments(eq, s_kin.u[end][i]) ≈ s_mac.u[end][i], eachindex(s_mac.u[end]))
             end
-            # ... also through the Kinetic namespace, as for run_kinetic_simulation (the BGK runner ignored it)
-            s_kin2 = run_sim(merge(p, Dict{Symbol, Any}(:Kinetic_save_relax => true)))
-            @test s_kin2 !== nothing && length(s_kin2.u[end][1]) == 16
         end
 
         @testset "τ = 0 (the Euler limit as a projection) runs end to end" begin

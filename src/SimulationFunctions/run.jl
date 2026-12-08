@@ -151,8 +151,8 @@ _snapshot(run::_BGKRun, params::ParamDict) = (eq = run.eq; _kinetic_snapshot(u -
 _kinetic_snapshot(macroscopic, params::ParamDict) =
     _save_relax(params) ? (identity, _snapshot_fields(params, ())) : (macroscopic, _snapshot_fields(params, DEFAULT_SNAPSHOT_FIELDS))
 
-# `:save_relax` (or `:Kinetic_save_relax`): the snapshots of a kinetic run keep the kinetic states
-_save_relax(params::ParamDict) = get(params, :save_relax, false) || get(params, :Kinetic_save_relax, false)
+# `:save_relax`: the snapshots of a kinetic run keep the kinetic states
+_save_relax(params::ParamDict) = get(params, :save_relax, false)
 
 # =========================================================================
 # CONFIGURATION CHECKS

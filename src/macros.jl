@@ -1,12 +1,44 @@
-# Global configuration references for plotting
+export set_bonito_server!, set_config_paths!
+
+# The settings of the plotting server (`set_bonito_server!`) and whether it is configured
 const BONITO_LISTEN_URL = Ref("0.0.0.0")
 const BONITO_LISTEN_PORT = Ref(9384)
 const BONITO_PROXY_URL = Ref("")
 const BONITO_IS_CONFIGURED = Ref(false)
 
-# Global configuration references for paths
+# The configuration search paths and their root (`set_config_paths!`)
 const CONFIG_SEARCH_PATHS = Ref{Vector{String}}(["configs", "experiments"])
 const CONFIG_ROOT_OVERWRITE = Ref{String}("")
+
+"""
+    set_bonito_server!(; url = nothing, port = nothing, proxy = nothing) -> (; url, port, proxy)
+
+Where the Bonito server of browser plots with `WGLMakie` (`@plot`) listens: `url` (default `"0.0.0.0"`), `port`
+(default 9384) and the `proxy` URL under which the browser reaches it (default `""`: `http://localhost:<port>`,
+filled in at the first `@plot`). An argument left out keeps its value; returns the settings. The server is
+configured once per session, at the first `@plot` with `WGLMakie` and `Bonito` loaded: set them before that.
+"""
+function set_bonito_server!(; url::Union{Nothing, AbstractString} = nothing, port::Union{Nothing, Integer} = nothing,
+                            proxy::Union{Nothing, AbstractString} = nothing)
+    url === nothing || (BONITO_LISTEN_URL[] = String(url))
+    port === nothing || (BONITO_LISTEN_PORT[] = Int(port))
+    proxy === nothing || (BONITO_PROXY_URL[] = String(proxy))
+    return (url = BONITO_LISTEN_URL[], port = BONITO_LISTEN_PORT[], proxy = BONITO_PROXY_URL[])
+end
+
+"""
+    set_config_paths!(paths = nothing; root = nothing) -> (; paths, root)
+
+The folders `@sim`, `@plot` and `@backup` search recursively for a configuration file `name.jl` (default
+`["configs", "experiments"]`; a single folder may be given as a string), below the project `root` (default `""`:
+PDEStudioCore's save path, `get_save_path()`). An argument left out keeps its value; returns the settings.
+"""
+function set_config_paths!(paths::Union{Nothing, AbstractString, AbstractVector{<:AbstractString}} = nothing;
+                           root::Union{Nothing, AbstractString} = nothing)
+    paths === nothing || (CONFIG_SEARCH_PATHS[] = paths isa AbstractString ? [String(paths)] : String.(paths))
+    root === nothing || (CONFIG_ROOT_OVERWRITE[] = String(root))
+    return (paths = copy(CONFIG_SEARCH_PATHS[]), root = CONFIG_ROOT_OVERWRITE[])
+end
 
 """
     _launch_and_display_plotter(mod::Module)
@@ -52,23 +84,23 @@ function _launch_and_display_plotter(mod::Module)
 end
 
 """
-    _get_user_project_root(mod::Module)
+    _get_user_project_root()
 
-Root directory below which `CONFIG_SEARCH_PATHS` are searched: `CONFIG_ROOT_OVERWRITE` if it
-is set, otherwise the PDEStudioCore save path (`get_save_path()`, the working directory by default).
+Root directory below which the configuration search paths are searched: the `root` of [`set_config_paths!`](@ref)
+if it is set, otherwise the PDEStudioCore save path (`get_save_path()`, the working directory by default).
 """
-function _get_user_project_root(mod::Module)
+function _get_user_project_root()
     isempty(CONFIG_ROOT_OVERWRITE[]) || return CONFIG_ROOT_OVERWRITE[]
     return get_save_path()
 end
 
 """
-    resolve_config_path(mod::Module, name::AbstractString)
+    resolve_config_path(name::AbstractString)
 
-Recursively searches for the configuration file `name.jl` across the user-defined `CONFIG_SEARCH_PATHS`.
+Recursively searches for the configuration file `name.jl` across the search paths of [`set_config_paths!`](@ref).
 """
-function resolve_config_path(mod::Module, name::AbstractString)
-    root = _get_user_project_root(mod)
+function resolve_config_path(name::AbstractString)
+    root = _get_user_project_root()
     target_file = "$(name).jl"
     
     for folder in CONFIG_SEARCH_PATHS[]
@@ -91,16 +123,16 @@ function resolve_config_path(mod::Module, name::AbstractString)
 end
 
 """
-    backup_config(mod::Module, original_path::AbstractString, base_name::AbstractString)
+    backup_config(original_path::AbstractString, base_name::AbstractString)
 
 Copies the executed file to a `backups` subfolder within the primary configuration directory.
 """
-function backup_config(mod::Module, original_path::AbstractString, base_name::AbstractString)
+function backup_config(original_path::AbstractString, base_name::AbstractString)
     if !isfile(original_path)
         error("Source file for '$base_name' not found:$original_path")
     end
 
-    root = _get_user_project_root(mod)
+    root = _get_user_project_root()
     timestamp = Dates.format(Dates.now(), "yyyymmdd_HHMMSS")
     
     # Default to the first configured search path for saving backups
@@ -118,13 +150,13 @@ function backup_config(mod::Module, original_path::AbstractString, base_name::Ab
 end
 
 # Fallback method to extract the path directly from a Function object
-function backup_config(mod::Module, func::Function, base_name::AbstractString)
+function backup_config(func::Function, base_name::AbstractString)
     mths = methods(func)
     if isempty(mths)
         error("Could not find any methods for function '$base_name'.")
     end
     original_path = String(first(mths).file)
-    return backup_config(mod, original_path, base_name)
+    return backup_config(original_path, base_name)
 end
 # =========================================================================
 # MACRO UTILITIES
@@ -169,7 +201,7 @@ macro sim(name, opts...)
             config = HyperCloud.to_simulation_config($(esc(raw_sym)), $name_str)
         else
             # 2. Plugin Fallback: Include the file directly into the user's module.
-            path = HyperCloud.resolve_config_path($mod,$name_str)
+            path = HyperCloud.resolve_config_path($name_str)
             # (PDEStudioCore's `load_config_file`: the file ends with the configuration, or a function without
             # arguments that returns it, and is the last of its sources, included after the helpers by the run)
             config = HyperCloud.load_config_file(path; mod = $mod)
@@ -195,10 +227,10 @@ macro backup(name)
         local is_local = isdefined($mod,$name_sym)
         
         if is_local
-            HyperCloud.backup_config($mod, $(esc(raw_sym)),$name_str)
+            HyperCloud.backup_config($(esc(raw_sym)),$name_str)
         else
-            path = HyperCloud.resolve_config_path($mod,$name_str)
-            HyperCloud.backup_config($mod, path,$name_str)
+            path = HyperCloud.resolve_config_path($name_str)
+            HyperCloud.backup_config(path,$name_str)
         end
     end
 end
@@ -250,7 +282,7 @@ macro plot(name)
                     config = HyperCloud.to_simulation_config(config, $name_str)
                 end
             else
-                path = HyperCloud.resolve_config_path($mod,$name_str)
+                path = HyperCloud.resolve_config_path($name_str)
                 # A file is handed to the studio as its path where it takes one (PDEStudio's `set_sim_config!(file)`):
                 # it loads the file itself (in its target module), records the files it includes and remembers the
                 # file as the configuration's blueprint, so exports copy the code and get the objects back.

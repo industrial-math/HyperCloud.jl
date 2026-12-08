@@ -1,4 +1,4 @@
-export solve_equation, saveData!, snapshot_field, DEFAULT_SNAPSHOT_FIELDS
+export solve_equation, snapshot_field, DEFAULT_SNAPSHOT_FIELDS
 
 """
     NoFallbackGrad <: DivergenceInterpolator
@@ -87,7 +87,7 @@ _mood_recorder(timestepper, nslots::Int) = _recorder_of(mood_diagnostics(timeste
 # Whether the run asked for the diagnostics: the key of its parameters, or a hand-built MOOD object with the flag. (A
 # method without MOOD gets `MOOD()` from the builder, and its stepper holds no record whatever was asked.)
 _mood_requested(timestepper, params) = get(params, :MOOD_diagnostics, false) === true || _mood_flag(timestepper)
-_mood_flag(ts) = hasproperty(ts, :inner) ? _mood_flag(ts.inner) : (hasproperty(ts, :mood) && ts.mood.diagnostics)
+_mood_flag(ts) = hasproperty(ts, :mood) ? ts.mood.diagnostics : (hasproperty(ts, :stages) && _mood_flag(ts.stages))
 _recorder_of(::Nothing, nslots::Int) = nothing
 _recorder_of(d, nslots::Int) = _MoodRecorder(d, [Int[] for _ in 1:nslots])
 # The fields of the interval since the last snapshot, by name (host vectors over the `N` particles of the grid; the
@@ -453,7 +453,7 @@ function solve_equation(
     xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
-    div_interp = timestepper.inner.divergence_interpolator
+    div_interp = timestepper.stages.divergence_interpolator
     # the reduction of every particle on the storage of the state (a kernel), copied to the host: a snapshot moves
     # (D + 2) N values, not the state
     moments = HyperCloudCore.Growable{R}(typeof(parent(bs.data)).name.wrapper)

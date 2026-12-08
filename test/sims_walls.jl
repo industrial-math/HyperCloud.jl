@@ -437,11 +437,13 @@ end
         # mixture on blocks compiled for a GPU. `@inferred` of the reduction alone does not see that, its result is
         # converted: the allocation does.)
         wp = wall(n, (0.2, 0.1))
-        reduce_allocs(op, eqb, Yb, wp) = (HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp);
-                                          @allocated HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp))
+        # (the call the pipeline makes: with the wall-point blocks for an operator with `uses_wall_state`, here the same)
+        wreduce(op, eqb, Yb, wp) = HyperCloudCore.uses_wall_state(op) ? HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp, Yb) :
+                                                                        HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp)
+        reduce_allocs(op, eqb, Yb, wp) = (wreduce(op, eqb, Yb, wp); @allocated wreduce(op, eqb, Yb, wp))
         for op in (DiffuseWall(1.0), DiffuseWall(:gas), DiffuseWall(1.0; accommodation = 0.5), DiffuseWall(1.0; velocity = (0.3, 0.0)), SlipWall()),
             (eqb, Yb) in ((bk, Y), (mb, Ym))
-            @test (@inferred HyperCloudCore.block_wall_reduce(op, eqb, Yb, 1, length(Yb), 1, wp)) isa HyperCloudCore.wall_reduction_type(op, eqb)
+            @test (@inferred wreduce(op, eqb, Yb, wp)) isa HyperCloudCore.wall_reduction_type(op, eqb)
             @test reduce_allocs(op, eqb, Yb, wp) == 0
         end
         # (the operators of the standard form: 0.8.6 allocated 36 kB per ghost of a mixture)

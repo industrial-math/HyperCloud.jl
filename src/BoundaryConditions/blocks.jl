@@ -171,8 +171,6 @@ end
 end
 
 HyperCloudCore.wall_reduction_type(::DiffuseWall, ::BGKBlocks{D, W, T}) where {D, W, T} = DiffuseBlockParams{1, D + 2, T}
-# (the seven-argument form balances at the mirror point, as the operator on its own)
-@inline HyperCloudCore.block_wall_reduce(wd::DiffuseWall, bk::BGKBlocks, Y, N, nb, g, wall) = HyperCloudCore.block_wall_reduce(wd, bk, Y, N, nb, g, wall, Y)
 @inline function HyperCloudCore.block_wall_reduce(wd::DiffuseWall, bk::BGKBlocks{D, W, T}, Y, N, nb, g, wall, Yw) where {D, W, T}
     eq = bk.eq
     n  = wall.normal
@@ -191,7 +189,6 @@ end
 end
 
 HyperCloudCore.wall_reduction_type(::DiffuseWall, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} = DiffuseBlockParams{L, D + 2, T}
-@inline HyperCloudCore.block_wall_reduce(wd::DiffuseWall, mb::MixtureBlocks, Y, N, nb, g, wall) = HyperCloudCore.block_wall_reduce(wd, mb, Y, N, nb, g, wall, Y)
 @inline function HyperCloudCore.block_wall_reduce(wd::DiffuseWall, mb::MixtureBlocks{D, W, T, NB, L}, Y, N, nb, g, wall, Yw) where {D, W, T, NB, L}
     mix = mb.mix
     n   = wall.normal

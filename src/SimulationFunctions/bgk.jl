@@ -15,7 +15,7 @@ the collisionless limit (`:PDE_tau => Inf`). Schemes, fluxes, limiters, MOOD and
 exactly as for the other equations.
 
 The returned snapshots hold the macroscopic moments `(ρ, ρu..., E)`, directly comparable with Euler
-runs (for a mixture the species' number moments, see [`species_primitives`](@ref)); with `:save_relax => true` (or `:Kinetic_save_relax => true`, as for `run_kinetic_simulation`) they keep the
+runs (for a mixture the species' number moments, see [`species_primitives`](@ref)); with `:save_relax => true` they keep the
 full distributions instead.
 `run_direct_simulation` and `run_kinetic_simulation` forward BGK configurations here, so the method
 dictionaries work unchanged.

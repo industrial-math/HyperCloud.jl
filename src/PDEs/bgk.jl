@@ -441,7 +441,7 @@ end
 The compressible Euler equations (conservative variables) with the ratio of specific heats of the BGK
 model, which its moments approach for `τ → 0`: the reference for small relaxation times.
 """
-euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T, eq.gamma, Conservative())
+euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T, eq.gamma)
 
 # =========================================================================
 # HYPERCLOUDCORE API

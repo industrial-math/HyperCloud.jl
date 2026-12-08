@@ -11,6 +11,10 @@ function build_equation(pde_conf::Dict, context::Dict)
     if !haskey(pde_conf, :name)
         error("PDE configuration must include a strictly typed :name Symbol (e.g., :linear, :burgers).")
     end
+    # (`:PDE_representation` is accepted for the parameters of stored runs; the conservative form is the only one)
+    rep = get(pde_conf, :representation, :conservative)
+    rep === :conservative || throw(ArgumentError(
+        "`:PDE_representation => $(repr(rep))` is not supported: only `:conservative` (the default, no need to set it) is implemented"))
     
     eq_name = pde_conf[:name]::Symbol
     return build_equation(Val(eq_name), pde_conf, context)
@@ -35,11 +39,10 @@ end
 function build_equation(::Val{:euler}, pde_conf::Dict, context::Dict)
     T = context[:T]::DataType
     D = pde_conf[:D]::Int
-    rep = parse_representation(pde_conf)
     
     gamma = T(pde_conf[:gamma])
     
-    return EulerEquation(Val(D), T, gamma, rep)
+    return EulerEquation(Val(D), T, gamma)
 end
 
 function build_equation(::Val{:linear}, pde_conf::Dict, context::Dict)

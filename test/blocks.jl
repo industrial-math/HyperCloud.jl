@@ -32,7 +32,7 @@ function bgk_block_runs(eq, W, state, tableau; N = 60, tend = 0.1, cfl = 0.3, pe
     # the block pipeline
     pg_b = bgk_block_grid(N, W; periodic = periodic)
     bs   = BlockState(bk, pg_b)
-    set_block_states!((x, b) -> equilibrium_block(bk, state(x[1]), b), bs, pg_b)
+    set_block_states!((x, b) -> HC.equilibrium_block(bk, state(x[1]), b), bs, pg_b)
     sources_b = HC._is_collisionless(eq.relaxation) ? () :
                 (explicit ? (BlockSourceTerm(ExplicitBGKBlockRelaxation(bk)),) : (BlockSourceTerm(BGKBlockRelaxation(bk)),))
     ts_b = Base.inferencebarrier(BlockTimeStepper)(bk, MUSCL(Float64, 1, W, 2, limiter, RusanovFlux()), sources_b, tableau)
@@ -75,18 +75,18 @@ end
         f, _ = equilibrium(eq, U)
         for b in 1:4
             fb = State{8, Float64}(f[(8b - 7):(8b)])
-            @test equilibrium_block(bk, U, b) == fb                                     # the same components
+            @test HC.equilibrium_block(bk, U, b) == fb                                     # the same components
             @test HyperCloudCore.block_flux(bk, fb, b)[1] == State{8, Float64}(HC.flux(eq, f)[1][(8b - 7):(8b)])
         end
         @test HyperCloudCore.block_max_eigenvalue(bk, State{8, Float64}(f[1:8]), 1, 2) == eq.max_speed[1]
         α, ok = equilibrium_parameters(eq, U)
         @test ok && all(k -> equilibrium_component(eq, α, k) == f[k], 1:32)
         @test !equilibrium_parameters(eq, SVector(-1.0, 0.0, 1.0))[2]
-        @test_throws ErrorException equilibrium_block(bk, SVector(-1.0, 0.0, 1.0), 1)
+        @test_throws ErrorException HC.equilibrium_block(bk, SVector(-1.0, 0.0, 1.0), 1)
         # moments from a block state
         pg = bgk_block_grid(4, 8)
         bs = BlockState(bk, pg)
-        set_block_states!((x, b) -> equilibrium_block(bk, U, b), bs, pg)
+        set_block_states!((x, b) -> HC.equilibrium_block(bk, U, b), bs, pg)
         @test block_moments(bk, bs, 2) ≈ U atol = 1e-13
         @test block_moments(bk, bs, 2) == moments(eq, f)                              # the same summation order
         # the per-velocity upwind flux of a block, also through UpwindFlux and AlignedRusanovFlux
@@ -263,7 +263,7 @@ end
         # follow from the sum
         bkd = BGKBlocks(BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-2)), Val(8))
         nbd = HyperCloudCore.num_blocks(bkd)
-        Yd  = [equilibrium_block(bkd, SVector(1.2, 0.3, 2.0), b) for b in 1:nbd]            # one particle, N = 1
+        Yd  = [HC.equilibrium_block(bkd, SVector(1.2, 0.3, 2.0), b) for b in 1:nbd]            # one particle, N = 1
         pv  = HyperCloudCore.block_fluid_velocity_partial(bkd, Yd, 1, nbd, 1:2, 1) + HyperCloudCore.block_fluid_velocity_partial(bkd, Yd, 1, nbd, 3:nbd, 1)
         @test pv ≈ block_moments(bkd, Yd, 1, nbd, 1) atol = 1e-14
         @test HyperCloudCore.finalize_fluid_velocity(bkd, pv) ≈ HyperCloudCore.block_fluid_velocity(bkd, Yd, 1, nbd, 1)
@@ -375,7 +375,7 @@ end
         bk = BGKBlocks(eq, Val(8))
         pg = bgk_block_grid(4, 8)
         bs = BlockState(bk, pg)
-        set_block_states!((x, b) -> equilibrium_block(bk, SVector(1.0, 0.3, 2.0), b), bs, pg)
+        set_block_states!((x, b) -> HC.equilibrium_block(bk, SVector(1.0, 0.3, 2.0), b), bs, pg)
         Y = parent(bs.data)
         @test HyperCloudCore.block_admissible(bk, Y, 4, 4, 2)
         Y[2] = -3 * Y[2]                                                              # block 1 of particle 2: negative mass
@@ -549,7 +549,7 @@ end
             @test maximum(abs.(g_std - g_blk)) < 1e-13
             @test prm.flip == (n == SVector(1.0, 0.0) && wv[1] == 0.0)
             d_std = DiffuseWall(1.0; accommodation = 0.5)(eq, f, wall)
-            prm_d = HyperCloudCore.block_wall_reduce(DiffuseWall(1.0; accommodation = 0.5), bk, Y, 1, 9, 1, wall)
+            prm_d = HyperCloudCore.block_wall_reduce(DiffuseWall(1.0; accommodation = 0.5), bk, Y, 1, 9, 1, wall, Y)   # (balanced at the mirror point)
             d_blk = vcat((HyperCloudCore.block_wall_apply(DiffuseWall(1.0; accommodation = 0.5), bk, Y[b], b, prm_d, wall, Y, 1, 9, 1) for b in 1:9)...)
             @test maximum(abs.(d_std - d_blk)) < 1e-13
         end
@@ -569,7 +569,7 @@ end
         # a species without a wall Maxwellian is mirrored, the other species get their wall state, as in the standard
         # form (one flag for the whole ghost mirrored every species). Blocks 1-4 are the first species, 5-7 the second.
         wd   = DiffuseWall(1.0)
-        prm0 = HyperCloudCore.block_wall_reduce(wd, mb, Ym, 1, 7, 1, wallm)
+        prm0 = HyperCloudCore.block_wall_reduce(wd, mb, Ym, 1, 7, 1, wallm, Ym)
         @test all(prm0.ok)
         prm1 = typeof(prm0)(prm0.alpha, prm0.rho_w, SVector(true, false), prm0.spec)
         full = [HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, prm0, wallm, Ym, 1, 7, 1) for b in 1:7]
