@@ -73,7 +73,7 @@ end
 # 1. HELPERS
 # =========================================================================
 
-"Dispatch to the pipeline named in `params[:sim_func_name]`."
+"Run `params` with the solver named in `params[:sim_func_name]` (`run_simulation` or one of its aliases), as PDEStudioCore does."
 run_sim(params) = getfield(HyperCloud, params[:sim_func_name])(params)
 
 """
@@ -194,7 +194,7 @@ bgk_wave_params(N; Nv = 16, tau = Inf, stepper = :RK3, order = 3, T = Float64) =
 "Sod shock tube for the 1D BGK model with γ = 1.4 (Chu-reduced pair f, h: `M = 2 Nv`)."
 bgk_sod_params(N; Nv = 16, tau = 1e-5) = Dict{Symbol, Any}(
     :PDE_name => :bgk, :PDE_D => 1, :PDE_gamma => 1.4, :PDE_Nv => Nv, :PDE_vmax => 6.0, :PDE_tau => tau,
-    :sim_func_name => :run_kinetic_simulation,                      # forwarded to run_bgk_simulation
+    :sim_func_name => :run_kinetic_simulation,                      # (an alias of run_simulation: a BGK equation runs BGK)
     :tmax => 0.2, :snapshots => 1,
     :Grid_domain => :rectangular, :Grid_mins => (-0.5,), :Grid_maxs => (0.5,), :Grid_Ns => (N,),
     :Grid_periodic => false, :Grid_bc => Dict{Int, AbstractBoundaryCondition}(1 => FixedDirichlet(), 2 => OutflowBC()),

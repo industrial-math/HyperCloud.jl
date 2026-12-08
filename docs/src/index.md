@@ -27,7 +27,7 @@ using HyperCloud
 
 function my_advection()
     shared = Dict{Symbol, Any}(
-        :sim_func_name => :run_direct_simulation,
+        :sim_func_name => :run_simulation,
         :tmax => 1.0, :snapshots => 20,
 
         :PDE_name => :linear, :PDE_velocities => ((1.0,),),   # u_t + u_x = 0
@@ -80,7 +80,7 @@ Every available key is listed in the [Configuration Reference](configuration.md)
 | `device.jl` | GPU placement and memory limit of the runners ([`storage_for`](@ref), [`set_memory_limit!`](@ref)). |
 | `checkpoint.jl` | Checkpoints of runs for exact restarts after a preemption ([`set_checkpointing!`](@ref), [`Checkpointing`](@ref)). |
 | `inbuilt_methods.jl` | [`create_method`](@ref), [`get_master_method_dict`](@ref), [`generate_relax_params`](@ref). |
-| `SimulationFunctions/` | The pipelines [`run_direct_simulation`](@ref), [`run_kinetic_simulation`](@ref) and [`run_bgk_simulation`](@ref). |
+| `SimulationFunctions/` | The runner [`run_simulation`](@ref) (direct, kinetic relaxation and BGK runs) and its aliases [`run_direct_simulation`](@ref), [`run_kinetic_simulation`](@ref), [`run_bgk_simulation`](@ref). |
 | `time_integration.jl` | The time loop [`solve_equation`](@ref) and snapshot storage. |
 | `Builder/reference.jl` | [`analytical_solution`](@ref) and the [`analytic_closure`](@ref) interface. |
 | `macros.jl` | [`@sim`](@ref), [`@plot`](@ref), [`@backup`](@ref). |

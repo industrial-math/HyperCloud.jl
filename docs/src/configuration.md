@@ -14,7 +14,7 @@ parameters, so any key below may appear in either place.
 
 | Key | Default | Meaning |
 |:----|:--------|:--------|
-| `:sim_func_name` | — | Pipeline to run: `:run_direct_simulation`, `:run_kinetic_simulation` or `:run_bgk_simulation`. Set automatically by `create_method`; BGK configurations (`:PDE_name => :bgk`) run [`run_bgk_simulation`](@ref) from either of the other two. |
+| `:sim_func_name` | — | The solver PDEStudioCore runs, by name (part of the parameter hash): `:run_simulation` for new configurations. Stored parameter sets name its aliases `:run_direct_simulation`, `:run_kinetic_simulation` or `:run_bgk_simulation` (also set by `create_method`); every name runs what the parameters describe (a BGK equation, a `Kinetic` namespace, or the PDE itself; `:run_direct_simulation` ignores the `Kinetic` namespace, as it always did), see [`run_simulation`](@ref). |
 | `:tmax` | — | Final time. `:Time_tmax` overrides it. |
 | `:snapshots` | — | Number of output intervals (≥ 1); `snapshots + 1` states are stored, including `t = 0`. |
 | `:remove_ghosts` | `true` | Drop boundary/ghost particles from the stored snapshots. |
@@ -191,7 +191,7 @@ The number of particles at the end is stored in the statistic `final_particle_co
 
 ## `Kinetic_` — relaxation system
 
-Only read by `run_kinetic_simulation`.
+`:Kinetic_velocities` makes a run (of a non-BGK equation, not named `:run_direct_simulation`) the kinetic relaxation, see [`run_simulation`](@ref); `:save_relax` is also read by BGK runs.
 
 | Key | Default | Meaning |
 |:----|:--------|:--------|
@@ -208,7 +208,7 @@ using HyperCloud, StaticArrays
 vels, idx = generate_relax_params(2.0, 1, 1)
 
 params = Dict{Symbol, Any}(
-    :sim_func_name => :run_kinetic_simulation,
+    :sim_func_name => :run_simulation,             # the Kinetic namespace below makes it the kinetic relaxation
     :tmax => 0.5, :snapshots => 10,
 
     :PDE_name => :burgers, :PDE_D => 1,
@@ -230,7 +230,7 @@ params = Dict{Symbol, Any}(
     :Kinetic_velocities => vels, :Kinetic_indices => idx, :Kinetic_epsilon => 1e-6,
 )
 
-sim = run_kinetic_simulation(params)   # `nothing` if anything failed (the error is logged)
+sim = run_simulation(params)           # `nothing` if anything failed (the error is logged)
 exact = analytical_solution(params)
 exact(SVector(0.3, 0.5))               # exact state at x = 0.3, t = 0.5
 ```

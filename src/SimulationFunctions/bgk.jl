@@ -4,8 +4,10 @@ export run_bgk_simulation
 """
     run_bgk_simulation(params::ParamDict) -> Union{AbstractSimData, Nothing}
 
-Runs the discrete-velocity BGK model (`:PDE_name => :bgk`, see [`BGKEquation`](@ref)) or a gas mixture
-(`:PDE_name => :bgk_mixture`, [`BGKMixture`](@ref)). The particle
+An alias of [`run_simulation`](@ref), kept for the parameter sets that name it in `:sim_func_name` (the name is part of
+their hash): it runs what the parameters describe. The BGK run, the physics of parameters with `:PDE_name => :bgk`
+or `:bgk_mixture` whatever their `:sim_func_name`, is the discrete-velocity BGK model (`:PDE_name => :bgk`, see
+[`BGKEquation`](@ref)) or a gas mixture (`:PDE_name => :bgk_mixture`, [`BGKMixture`](@ref)). The particle
 state is the distribution at the velocity nodes; the `IC` namespace gives the macroscopic state
 `(ρ, ρu..., E)` (initial conditions are built with `M = D + 2`, like an Euler run with the same `γ`; for a
 mixture the species' number moments `(n_s, n_s u_s..., e_s)`, `M = L (D + 2)`, see [`mixture_state`](@ref)), and
@@ -17,24 +19,17 @@ exactly as for the other equations.
 The returned snapshots hold the macroscopic moments `(ρ, ρu..., E)`, directly comparable with Euler
 runs (for a mixture the species' number moments, see [`species_primitives`](@ref)); with `:save_relax => true` they keep the
 full distributions instead.
-`run_direct_simulation` and `run_kinetic_simulation` forward BGK configurations here, so the method
-dictionaries work unchanged.
 """
-function run_bgk_simulation(params::ParamDict)::Union{AbstractSimData, Nothing}
-    return _run(params, _BGK())
-end
+run_bgk_simulation(params::ParamDict)::Union{AbstractSimData, Nothing} = run_simulation(params)
 
-# BGK configurations carry their own collision term, so the direct and kinetic runners hand them over.
-_is_bgk(params) = get(params, :PDE_name, nothing) in (:bgk, :bgk_mixture)
-
-"The physics of `run_bgk_simulation`: the discrete-velocity models with their collision term, standard or in blocks."
+"The BGK run (`run_simulation` with `:PDE_name => :bgk` or `:bgk_mixture`): the discrete-velocity models with their collision term, standard or in blocks."
 struct _BGK <: _Physics end
 _banner(::_BGK) = "BGK Simulation"
 _label(::_BGK) = "BGK"
 
 function _setup!(context::Dict, ::_BGK, eq, conf, params::ParamDict)
     eq isa DiscreteVelocityEquation ||
-        error("run_bgk_simulation needs a BGK equation (:PDE_name => :bgk or :bgk_mixture), got $(typeof(eq))")
+        error("the BGK run needs a BGK equation (:PDE_name => :bgk or :bgk_mixture), got $(typeof(eq))")
     W = _block_width(conf.PDE)
     W == 0 && _refuse_block_keys(conf.PDE)
     W > 0 && _save_relax(params) && error("the block form stores the macroscopic moments only (:save_relax is not available)")
@@ -69,7 +64,7 @@ _collision_label((explicit, implicit)) = isempty(explicit) && isempty(implicit) 
 _flat((explicit, implicit)) = (explicit..., implicit...)
 
 """
-    run_bgk_simulation with `:PDE_block_width => W`
+    The BGK run with `:PDE_block_width => W`
 
 The BGK model or the mixture on HyperCloudCore's block pipeline ([`BGKBlocks`](@ref), [`BGKBlockRelaxation`](@ref);
 [`MixtureBlocks`](@ref), [`MixtureBlockRelaxation`](@ref)): the state of `W` components per particle and block,

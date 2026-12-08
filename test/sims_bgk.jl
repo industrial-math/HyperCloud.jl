@@ -27,7 +27,7 @@ mixture_wave_params(N; epsilon = 1e-2, kappa = epsilon, masses = (1.0, 10.0), la
             @test log2(errs[1] / errs[2]) > 2.7                     # MUSCL3 / RK3 against the exact DVM solution
         end
 
-        @testset "Euler limit: Sod at τ = 1e-5 (IMEX, forwarded by run_kinetic_simulation)" begin
+        @testset "Euler limit: Sod at τ = 1e-5 (IMEX, named :run_kinetic_simulation)" begin
             err, sim = euler_l1(bgk_sod_params(200))
             @test sim !== nothing
             if sim !== nothing

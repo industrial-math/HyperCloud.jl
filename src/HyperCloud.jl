@@ -13,6 +13,7 @@ using Random
 using ProgressMeter
 using Dates
 import JLD2
+import PrecompileTools
 
 const _PROGRESS_BAR = Ref(true)
 const _PROGRESS_INTERVAL= Ref(1.)
@@ -34,6 +35,7 @@ include("SimulationFunctions/_main.jl")
 include("inbuilt_methods.jl")
 include("time_integration.jl")
 include("macros.jl")
+include("precompile.jl")   # (last: the workload runs the finished module)
 
 export @sim, @plot, @backup
 export enable_progress_bar!, set_progress_interval!

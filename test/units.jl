@@ -332,6 +332,7 @@ end
     end
 
     @testset "create_method pipeline inference and kwargs" begin
+        # (the guessed name only labels the parameters, see `run_simulation`; it enters the hash, so it stays)
         for ts in IMEX_STEPPERS
             @test last(create_method(ts, :MUSCL, 2))[:sim_func_name] === :run_kinetic_simulation
         end
@@ -339,6 +340,7 @@ end
             @test last(create_method(ts, :MUSCL, 2))[:sim_func_name] === :run_direct_simulation
         end
         @test last(create_method(:RK2, :MUSCL, 2; sim_func_name = :custom))[:sim_func_name] === :custom
+        @test last(create_method(:ARS222, :MUSCL, 2; sim_func_name = :run_simulation))[:sim_func_name] === :run_simulation
 
         d = last(create_method(:RK2, :Upwind, 1; Scheme_upwind_alg_nd = "Classic", MOOD_delta_relax = 1e-4))
         @test d[:Scheme_upwind_alg_nd] === :Classic   # strings that are names are converted to Symbols
