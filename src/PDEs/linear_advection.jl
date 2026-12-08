@@ -31,9 +31,6 @@ function LinearAdvection(velocities, ::Type{T}=eltype(velocities[1])) where {T}
     return LinearAdvection{D, M, T, L}(vel_svec, max_eigs)
 end
 
-@inline prim2cons(::LinearAdvection, U::State) = U
-@inline cons2prim(::LinearAdvection, W::State) = W
-
 @inline function flux(eq::LinearAdvection{D, M, T}, U::State) where {D, M, T}
     return Flux{D, M, T}(ntuple(Val(D)) do d
         State{M, T}(eq.vel[d] * U)
@@ -44,11 +41,11 @@ end
     return eq.max_eigs[d]
 end
 
-# The signed speed of scalar advection (the upwind schemes, WENO, UpwindFlux; systems need none)
+# The signed speed of scalar advection (the upwind schemes, WENO, UpwindFlux; systems need none). HyperCloudCore derives
+# the transport velocity of the Lagrangian movers from it (`fluid_velocity`: the speeds along all axes).
 @inline wave_speed(eq::LinearAdvection{D, 1}, U::State, d::Int) where {D} = eq.vel[d][1, 1]
 
-# Moving grids (scalar systems only: the transport velocity is unambiguous)
-@inline fluid_velocity(eq::LinearAdvection{D, 1, T}, U::State) where {D, T} = Space{D, T}(ntuple(d -> eq.vel[d][1, 1], Val(D)))
+# Moving grids (scalar systems only): the exact relative wave speed
 @inline max_eigenvalue(eq::LinearAdvection{D, 1, T}, U::State, d::Int, shift::Real) where {D, T} = abs(eq.vel[d][1, 1] - T(shift))
 
 # Fulfill the core API for kinetic relaxation speeds

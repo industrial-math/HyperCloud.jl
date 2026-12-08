@@ -8,9 +8,7 @@ Placeholder used by [`solve_equation`](@ref) when the time stepper exposes no
 maximum consistency order is 1.
 """
 struct NoFallbackGrad <: DivergenceInterpolator end
-HyperCloudCore.scheme_order(::NoFallbackGrad) = 1
-HyperCloudCore.divergence_degree(::NoFallbackGrad) = 1
-HyperCloudCore.update_size!(::NoFallbackGrad, ::Int) = nothing
+HyperCloudCore.scheme_order(::NoFallbackGrad) = 1          # (the CFL degree defaults to it, `update_size!` to a no-op)
 
 # =========================================================================
 # WHAT A RUN STORES BESIDES THE STATES: PER-PARTICLE ARRAYS OF THE GRID

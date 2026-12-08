@@ -8,22 +8,16 @@ The system mathematically enforces a strictly scalar state vector (`M = 1`) acro
 """
 struct BurgersEquation{D, T} <: HyperbolicPDE{D, 1, T} end
 
-@inline prim2cons(::BurgersEquation, u::State) = u
-@inline cons2prim(::BurgersEquation, w::State) = w
-
 @inline function flux(eq::BurgersEquation{D, T}, u::State{1, T}) where {D, T}
     return Flux{D, 1, T}(ntuple(_ -> State{1, T}(T(0.5) * u[1]^2), Val(D)))
 end
 
-@inline function max_eigenvalue(eq::BurgersEquation, u::State{1, T}, d::Int) where {T}
-    return abs(u[1])
-end
-
-# The signed characteristic speed f'(u) = u (the upwind schemes, WENO, UpwindFlux)
+# The signed characteristic speed f'(u) = u (the upwind schemes, WENO, UpwindFlux). HyperCloudCore derives the wave speed
+# bound `max_eigenvalue = |u|` and the transport velocity of the Lagrangian movers (`fluid_velocity`: u in every
+# direction) from it.
 @inline wave_speed(eq::BurgersEquation, u::State{1}, d::Int) = u[1]
 
-# Moving grids: transport velocity (u in every direction) and exact relative wave speed
-@inline fluid_velocity(eq::BurgersEquation{D, T}, u::State{1, T}) where {D, T} = Space{D, T}(ntuple(_ -> u[1], Val(D)))
+# Moving grids: the exact relative wave speed
 @inline max_eigenvalue(eq::BurgersEquation, u::State{1, T}, d::Int, shift::Real) where {T} = abs(u[1] - T(shift))
 
 # =========================================================================

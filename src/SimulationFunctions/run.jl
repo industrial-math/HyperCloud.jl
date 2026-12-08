@@ -54,11 +54,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
 
         # 4. Time Stepper and initial state
-        # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
-        # that they compile for the run's concrete types when called. Without it inference walked the few methods of
-        # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
-        # at the first run of a session, ~300 GiB allocated, whatever the run.)
-        stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
+        stepper = _build_stepper!(context, run, conf, params, pg, IC, adaptivity)
         _log_memory(context)
 
         # 5. Time Settings

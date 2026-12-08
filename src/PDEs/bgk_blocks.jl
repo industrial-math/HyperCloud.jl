@@ -40,19 +40,15 @@ end
 # (The closures of the block's kernel functions are `@inline`: one that the compiler kept as a call captured the whole
 # equation, and on a GPU every call built that closure in local memory, a copy of the equation per pair and axis; the
 # flux pass of a 3600-component mixture spent 15 ms per block in it; `closure_calls` in the tests checks them.)
-@inline HyperCloudCore.block_flux(bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int) where {D, W, T} =
-    Flux{D, W, T}(ntuple(@inline(d -> _block_speeds(bk, b, d) .* U), Val(D)))
 @inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks, U::State, d::Int, b::Int) = @inbounds bk.eq.max_speed[d]
 
 # The node speeds of a block are its transport speeds (HyperCloudCore's `block_transport_speeds`): Core's numerical fluxes
 # dissipate every velocity of the block with its own speed (also through UpwindFlux, AlignedRusanovFlux and in the ALE
 # frame), and the stepper tabulates them once for the flux pass, which reads them from that table (computed in the
-# kernel, the run-time index into the node tables copied the whole equation to local memory in every GPU thread)
+# kernel, the run-time index into the node tables copied the whole equation to local memory in every GPU thread). The
+# block flux `v_{k,d} f_k` is Core's default `block_flux` for a block equation with transport speeds, and so is the node
+# speed of a block of one velocity (`block_wave_speed`, for the speed-based schemes: Upwind, WENO).
 @inline HyperCloudCore.block_transport_speeds(bk::BGKBlocks, d::Int, b::Int) = _block_speeds(bk, b, d)
-
-# The node speed of a block of one velocity (the speed-based schemes: Upwind, WENO; the numerical fluxes take the
-# speeds from `block_transport_speeds`)
-@inline HyperCloudCore.block_wave_speed(bk::BGKBlocks{D, 1}, U::State, d::Int, b::Int) where {D} = _block_speeds(bk, b, d)[1]
 
 """
     block_moments(bk::BGKBlocks, Y, N, nb, p[, blocks::UnitRange]) -> State{D + 2}
@@ -107,11 +103,11 @@ Runs inside kernels.
 end
 block_moments(bk::BGKBlocks, bs::BlockState, p::Int) = block_moments(bk, parent(bs.data), bs.N[], bs.nb, p)
 
-# The Lagrangian movers of the block pipeline move the particle with the mean velocity of the moments
-@inline HyperCloudCore.block_fluid_velocity(bk::BGKBlocks{D, W, T}, Y, N::Int, nb::Int, p::Int) where {D, W, T} =
-    _primitives(bk.eq, block_moments(bk, Y, N, nb, p))[2]
-# The additive forms for a state split over devices (HyperCloudCore's `BlockDevices`): the moments of a block range,
-# the velocity and the admissibility from the summed moments
+# The Lagrangian movers of the block pipeline move the particle with the mean velocity of the moments, and the PAD of
+# MOOD across the blocks is the positivity of density and temperature of the moments (the per-block check of the pipeline
+# covers finiteness; individual f_k may dip below zero, as for the single state). Both in the additive form, which a state
+# split over devices exchanges (HyperCloudCore's `BlockDevices`) and from which Core's `block_fluid_velocity` and
+# `block_admissible` follow: the moments of a block range, the velocity and the admissibility from the summed moments
 HyperCloudCore.fluid_velocity_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = SVector{D + 2, T}
 @inline HyperCloudCore.block_fluid_velocity_partial(bk::BGKBlocks, Y, N::Int, nb::Int, blocks::UnitRange, p::Int) =
     block_moments(bk, Y, N, nb, p, blocks)
@@ -125,10 +121,6 @@ HyperCloudCore.admissible_partial_type(::BGKBlocks{D, W, T}) where {D, W, T} = S
 # over-estimated it)
 @inline HyperCloudCore.block_max_eigenvalue(bk::BGKBlocks{D, W, T}, U::State, d::Int, b::Int, shift::Real) where {D, W, T} =
     _max_relative_speed(bk.eq, d, T(shift))
-
-# The PAD of MOOD across the blocks: positive density and temperature of the moments (the per-block check of the
-# pipeline covers finiteness; individual f_k may dip below zero, as for the single state)
-@inline HyperCloudCore.block_admissible(bk::BGKBlocks, Y, N::Int, nb::Int, p::Int) = _admissible_moments(bk.eq, block_moments(bk, Y, N, nb, p))
 
 """
     equilibrium_block(bk::BGKBlocks, U::State{D + 2}, b::Int) -> State{W}

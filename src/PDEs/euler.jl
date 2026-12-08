@@ -179,8 +179,6 @@ is in these units (times a length with the default scaling).
     p > zero(T) || return T(NaN)
     return -rho * (log(p / (eq.gamma - one(T))) - eq.gamma * log(rho))
 end
-HyperCloudCore.has_specific_entropy(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
-HyperCloudCore.has_entropy_density(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
 
 """
     shock_sensor(eq::EulerEquation, U, G) -> (div_u, grad_p)
@@ -202,7 +200,6 @@ where `div_u < −σ_v` or `grad_p > σ_p`.
     end
     return (_euler_divergence(U, G, rho, Val(D)), gp / p)
 end
-HyperCloudCore.has_shock_sensor(::EulerEquation{D, M, T, <:Conservative}) where {D, M, T} = true
 
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T, <:Conservative}, U::State{M, T}, d::Int) where {D, M, T}
     rho = max(U[1], _euler_floor(T))

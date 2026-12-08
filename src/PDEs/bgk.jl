@@ -122,8 +122,9 @@ end
 Kinetic equations whose particle state is a distribution sampled at discrete velocities, with the diagonal
 transport `∂_t f_k + v_k·∇f_k = …` ([`BGKEquation`](@ref), [`BGKMixture`](@ref)). A subtype provides the
 velocity of every state component along an axis (`_component_speeds(eq, Val(d))`), `moments`,
-`is_admissible`, `fluid_velocity` and `max_eigenvalue`; the flux and HyperCloudCore's `transport_speeds` (the
-per-velocity upwind dissipation of its numerical fluxes, static and in the moving frames) are shared.
+`is_admissible`, `fluid_velocity` and `max_eigenvalue`; HyperCloudCore's `transport_speeds` (the per-velocity upwind
+dissipation of its numerical fluxes, static and in the moving frames) is shared, and the flux `v_{k,d} f_k` is Core's
+default for an equation with transport speeds.
 """
 abstract type DiscreteVelocityEquation{D, M, T} <: HyperbolicPDE{D, M, T} end
 
@@ -222,12 +223,6 @@ end
 @generated function _component_speeds(eq::BGKEquation{D, M, T, NV1, NV}, ::Val{d}) where {D, M, T, NV1, NV, d}
     terms = [:(eq.center[$d] + eq.nodes[$(_node_index(NV1, NV, k, d))]) for k in 1:M]
     return :(@inbounds State{$M, $T}(($(terms...),)))
-end
-
-# `Flux{D, M, T}((g(speeds_1), …, g(speeds_D)))` with the speeds of every axis (`g(speeds, d)`), unrolled over D.
-@generated function _per_axis(g::G, eq::DiscreteVelocityEquation{D, M, T}) where {G, D, M, T}
-    terms = [:(g(_component_speeds(eq, Val($d)), $d)) for d in 1:D]
-    return :(Flux{$D, $M, $T}(($(terms...),)))
 end
 
 # =========================================================================
@@ -452,8 +447,7 @@ euler_limit(eq::BGKEquation{D, M, T}) where {D, M, T} = EulerEquation(Val(D), T,
 # HYPERCLOUDCORE API
 # =========================================================================
 
-@inline flux(eq::DiscreteVelocityEquation{D, M, T}, U::State{M, T}) where {D, M, T} = _per_axis((v, d) -> v .* U, eq)
-
+# (the flux `v_{k,d} f_k` is HyperCloudCore's default for an equation with `transport_speeds`, see below)
 @inline max_eigenvalue(eq::BGKEquation, U::State, d::Int) = @inbounds eq.max_speed[d]
 
 "Admissible BGK state (MOOD PAD): finite, with positive density and temperature (individual `f_k` may dip below zero)."
@@ -494,12 +488,9 @@ standard form.
 """
 @inline HyperCloudCore.entropy_density(eq::BGKEquation{D, M, T}, f::State{M, T}) where {D, M, T} =
     HyperCloudCore.entropy_density(euler_limit(eq), moments(eq, f))
-HyperCloudCore.has_specific_entropy(::BGKEquation) = true
-HyperCloudCore.has_entropy_density(::BGKEquation) = true
 "`(div u, Σ_d |∂_d p| / p)` of the moments of the distribution `f` with the gradient `G` (see the method of `EulerEquation`)."
 @inline HyperCloudCore.shock_sensor(eq::BGKEquation{D, M, T}, f::State{M, T}, G) where {D, M, T} =
     HyperCloudCore.shock_sensor(euler_limit(eq), moments(eq, f), ntuple(d -> moments(eq, @inbounds(G[d])), Val(D)))
-HyperCloudCore.has_shock_sensor(::BGKEquation) = true
 
 # The transport is linear and diagonal: HyperCloudCore's `transport_speeds` hook (the velocities of all components along
 # `d`). With it Core's `RusanovFlux` (and `UpwindFlux`, `AlignedRusanovFlux`) is the exact upwind flux of every velocity,
