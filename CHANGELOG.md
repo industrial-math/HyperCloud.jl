@@ -4,6 +4,17 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+Needs the HyperCloudCore release with the kernel form of wall operators.
+
+### Changed
+
+- GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
+  accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
+  the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
+  hashes are unchanged; runs that call the Newton solve change at round-off (≤ 5e-14).
+
+## [0.9.1] - 2026-12-08
+
 Needs the HyperCloudCore release with its pull requests #81 and #82.
 
 ### Changed
@@ -341,7 +352,8 @@ walls at ≤ 2e-14); see *Migration* at the end of this section.
 
 - First registered release of the physics and workflow layer split off HyperCloudCore: linear advection, Burgers and Euler equations, kinetic relaxation source terms, initial conditions, `build_equation` and the reference solutions, the runners `run_direct_simulation` and `run_kinetic_simulation`, the `@sim`/`@plot`/`@backup` macros and the built-in examples. Requires HyperCloudCore 0.5.1 and PDEStudioCore 0.3.
 
-[Unreleased]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.8...v0.9.0
 [0.8.8]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/industrial-math/HyperCloud.jl/compare/v0.8.6...v0.8.7
