@@ -22,3 +22,9 @@ end
         @test exact(SVector(0.5, 1.0)) == SVector(0.5)
     end
 end
+
+@testset "Namespace extraction supports UTF-8 prefixes and separators" begin
+    params = Dict(Symbol("Grid→Ns") => (20,), Symbol("État→ρ") => 1.0, :Other => 42)
+    @test extract_namespace(params, :Grid; separator = "→") == Dict(:Ns => (20,))
+    @test extract_namespace(params, :État; separator = "→") == Dict(:ρ => 1.0)
+end

@@ -7,13 +7,13 @@ Extracts all keys from a dictionary that start with the given `prefix` followed 
 """
 function extract_namespace(params::Dict, prefix::Symbol; separator::String="_")
     prefix_str = string(prefix) * separator
-    len = length(prefix_str)
+    first_suffix = ncodeunits(prefix_str) + 1
     
     extracted = Dict{Symbol, Any}()
     for (k, v) in params
         k_str = string(k)
         if startswith(k_str, prefix_str)
-            new_key = Symbol(k_str[len+1:end])
+            new_key = Symbol(k_str[first_suffix:end])
             extracted[new_key] = v
         end
     end
