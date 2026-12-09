@@ -42,3 +42,15 @@ end
         @test HC.restarts(ck) == 0
     end
 end
+
+@testset "Subnormal relaxation time preserves a finite equilibrium" begin
+    vels, edges = generate_relax_params(2.0, 1, 1)
+    eq = BurgersEquation{1, Float32}()
+    ctx = Dict{Symbol, Any}(:T => Float32, :D => 1, :M => 1, :Equation => eq)
+    _, source = build_kinetic_system(Dict(:velocities => vels, :indices => edges, :epsilon => 1f-39), ctx)
+    pg, _ = test_grid((0.0,), (1.0,), (20,); M = 2)
+    equilibrium = SVector(0.625f0, 0.375f0)
+    @test HyperCloud.evaluate_source(source, equilibrium, 1, pg, 0f0) == zero(equilibrium)
+    @test HyperCloud.implicit_solve(source, SVector(0.5f0, 0.5f0), 0.005f0, 1, pg, 0f0) ≈ equilibrium
+    @test HyperCloud.implicit_solve(source, equilibrium, 1f0, 1, pg, 0f0) == equilibrium
+end

@@ -49,6 +49,19 @@ struct RelaxationSourceTerm{D, NM, NK, T, MEQ <: HyperbolicPDE} <: AbstractImpli
     inv_epsilon::T
     coefficients::State{NM, T}
     scaled_inv_speeds::SVector{NK, Space{D, T}}
+    epsilon::T
+end
+
+# Keep the raw-field constructors, which take the inverse rather than epsilon.
+function RelaxationSourceTerm{D, NM, NK, T, MEQ}(km, macro_eq, inv_epsilon, coefficients,
+                                                scaled_inv_speeds) where {D, NM, NK, T, MEQ}
+    return RelaxationSourceTerm{D, NM, NK, T, MEQ}(
+        km, macro_eq, inv_epsilon, coefficients, scaled_inv_speeds, inv(T(inv_epsilon)))
+end
+
+function RelaxationSourceTerm(km::Kin2Macro{NM, NK}, macro_eq::MEQ, inv_epsilon::T,
+                              coefficients::State{NM, T}, scaled_inv_speeds::SVector{NK, Space{D, T}}) where {D, NM, NK, T, MEQ}
+    return RelaxationSourceTerm{D, NM, NK, T, MEQ}(km, macro_eq, inv_epsilon, coefficients, scaled_inv_speeds)
 end
 
 function RelaxationSourceTerm(
@@ -69,7 +82,7 @@ function RelaxationSourceTerm(
     end
     
     return RelaxationSourceTerm(
-        km, macro_eq, one(T) / eps, coeffs, SVector{NK, Space{D, T}}(scaled_inv_speeds)
+        km, macro_eq, one(T) / eps, coeffs, SVector{NK, Space{D, T}}(scaled_inv_speeds), eps
     )
 end
 
@@ -82,7 +95,12 @@ end
 @inline function evaluate_source(rs::RelaxationSourceTerm{D, NM, NK, T}, U_kinetic::State{NK, T}, p_idx::Int, pg::ParticleGrid, t::Real) where {D, NM, NK, T}
     u_macro = rs.km(U_kinetic)
     flux_vals = flux(rs.macro_eq, u_macro)
-    return State{NK, T}(ntuple(k -> (_kinetic_maxwellian(rs, u_macro, flux_vals, k) - U_kinetic[k]) * rs.inv_epsilon, Val(NK)))
+    return State{NK, T}(ntuple(Val(NK)) do k
+        @inline
+        delta = _kinetic_maxwellian(rs, u_macro, flux_vals, k) - U_kinetic[k]
+        # At subnormal epsilon even a representable rate can have an overflowing reciprocal.
+        isfinite(rs.inv_epsilon) ? delta * rs.inv_epsilon : delta / rs.epsilon
+    end)
 end
 
 
@@ -95,13 +113,25 @@ end
     t::Real      
 ) where {D, NM, NK, T}
     
-    dt_over_eps = T(dt_coeff) * rs.inv_epsilon
-    denom = one(T) / (one(T) + dt_over_eps)
-
+    dt = T(dt_coeff)
+    dt_over_eps = isfinite(rs.inv_epsilon) ? dt * rs.inv_epsilon : dt / rs.epsilon
     u_macro = rs.km(Y_in)
     flux_vals = flux(rs.macro_eq, u_macro)
 
-    return State{NK, T}(ntuple(k -> (Y_in[k] + dt_over_eps * _kinetic_maxwellian(rs, u_macro, flux_vals, k)) * denom, Val(NK)))
+    if isinf(dt_over_eps)
+        # Divide the numerator and denominator by dt/epsilon before it can form Inf/Inf.
+        eps_over_dt = rs.epsilon / dt
+        scaled_denom = inv(one(T) + eps_over_dt)
+        return State{NK, T}(ntuple(Val(NK)) do k
+            @inline
+            (Y_in[k] * eps_over_dt + _kinetic_maxwellian(rs, u_macro, flux_vals, k)) * scaled_denom
+        end)
+    end
+    denom = one(T) / (one(T) + dt_over_eps)
+    return State{NK, T}(ntuple(Val(NK)) do k
+        @inline
+        (Y_in[k] + dt_over_eps * _kinetic_maxwellian(rs, u_macro, flux_vals, k)) * denom
+    end)
 end
 
 # =========================================================================
