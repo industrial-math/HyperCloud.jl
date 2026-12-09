@@ -320,13 +320,19 @@ end
 end
 
 # The conservative discrete Maxwellian is f_k = exp(α·ψ_k) (2π θ̂)^(K/2), h_k = (K/2) θ̂ f_k with
-# ψ_k = (1, v_k, |v_k|²/2) and θ̂ = -1/α_E. Its moments are the gradient of the convex dual potential
+# ψ_k = (1, v_k, |v_k|²/2) and θ̂ = -1/α_E when K > 0. With K = 0 the velocity grid is finite and α_E
+# has no sign restriction. Its moments are the gradient of the convex dual potential
 # Φ(α) = Σ_k w_k exp(α·ψ_k) (2π θ̂)^(K/2), so the Newton matrix (the Hessian of Φ) is symmetric positive
 # definite. Returns the moments m(α), the Hessian J(α) and the moment scale.
-@inline function _equilibrium_system(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
-    θh = -one(T) / α[P]
+@inline function _chu_parameters(eq::_NewtonEq, αE::T) where {T}
+    _has_h(eq) || return zero(T), zero(T), zero(T)
+    θh = -one(T) / αE
     c  = T(0.5) * eq.K
-    lognorm = c * log(T(2π) * θh)
+    return θh, c, c * log(T(2π) * θh)
+end
+
+@inline function _equilibrium_system(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
+    θh, c, lognorm = _chu_parameters(eq, α[P])
     S0 = zero(T)
     S1 = zero(SVector{P, T})
     S2 = zero(SMatrix{P, P, T})
@@ -448,7 +454,7 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
         accepted = false
         for _ in 1:_BGK_LINE_SEARCH_STEPS
             αn = α - step * Δ
-            if all(isfinite, αn) && αn[P] < zero(T)
+            if all(isfinite, αn) && (!_has_h(eq) || αn[P] < zero(T))
                 mn, Jn = _equilibrium_system(eq, αn)
                 resn = _scaled_residual(mn - U, scale)
                 if resn < res
@@ -465,9 +471,7 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
 end
 
 @inline function _equilibrium_state(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    lognorm = c * log(T(2π) * θh)
+    θh, c, lognorm = _chu_parameters(eq, α[P])
     return State{M, T}(ntuple(k -> _equilibrium_value(eq, α, k, θh, c, lognorm), Val(M)))
 end
 
@@ -478,9 +482,8 @@ Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibri
 (`exp(α·ψ_k)` for `k ≤ NV`, the internal-energy part `(K/2) θ̂ exp(α·ψ_k)` of the Chu reduction beyond).
 """
 @inline function equilibrium_component(eq::BGKEquation{D, M, T}, α::SVector{P, T}, k::Int) where {D, M, T, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    return _equilibrium_value(eq, α, k, θh, c, c * log(T(2π) * θh))
+    θh, c, lognorm = _chu_parameters(eq, α[P])
+    return _equilibrium_value(eq, α, k, θh, c, lognorm)
 end
 
 # `W` components of the Maxwellian with the parameters `α`, from the component `off + 1` of the species' state on (a block

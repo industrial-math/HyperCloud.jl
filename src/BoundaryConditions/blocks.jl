@@ -167,9 +167,7 @@ _diffuse_params_type(::Union{DiffuseWall, _PartialDiffuse}, L, P, T) = DiffuseBl
 @inline function _block_wall_density(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, Y, N::Int, g::Int, boff::Int, w::Space{D, T},
                                      n::Space{D, T}, ::Val{W}) where {D, M, T, NV1, NV, P, W}
     # (the constants of `equilibrium_component`, once instead of a `log` per node: the same values)
-    θh = -one(T) / α[P]
-    ch = T(0.5) * eq.K
-    lognorm = ch * log(T(2π) * θh)
+    θh, ch, lognorm = _chu_parameters(eq, α[P])
     return _returning(_flux_balance(@inline(k -> _block_component(Y, N, g, boff, Val(W), k)),
                                     @inline(k -> _equilibrium_value(eq, α, k, θh, ch, lognorm)), eq, w, n), zero(T))
 end
