@@ -28,3 +28,17 @@ end
     @test extract_namespace(params, :Grid; separator = "→") == Dict(:Ns => (20,))
     @test extract_namespace(params, :État; separator = "→") == Dict(:ρ => 1.0)
 end
+
+@testset "A reused checkpoint handle starts with zero restarts" begin
+    mktempdir() do dir
+        ck = Checkpointing(joinpath(dir, "run.jld2"))
+        xs, us, ts = [[SVector(0.0)]], [[SVector(1.0)]], [0.0]
+        loop = (; t = 0.0, k_step = 0, restarts = 0)
+        HC._write_checkpoint(ck, nothing, loop, xs, us, ts)
+        @test HC._resume!(identity, ck, xs, us, ts) == loop
+        @test HC.restarts(ck) == 1
+        remove_checkpoint(ck)
+        @test HC._resume!(identity, ck, xs, us, ts) === nothing
+        @test HC.restarts(ck) == 0
+    end
+end
