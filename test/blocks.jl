@@ -600,9 +600,12 @@ end
                    DiffuseWall(1.2; velocity = (0.1, -0.1), conservative = true))
             k = kernel_tables(Array, wd)
             full = wd.accommodation == 1
-            # (the partial form compiles the operator's code; the fully diffuse one other code around the same arithmetic,
-            # where the `muladd`s of `exp` may fuse differently: round-off)
-            same(a, b) = full ? isapprox(a, b; rtol = 1e-13) : a === b
+            # (both kernel forms compile other code than the plain operator around the same arithmetic: the fully diffuse
+            # one without the specular share, the partial one with static component selection and one Newton call site
+            # per species. The `muladd`s may fuse differently, so they agree to round-off, and which bits come out
+            # depends on the compiler's options: the partial form was bitwise equal locally and one ulp off in CI with
+            # bounds checks and coverage on Julia 1.13)
+            same(a, b) = isapprox(a, b; rtol = 1e-13)
             @test k isa HC._DiffuseKernel{full} && uses_wall_state(k) && kernel_tables(Array, SlipWall()) === SlipWall()
             @test HyperCloudCore.wall_reduction_type(k, bk) ===
                   (full ? HC.DiffuseBlockParams{1, 4, Float64, Nothing} : HyperCloudCore.wall_reduction_type(wd, bk))
@@ -623,4 +626,17 @@ end
                            HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, pd, wallm, Ym, 1, 7, 1)) for b in 1:7)
         end
     end
+end
+
+@testset "Partial diffuse wall: the static component selection of the device path reads what the direct one does" begin
+    # (`_WallBlockSelect` selects a block's component with static indices unless the storage is an `Array`, so the CPU
+    # backends never run that method: a view stands in for a device array here)
+    W, N, nb = 4, 3, 6
+    Y   = [SVector{W, Float64}(ntuple(j -> 100.0 * i + j, W)) for i in 1:(nb * N)]
+    cpu = HC._WallBlockSelect(Y)
+    dev = HC._WallBlockSelect(view(Y, :))
+    args(sel) = typeof.((sel, N, 1, 0, Val(W), 1))
+    @test which(HC._block_component, args(dev)) != which(HC._block_component, args(cpu))
+    @test all(HC._block_component(dev, N, g, boff, Val(W), k) === HC._block_component(cpu, N, g, boff, Val(W), k) ===
+              Y[(boff + (k - 1) ÷ W) * N + g][(k - 1) % W + 1] for g in 1:N, boff in 0:2, k in 1:(3W))
 end

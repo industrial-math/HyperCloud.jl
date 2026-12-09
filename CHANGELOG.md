@@ -12,6 +12,10 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
   hashes are unchanged; runs that call the Newton solve change at round-off (≤ 5e-14).
+- GPU: diffuse walls with an accommodation below one select the reflected components with static indices and
+  fit their Maxwellians through one Newton call site: the block wall apply keeps 0 B of local memory per work item
+  instead of 1–2 kB, the reduce 0.1–0.3 kB instead of 0.6–1.2 kB. Two runs with such walls change in the last bit
+  (≤ 5e-16); fully diffuse walls are unchanged. (#83)
 
 ## [0.9.1] - 2026-12-08
 
