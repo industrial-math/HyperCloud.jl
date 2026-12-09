@@ -624,3 +624,16 @@ end
         end
     end
 end
+
+@testset "Partial diffuse wall: the static component selection of the device path reads what the direct one does" begin
+    # (`_WallBlockSelect` selects a block's component with static indices unless the storage is an `Array`, so the CPU
+    # backends never run that method: a view stands in for a device array here)
+    W, N, nb = 4, 3, 6
+    Y   = [SVector{W, Float64}(ntuple(j -> 100.0 * i + j, W)) for i in 1:(nb * N)]
+    cpu = HC._WallBlockSelect(Y)
+    dev = HC._WallBlockSelect(view(Y, :))
+    args(sel) = typeof.((sel, N, 1, 0, Val(W), 1))
+    @test which(HC._block_component, args(dev)) != which(HC._block_component, args(cpu))
+    @test all(HC._block_component(dev, N, g, boff, Val(W), k) === HC._block_component(cpu, N, g, boff, Val(W), k) ===
+              Y[(boff + (k - 1) ÷ W) * N + g][(k - 1) % W + 1] for g in 1:N, boff in 0:2, k in 1:(3W))
+end
