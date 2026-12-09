@@ -60,28 +60,28 @@ Reviewed-by = ["blhackslash <dev@blackslash.win>"]
 # entries keep the levels version 3 read (a new session's review is A1, a self-check A0).
 
 [[commits]]
-commit = "c276d39"
+commit = "c276d3945f8135e67b69df96a97530b347de5800"
 AI-Generation = "G3"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H0"
 Reviewed-by = ["Pascal Jung <dev@blackslash.win>"]
 
 [[commits]]
-commit = "04a3f13"
+commit = "04a3f13238ce4e22db554d8fe21a8d0bb1bab520"
 AI-Generation = "G3"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H1"
 Reviewed-by = ["Pascal Jung <dev@blackslash.win>"]
 
 [[commits]]
-commit = "3ea2561"
+commit = "3ea25618e3a701ea03860289a7284003b26d5861"
 AI-Generation = "G2"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H1"
 Reviewed-by = ["Pascal Jung <dev@blackslash.win>"]
 
 [[commits]]
-commit = "8ec6a61"
+commit = "8ec6a6135d73e429abfee93f39f33ff4aa9cfbda"
 AI-Generation = "G2"
 Assisted-by = ["Claude Opus 5 (Anthropic)"]
 Human-Review = "H1"
