@@ -46,3 +46,11 @@ HyperCloud.relaxation_time(::DensityRelaxationForTest, ρ, θ) = inv(Float64(ρ)
         @test relaxation_time(gas, U) === T(0.5)
     end
 end
+
+@testset "Gauss–Hermite quadrature supports specular walls" begin
+    nodes, weights = velocity_grid(:gauss_hermite, 9, 6)
+    @test nodes == -reverse(nodes)
+    @test weights == reverse(weights)
+    eq = BGKEquation(Val(1), nodes, weights, 1.4, ConstantRelaxationTime(1.0))
+    @test HyperCloud._check_wall_op(SlipWall(), eq, 1) === nothing
+end

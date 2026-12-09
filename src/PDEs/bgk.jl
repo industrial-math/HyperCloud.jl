@@ -94,6 +94,8 @@ function velocity_grid(kind::Symbol, Nv::Int, vmax::Real, ::Type{T} = Float64) w
         weights = fill(dv, Nv)
     elseif kind === :gauss_hermite
         x = eigvals(SymTridiagonal(zeros(Nv), [sqrt(j / 2) for j in 1:(Nv - 1)]))
+        # Restore the exact reflection symmetry of the quadrature after the eigensolve.
+        x = (x - reverse(x)) / 2
         # w_j e^{x_j^2} = 1 / Σ_k φ_k(x_j)^2 with the orthonormal Hermite functions φ_k (no over- or underflow)
         W = map(x) do xj
             φ_prev, φ = 0.0, π^(-0.25) * exp(-xj^2 / 2)
