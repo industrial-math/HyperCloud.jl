@@ -64,6 +64,7 @@ _check_relaxation(::RelaxationTimeModel) = true
 
 _convert_relaxation(::Type{T}, m::ConstantRelaxationTime) where {T} = ConstantRelaxationTime{T}(T(m.tau))
 _convert_relaxation(::Type{T}, m::ViscosityRelaxationTime) where {T} = ViscosityRelaxationTime{T}(T(m.mu_ref), T(m.omega))
+_convert_relaxation(::Type, m::RelaxationTimeModel) = m
 
 # =========================================================================
 # VELOCITY GRIDS
@@ -317,7 +318,7 @@ end
 
 @inline function relaxation_time(eq::BGKEquation{D, M, T}, U::SVector{P, T}) where {D, M, T, P}
     ρ, _, θ = _primitives(eq, U)
-    return relaxation_time(eq.relaxation, ρ, θ)
+    return T(relaxation_time(eq.relaxation, ρ, θ))
 end
 
 # The conservative discrete Maxwellian is f_k = exp(α·ψ_k) (2π θ̂)^(K/2), h_k = (K/2) θ̂ f_k with

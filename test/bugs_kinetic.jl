@@ -32,3 +32,17 @@ end
     polyatomic = BGKEquation(Val(3), nodes, weights, prevfloat(gamma), ConstantRelaxationTime(1f0))
     @test num_blocks(BGKBlocks(polyatomic, Val(8))) == 16
 end
+
+struct DensityRelaxationForTest <: RelaxationTimeModel end
+HyperCloud.relaxation_time(::DensityRelaxationForTest, ρ, θ) = inv(Float64(ρ))
+
+@testset "Custom BGK relaxation model" begin
+    for T in (Float32, Float64)
+        nodes, weights = velocity_grid(:uniform, 8, 5, T)
+        eq = BGKEquation(Val(1), nodes, weights, 1.4, DensityRelaxationForTest())
+        U = SVector{3, T}(2, 0, 5)
+        @test relaxation_time(eq, U) === T(0.5)
+        gas = HyperCloudCore.kernel_tables(Array, eq)
+        @test relaxation_time(gas, U) === T(0.5)
+    end
+end
