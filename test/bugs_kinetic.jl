@@ -54,3 +54,35 @@ end
     eq = BGKEquation(Val(1), nodes, weights, 1.4, ConstantRelaxationTime(1.0))
     @test HyperCloud._check_wall_op(SlipWall(), eq, 1) === nothing
 end
+
+# Pair the incident distribution with the outgoing part of the ghost at the wall.
+function kinetic_wall_flux(eq, incident, ghost, wall)
+    return sum(1:num_velocities(eq)) do k
+        v, w = velocity_node(eq, k)
+        c = dot(v - wall.velocity, wall.normal)
+        w * c * (c > 0 ? incident[k] : ghost[k])
+    end
+end
+
+@testset "Specular reflection at a nearly axis-aligned wall" begin
+    for T in (Float32, Float64)
+        nodes, weights = velocity_grid(:uniform, 7, 4, T)
+        eq = BGKEquation(Val(2), nodes, weights, 5 / 3, ConstantRelaxationTime(one(T)))
+        n = normalize(SVector{2, T}(1, 0.001))
+        wall = WallPoint(zero(n), n, zero(T), zero(n))
+        f, ok = equilibrium(eq, SVector{4, T}(1, 0.3, 0.4, 1.625))
+        @test ok
+        op = SlipWall()
+        ghost = op(eq, f, wall)
+        @test abs(kinetic_wall_flux(eq, f, ghost, wall)) <= 16eps(T)
+        # With seven nodes per direction some blocks straddle the f/h boundary.
+        Y = [SVector(f[k], f[k + 1]) for k in 1:2:length(f)]
+        bk = HyperCloudCore.kernel_tables(Array, BGKBlocks(eq, Val(2)))
+        prm = HyperCloudCore.block_wall_reduce(op, bk, Y, 1, length(Y), 1, wall)
+        @test !prm.flip
+        g = vcat((HyperCloudCore.block_wall_apply(op, bk, Y[b], b, prm, wall, Y, 1, length(Y), 1)
+                  for b in eachindex(Y))...)
+        @test g ≈ ghost rtol = 32eps(T)
+        @test abs(kinetic_wall_flux(eq, f, g, wall)) <= 16eps(T)
+    end
+end

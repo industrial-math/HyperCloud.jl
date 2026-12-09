@@ -78,11 +78,12 @@ end
 
 # The axis a unit normal is aligned with, 0 if none
 @inline function _axis_of(n::Space{D, T}) where {D, T}
-    ax = 0
-    for d in 1:D
-        abs(abs(n[d]) - one(T)) <= T(1e-6) && (ax = d)
+    ax = _unrolled_fold(0, Val(D)) do ax, d
+        @inline
+        iszero(n[d]) && return ax
+        return iszero(ax) && abs(n[d]) == one(T) ? d : -1
     end
-    return ax
+    return max(ax, 0)
 end
 
 # Component whose velocity is that of `k` with the node index along axis `d` flipped (symmetric node sets)
