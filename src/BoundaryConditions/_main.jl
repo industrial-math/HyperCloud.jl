@@ -250,8 +250,8 @@ end
 # The kernel form of a diffuse wall (HyperCloudCore's `kernel_tables`: the operator the kernels of a run get, the plain
 # `DiffuseWall` on the host): its temperature, sliding velocity and accommodation, with whether it is fully diffuse in
 # the type. The kernels of a fully diffuse wall (`FULL = true`, accommodation 1: most walls) contain no specular share,
-# no reflection off the velocity grid and no parameters of it; those of a wall with an accommodation below one
-# (`FULL = false`) are what the plain `DiffuseWall` compiles to.
+# no reflection off the velocity grid and no parameters of it. The partial form (`FULL = false`) in the block pipeline
+# selects reflected components with static indices and reuses the Newton call site across the fits of each species.
 struct _DiffuseKernel{FULL, T, V}
     temperature::T
     velocity::V
