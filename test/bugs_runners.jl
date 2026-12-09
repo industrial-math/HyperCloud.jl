@@ -12,3 +12,13 @@
         @test data.metadata[:steps] == steps
     end
 end
+
+@testset "Burgers rarefaction is invariant to the scale of its normal" begin
+    geom = test_domain((-2.0,), (2.0,), false)
+    eq = BurgersEquation{1, Float64}()
+    for normal in (1.0, 1e-15)
+        ic = Riemann(SVector(0.0), SVector(1.0), SVector(0.0), SVector(normal))
+        exact = analytic_closure(eq, ic, geom)
+        @test exact(SVector(0.5, 1.0)) == SVector(0.5)
+    end
+end
