@@ -280,7 +280,7 @@
         # into a static vector of the kernel arguments (the velocity grid, the species' offsets, the masses), or a closure
         # kept as a call, copies all arguments of a GPU kernel to local memory (kilobytes per thread in the wall kernels of
         # the lid cavity on a V100). Every kernel of a step of the mixture in blocks with a cold conservative wall and a
-        # moving one at the temperature of the gas (local faces), the slip and diffuse ghost walls compiled in.
+        # moving one at the temperature of the gas (local faces), plus the ghost-wall passes of a partial diffuse wall.
         lam  = [19.96 1.153; 1.153 17.52]
         mix  = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
         cons(T) = diffuse_wall(T; conservative = true)
@@ -297,14 +297,25 @@
         @eval HyperCloudCore.foreach_particle(body::F, b::_RecordingBackend, N::Int, args::Tuple) where {F} =
             (HyperCloudCore.record_launch!(b.launches, body, args); foreach_particle(body, PolyesterBackend(), N, args))
         rb  = Base.invokelatest(_RecordingBackend, Any[])
-        sim = try
-            Base.invokelatest(with_backend, () -> run_bgk_simulation(conf), rb)
+        rb_partial = Base.invokelatest(_RecordingBackend, Any[])
+        partial_conf = merge(conf, Dict{Symbol, Any}(:tmax => 1e-4, :Grid_bc => BCD(
+            1 => diffuse_wall(1.0; accommodation = 0.8), 2 => diffuse_wall(:gas; velocity = (0.1,), accommodation = 0.8))))
+        sim, partial_sim = try
+            (Base.invokelatest(with_backend, () -> run_bgk_simulation(conf), rb),
+             Base.invokelatest(with_backend, () -> run_bgk_simulation(partial_conf), rb_partial))
         finally
             Base.delete_method(only(methods(HyperCloudCore.foreach_particle, Tuple{Any, _RecordingBackend, Int, Tuple})))
         end
-        @test sim !== nothing
+        @test sim !== nothing && partial_sim !== nothing
         found = HyperCloudCore.kernel_ir_findings(rb.launches; skip = r"^_block_reduce_all!")   # (the snapshots reduce on the host form)
         @test any(f -> occursin("_wall_half_body!", f.label), found) && any(f -> occursin("_wall_emit_body!", f.label), found)
+        partial_walls = filter(rb_partial.launches) do (body, types)
+            occursin(r">_block_wall_(reduce|apply)_body!", HyperCloudCore.kernel_label(body, types))
+        end
+        partial_found = HyperCloudCore.kernel_ir_findings(partial_walls)
+        @test any(f -> endswith(f.label, "_block_wall_reduce_body!"), partial_found) &&
+              any(f -> endswith(f.label, "_block_wall_apply_body!"), partial_found)
+        append!(found, partial_found)
         bad = [(f.label, f.dynamic) for f in found if !isempty(f.dynamic)]
         @test isempty(bad)
         isempty(bad) || @info "run-time indices into the kernel arguments" bad
