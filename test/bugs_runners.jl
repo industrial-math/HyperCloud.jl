@@ -54,3 +54,11 @@ end
     @test HyperCloud.implicit_solve(source, SVector(0.5f0, 0.5f0), 0.005f0, 1, pg, 0f0) ≈ equilibrium
     @test HyperCloud.implicit_solve(source, equilibrium, 1f0, 1, pg, 0f0) == equilibrium
 end
+
+@testset "All runners log an invalid PDE name and return nothing" begin
+    params = ParamDict(:PDE_name => missing)
+    for run in (run_simulation, run_direct_simulation, run_kinetic_simulation, run_bgk_simulation)
+        result = @test_logs (:error, r"Error during Direct Simulation") match_mode = :any run(params)
+        @test result === nothing
+    end
+end
