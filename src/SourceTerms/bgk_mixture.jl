@@ -147,7 +147,7 @@ end
         for r in 1:L
             @inbounds rate = Δ * eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
             rate > zero(T) || continue
-            Meq, okm = equilibrium(sp, _pair_target(eq, s, r, n, U, Tn))
+            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tn), true)
             good &= okm
             num += rate * Meq
             den += rate
@@ -175,7 +175,7 @@ const _MixtureCollision = Union{MixtureRelaxation, ExplicitMixtureRelaxation}
         for r in 1:L
             @inbounds rate = eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
             rate > zero(T) || continue
-            Meq, okm = equilibrium(sp, _pair_target(eq, s, r, n, U, Tt))
+            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tt), true)
             good &= okm
             acc += rate * (Meq - b)
         end

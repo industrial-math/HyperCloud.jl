@@ -424,8 +424,11 @@ equilibrium it reaches. Allocation free, runs inside kernels. [`equilibrium_para
 and [`equilibrium_component`](@ref) one component of the equilibrium from it (the block pipeline never
 builds the whole state).
 """
-function equilibrium(eq::BGKEquation{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P}
-    α, ok = equilibrium_parameters(eq, U)
+equilibrium(eq::BGKEquation{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P} =
+    _equilibrium(eq, U, false)
+
+function _equilibrium(eq::BGKEquation{D, M, T}, U::SVector{P, T}, require_fit::Bool) where {D, M, T, P}
+    α, ok = _equilibrium_parameters(_newton_eq(eq), U, require_fit)
     ok || return zero(State{M, T}), false
     return _equilibrium_state(eq, α), true
 end
@@ -436,8 +439,8 @@ end
 The exponential parameters `α` of the conservative discrete Maxwellian `f_k = exp(α·ψ_k)` of
 [`equilibrium`](@ref) (the Newton iteration without building the state), `ok` as there.
 """
-@inline equilibrium_parameters(eq::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(eq), U)
-function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P}
+@inline equilibrium_parameters(eq::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(eq), U, false)
+function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, require_fit::Bool) where {D, M, T, NV1, NV, P}
     ρ, u, θ = _primitives(eq, U)
     (isfinite(ρ) && isfinite(θ) && all(isfinite, u) && ρ > zero(T) && θ > zero(T)) || return zero(SVector{P, T}), false
 
@@ -471,7 +474,8 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
         end
         accepted || break        # round-off floor (or an unrepresentable state): keep the best iterate
     end
-    return α, true
+    # Allow a small margin over the Newton stopping tolerance for the round-off floor.
+    return α, !require_fit || res <= T(4) * tol
 end
 
 @inline function _equilibrium_state(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}

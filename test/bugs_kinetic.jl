@@ -86,3 +86,24 @@ end
         @test abs(kinetic_wall_flux(eq, f, g, wall)) <= 16eps(T)
     end
 end
+
+@testset "Mixture collision skips a pair target beyond its velocity grid" begin
+    grids = (velocity_grid(:uniform, 16, 5), (SVector(-0.2, 0.0, 0.2), SVector(0.2, 0.2, 0.2)))
+    eq = BGKMixture(Val(1), (1, 5), [0 1; 1 0], grids; epsilon = Inf)
+    U = mixture_state(eq, (1, 1), (2.0, 0.0), (0.5, 0.1))
+    f = vcat(first(equilibrium(eq.species[1], U[SVector(1, 2, 3)])),
+             first(equilibrium(eq.species[2], U[SVector(4, 5, 6)])))
+    @test moments(eq, f) ≈ U atol = 2e-14
+    @test iszero(evaluate_source(ExplicitMixtureRelaxation(eq), f, 1, nothing, 0))
+    @test implicit_solve(MixtureRelaxation(eq), f, 0.01, 1, nothing, 0) == f
+    bk = HyperCloudCore.kernel_tables(Array, MixtureBlocks(eq, Val(2)))
+    Y = [SVector(f[k], f[k + 1]) for k in 1:2:length(f)]
+    moms = block_moments(bk, Y, 1, length(Y), 1)
+    expl, impl = ExplicitMixtureBlockRelaxation(bk), MixtureBlockRelaxation(bk)
+    pe = HyperCloudCore.finalize_reduction(expl, moms, 0.0, 1, nothing, 0)
+    pi = HyperCloudCore.finalize_reduction(impl, moms, 0.01, 1, nothing, 0)
+    for (b, Fb) in enumerate(Y)
+        @test iszero(HyperCloudCore.block_source(expl, Fb, b, pe, 1, nothing, 0))
+        @test HyperCloudCore.block_implicit_solve(impl, Fb, b, pi, 0.01, 1, nothing, 0) == Fb
+    end
+end
