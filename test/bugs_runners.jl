@@ -62,3 +62,16 @@ end
         @test result === nothing
     end
 end
+
+@testset "Euler pressure and wave speed stay finite at large Float32 scales" begin
+    for D in 1:3
+        eq = EulerEquation(Val(D), Float32)
+        velocity = ntuple(d -> d == 1 ? 1f0 : 0f0, D)
+        prim = SVector(1f20, velocity..., 1f20)
+        cons = prim2cons(eq, prim)
+        @test is_admissible(eq, cons)
+        @test cons2prim(eq, cons) ≈ prim
+        @test flux(eq, cons)[1][2] ≈ 2f20
+        @test max_eigenvalue(eq, cons, 1, 1f0) ≈ sqrt(eq.gamma)
+    end
+end
