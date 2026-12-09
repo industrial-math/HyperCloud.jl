@@ -33,6 +33,9 @@ end
     b, j = divrem(k - 1, W)
     return _entry(@inbounds(Y.blocks[(boff + b) * N + g]), j + 1)
 end
+# Direct component reads on Array storage take less CPU time on both reflection paths.
+@inline _block_component(Y::_WallBlockSelect{<:Array}, N::Int, g::Int, boff::Int, ::Val{W}, k::Int) where {W} =
+    _block_component(Y.blocks, N, g, boff, Val(W), k)
 
 # The mirrored value of the component with the velocity of `k` flipped along `ax`, read from its block (`boff`: the blocks
 # before this species, 0 for a single gas)

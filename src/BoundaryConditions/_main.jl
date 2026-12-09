@@ -251,7 +251,7 @@ end
 # `DiffuseWall` on the host): its temperature, sliding velocity and accommodation, with whether it is fully diffuse in
 # the type. The kernels of a fully diffuse wall (`FULL = true`, accommodation 1: most walls) contain no specular share,
 # no reflection off the velocity grid and no parameters of it. The partial form (`FULL = false`) in the block pipeline
-# selects reflected components with static indices and reuses the Newton call site across the fits of each species.
+# selects reflected components with static indices on a GPU and reuses the Newton call site across the fits of each species.
 struct _DiffuseKernel{FULL, T, V}
     temperature::T
     velocity::V
