@@ -577,4 +577,50 @@ end
         part = [HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, prm1, wallm, Ym, 1, 7, 1) for b in 1:7]
         @test part[1:4] == full[1:4] && part[5:7] == Ym[5:7] && any(b -> full[b] != Ym[b], 1:4) && any(b -> full[b] != Ym[b], 5:7)
     end
+
+    @testset "The kernel form of a diffuse wall: a fully diffuse wall without a specular share, the same ghost states" begin
+        # (the form the kernels get, `kernel_tables`: whether the wall is fully diffuse is in its type, the parameters of a
+        # fully diffuse wall carry no specular share; the host keeps the plain operator)
+        nodes, w = velocity_grid(:uniform, 12, 6.0)
+        eq = BGKEquation(Val(2), nodes, w, 2.0, ConstantRelaxationTime(1e-2))
+        bk = BGKBlocks(eq, Val(16))
+        f, _ = equilibrium(eq, SVector(1.2, 0.3, -0.2, 2.4))
+        f  = State{144, Float64}(f .* (1 .+ 0.05 .* sin.(1:144)))
+        fw = State{144, Float64}(f .* (1 .+ 0.02 .* cos.(1:144)))
+        Y  = [State{16, Float64}(f[(16b - 15):(16b)]) for b in 1:9]
+        Yw = [State{16, Float64}(fw[(16b - 15):(16b)]) for b in 1:9]
+        lam = [19.96 1.153; 1.153 17.52]
+        mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 8.0), velocity_grid(:uniform, 12, 4.0)); epsilon = 1e-2)
+        mb  = MixtureBlocks(mix, Val(8))
+        U0  = mixture_state(mix, (1.0, 0.3), (0.5, -0.2), (1.0, 2.0))
+        fm  = HC._cat(ntuple(s -> first(equilibrium(mix.species[s], SVector{3}(U0[(3s - 2):(3s)]))), 2))
+        fm  = State{56, Float64}(fm .* (1 .+ 0.05 .* sin.(1:56)))
+        Ym  = [State{8, Float64}(fm[(8b - 7):(8b)]) for b in 1:7]
+        for wd in (DiffuseWall(1.0), DiffuseWall(1.0; accommodation = 0.5), DiffuseWall(:gas), DiffuseWall(:gas; accommodation = 0.7),
+                   DiffuseWall(1.2; velocity = (0.1, -0.1), conservative = true))
+            k = kernel_tables(Array, wd)
+            full = wd.accommodation == 1
+            # (the partial form compiles the operator's code; the fully diffuse one other code around the same arithmetic,
+            # where the `muladd`s of `exp` may fuse differently: round-off)
+            same(a, b) = full ? isapprox(a, b; rtol = 1e-13) : a === b
+            @test k isa HC._DiffuseKernel{full} && uses_wall_state(k) && kernel_tables(Array, SlipWall()) === SlipWall()
+            @test HyperCloudCore.wall_reduction_type(k, bk) ===
+                  (full ? HC.DiffuseBlockParams{1, 4, Float64, Nothing} : HyperCloudCore.wall_reduction_type(wd, bk))
+            for wall in (WallPoint(SVector(0.0, 0.0), SVector(1.0, 0.0), 0.02, SVector(0.0, 0.0)),
+                         WallPoint(SVector(0.0, 0.0), SVector(0.6, 0.8), 0.02, SVector(0.1, -0.2)))
+                @test same(k(eq, f, wall, fw), wd(eq, f, wall, fw))
+                pd, pk = (HyperCloudCore.block_wall_reduce(op, bk, Y, 1, 9, 1, wall, Yw) for op in (wd, k))
+                @test pk isa HyperCloudCore.wall_reduction_type(k, bk) && (pk.alpha, pk.rho_w, pk.ok) == (pd.alpha, pd.rho_w, pd.ok)
+                @test all(same(HyperCloudCore.block_wall_apply(k, bk, Y[b], b, pk, wall, Y, 1, 9, 1),
+                               HyperCloudCore.block_wall_apply(wd, bk, Y[b], b, pd, wall, Y, 1, 9, 1)) for b in 1:9)
+            end
+            wd.velocity === nothing || continue                                          # (the mixture is 1-D)
+            wallm = WallPoint(SVector(0.0), SVector(1.0), 0.02, SVector(-0.3))
+            @test same(k(mix, fm, wallm), wd(mix, fm, wallm))
+            pd, pk = (HyperCloudCore.block_wall_reduce(op, mb, Ym, 1, 7, 1, wallm, Ym) for op in (wd, k))
+            @test pk isa HyperCloudCore.wall_reduction_type(k, mb) && (pk.alpha, pk.rho_w, pk.ok) == (pd.alpha, pd.rho_w, pd.ok)
+            @test all(same(HyperCloudCore.block_wall_apply(k, mb, Ym[b], b, pk, wallm, Ym, 1, 7, 1),
+                           HyperCloudCore.block_wall_apply(wd, mb, Ym[b], b, pd, wallm, Ym, 1, 7, 1)) for b in 1:7)
+        end
+    end
 end

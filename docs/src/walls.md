@@ -42,6 +42,8 @@ params[:Grid_shape] = "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), Moving(T
 
 The runners check the wall operators before the first step: an operator without a method for the equation (`SlipWall` on linear advection, `DiffuseWall` on Euler) or a sliding velocity of the wrong length is an `ArgumentError` naming the boundary tag, not a `MethodError` from inside the kernel.
 
+The kernels of a wall get the operator in its kernel form (HyperCloudCore's [`kernel_tables`](@extref HyperCloudCore HyperCloudCore.kernel_tables)), which for a `DiffuseWall` says in its type whether the wall is fully diffuse: the kernels of a wall with `accommodation = 1` contain no specular share at all (no reflection off the velocity grid, no parameters of it), those of a wall with `accommodation < 1` the mixture of both. The `DiffuseWall` itself, its configuration keys and parameter hashes are the same for both.
+
 ## Free bodies
 
 `free_body(shape; density, …)` in the place of a `Moving(shape, motion)` makes the piece a free rigid body (HyperCloudCore, [Free bodies](@extref HyperCloudCore Free-bodies)): the time stepper integrates its motion from the force and the torque the gas exerts on it, and the gas sees the moving wall through the conditions as above. HyperCloud supplies the load:

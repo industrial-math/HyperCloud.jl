@@ -345,42 +345,49 @@ end
     return m, J
 end
 
-# Cholesky solve of a small SPD system without allocation (kernel safe); `false` if not positive definite.
-@inline function _spd_solve(A::SMatrix{P, P, T}, b::SVector{P, T}) where {P, T}
-    L = zero(SMatrix{P, P, T})
-    @inbounds for j in 1:P
-        s = A[j, j]
+# Cholesky solve of a small SPD system without allocation (kernel safe); `false` if not positive definite. Unrolled for
+# the size `P` (the moment systems: P ≤ 5, the species systems of a mixture: P = L): the operations of the column-wise
+# loops in their order, on scalars. (The loops indexed the factor with run-time indices: on a GPU a frame of ~1 kB of
+# local memory in the non-inlined Newton solve, `_equilibrium_parameters`, of every kernel that runs it.)
+@generated function _spd_solve(A::SMatrix{P, P, T}, b::SVector{P, T}) where {P, T}
+    l(i, j) = Symbol(:l_, i, :_, j)
+    y(i) = Symbol(:y_, i)
+    x(i) = Symbol(:x_, i)
+    ex = Expr[]
+    for j in 1:P                                   # the factor L, column by column
+        push!(ex, :(s = @inbounds A[$j, $j]))
         for k in 1:(j - 1)
-            s -= L[j, k]^2
+            push!(ex, :(s -= $(l(j, k))^2))
         end
-        s > zero(T) || return b, false
-        ljj = sqrt(s)
-        L = setindex(L, ljj, j, j)
+        push!(ex, :(s > zero(T) || return b, false))
+        push!(ex, :($(l(j, j)) = sqrt(s)))
         for i in (j + 1):P
-            t = A[i, j]
+            push!(ex, :(t = @inbounds A[$i, $j]))
             for k in 1:(j - 1)
-                t -= L[i, k] * L[j, k]
+                push!(ex, :(t -= $(l(i, k)) * $(l(j, k))))
             end
-            L = setindex(L, t / ljj, i, j)
+            push!(ex, :($(l(i, j)) = t / $(l(j, j))))
         end
     end
-    y = zero(SVector{P, T})
-    @inbounds for i in 1:P
-        t = b[i]
+    for i in 1:P                                   # L y = b
+        push!(ex, :(t = @inbounds b[$i]))
         for k in 1:(i - 1)
-            t -= L[i, k] * y[k]
+            push!(ex, :(t -= $(l(i, k)) * $(y(k))))
         end
-        y = setindex(y, t / L[i, i], i)
+        push!(ex, :($(y(i)) = t / $(l(i, i))))
     end
-    x = zero(SVector{P, T})
-    @inbounds for i in P:-1:1
-        t = y[i]
+    for i in P:-1:1                                # L' x = y
+        push!(ex, :(t = $(y(i))))
         for k in (i + 1):P
-            t -= L[k, i] * x[k]
+            push!(ex, :(t -= $(l(k, i)) * $(x(k))))
         end
-        x = setindex(x, t / L[i, i], i)
+        push!(ex, :($(x(i)) = t / $(l(i, i))))
     end
-    return x, true
+    return quote
+        @inline
+        $(ex...)
+        return SVector{P, T}($([x(i) for i in 1:P]...)), true
+    end
 end
 
 # Moment residual relative to the natural scale of each component (mass ρ, momentum ρ(|u| + √θ), energy E).
