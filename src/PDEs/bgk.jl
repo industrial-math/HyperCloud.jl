@@ -174,7 +174,8 @@ function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T},
     (isfinite(gamma) && gamma > 1) || throw(ArgumentError(
         "γ = $gamma: BGK needs 1 < γ ≤ (D + 2) / D = $((D + 2) / D) (γ = 1 would be infinitely many internal degrees of freedom)"))
     K = 2 / (Float64(gamma) - 1) - D
-    abs(K) <= 1e-8 && (K = 0.0)
+    gamma_max = (D + 2) / D
+    (abs(K) <= 1e-8 || (gamma isa AbstractFloat && gamma == oftype(gamma, gamma_max))) && (K = 0.0)
     K >= 0 || throw(ArgumentError("γ = $gamma is too large for D = $D (BGK needs γ ≤ (D + 2) / D = $((D + 2) / D))"))
     NV = NV1^D
     M  = iszero(K) ? NV : 2NV

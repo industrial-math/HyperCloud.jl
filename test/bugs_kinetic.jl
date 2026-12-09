@@ -22,3 +22,13 @@
         @test HyperCloudCore.block_wall_apply(wd, bk, blocks[1], 1, prm, wall, blocks, 1, 3, 1) ≈ blocks[1] rtol = 16eps(T)
     end
 end
+
+@testset "Float32 monatomic gamma in three resolved dimensions" begin
+    nodes, weights = velocity_grid(:uniform, 4, 3, Float32)
+    gamma = Float32(5 / 3)
+    eq = BGKEquation(Val(3), nodes, weights, gamma, ConstantRelaxationTime(1f0))
+    @test iszero(eq.K)
+    @test num_blocks(BGKBlocks(eq, Val(8))) == 8
+    polyatomic = BGKEquation(Val(3), nodes, weights, prevfloat(gamma), ConstantRelaxationTime(1f0))
+    @test num_blocks(BGKBlocks(polyatomic, Val(8))) == 16
+end
