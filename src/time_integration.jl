@@ -555,6 +555,7 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
     last_sim_time = t
     stopped = false      # stopped early: the stop has been reported, the final slot is not checked again
 
+    min_step = max(T(1e-12), 4 * eps(T)) * tmax_val
     elapsed_time = @elapsed while t < tmax_val
         dt_step = is_cfl ? dt_inp * cfl_step() : dt_inp
         # A collapsed or non-finite step (NaN states, unbounded wave speeds) ends the run early, so no NaN
@@ -570,7 +571,7 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
             end
         # (relative: no fixed time scale; and not below the resolution of the time itself, 4 eps(T) tmax: a Float32 run
         # whose CFL step fell into (1e-12, 4 eps] tmax used to leave through the end-of-run test below, without a message)
-        elseif !(isfinite(dt_step) && dt_step > max(T(1e-12), 4 * eps(T)) * tmax_val)
+        elseif !(isfinite(dt_step) && dt_step > min_step)
             @warn "solve_equation stopped at t = $t before tmax = $tmax_val after $k_step steps: the time step " *
                   "is $(isfinite(dt_step) ? "collapsed" : "not finite") (dt = $dt_step" *
                   (isfinite(dt_inp) && dt_inp > zero(T) ? "); the state has probably blown up." :
@@ -579,12 +580,15 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
             stopped = true
             break
         end
-        if tmax_val - t <= max(T(1e-12), 4 * eps(T)) * tmax_val; break; end   # tmax reached up to round-off (relative)
-        dt_val = min(dt_step, tmax_val - t)
+        remaining = tmax_val - t
+        # Absorb a rounding-sized remainder into the last step. Also bound the adjustment relative
+        # to the proposed step so that a very small CFL step cannot be appreciably enlarged.
+        last_step = remaining - dt_step <= min(min_step, dt_step / 1000)
+        dt_val = last_step ? remaining : dt_step
 
         step!(t, dt_val)
 
-        t += dt_val
+        t = last_step ? tmax_val : t + dt_val
         k_step += 1
         k_step == _INTERRUPT_AT_STEP[] && throw(_INTERRUPT_EXCEPTION[])    # (tests: killed before the snapshot and checkpoint)
 
