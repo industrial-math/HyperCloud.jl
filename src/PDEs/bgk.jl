@@ -216,7 +216,7 @@ _is_collisionless(eq::BGKEquation) = _is_collisionless(eq.relaxation)
 
 @inline _has_h(::BGKEquation{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
 
-# What the Newton solve of the conservative Maxwellian reads of the kernel form of an equation: `K` and the grid's arrays.
+# What the Newton solve of the conservative Maxwellian reads of the kernel form of an equation: `K` and its grid tables.
 # `equilibrium_parameters` is a call the GPU compiler keeps (it is large, and inlined into a kernel that calls it several
 # times it costs registers there), and a call that gets the equation gets a pointer into the kernel arguments, which then
 # are all copied to local memory; this small value is built in the kernel instead. The host form solves on the equation.
@@ -226,7 +226,10 @@ struct _GridView{D, M, T, NV1, NV, G}
 end
 const _NewtonEq{D, M, T, NV1, NV} = Union{BGKEquation{D, M, T, NV1, NV}, _GridView{D, M, T, NV1, NV}}
 @inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, Nothing}) where {D, M, T, NV1, NV, R} = eq
-@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, G}) where {D, M, T, NV1, NV, R, G} = _GridView{D, M, T, NV1, NV, G}(eq.K, eq.grid)
+@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, G}) where {D, M, T, NV1, NV, R, G} =
+    _grid_view(eq, (nodes = eq.grid.nodes,))
+@inline _grid_view(eq::BGKEquation{D, M, T, NV1, NV}, grid::G) where {D, M, T, NV1, NV, G} =
+    _GridView{D, M, T, NV1, NV, G}(eq.K, grid)
 @inline _has_h(::_GridView{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
 @inline velocity_node(g::_GridView, k::Int) = _velocity_node(g.grid, g, k)
 

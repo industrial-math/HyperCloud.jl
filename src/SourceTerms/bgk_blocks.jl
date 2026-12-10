@@ -60,6 +60,8 @@ struct _TensorEquilibrium{D, T}
     center::Space{D, T}
 end
 
+@inline _tensor_newton_eq(eq::BGKEquation) = _grid_view(eq, (axis = eq.grid.axis, axis_weights = eq.grid.axis_weights))
+
 # The tensor product needs only five 1-D moments per axis. The products below use normalized moments,
 # so that the mass appears once in each entry of the gradient and Hessian.
 @inline function _axis_equilibrium_moments(nodes, weights, center::T, a::T, b::T, c::T) where {T}
@@ -110,7 +112,7 @@ end
 
 @inline function _block_equilibrium_parameters(eq::BGKEquation{D, M, T, NV1, NV, R, G}, U) where {D, M, T, NV1, NV, R, G}
     (D == 1 || G === Nothing) && return equilibrium_parameters(eq, U)
-    v = _newton_eq(eq)
+    v = _tensor_newton_eq(eq)
     α, ok = _fit_equilibrium(v, U, true, _TensorEquilibrium(eq.center))
     # Badly scaled axis factors can underflow or overflow separately. Keep the original iteration
     # and its best-iterate semantics when the factored fit cannot match the target.
