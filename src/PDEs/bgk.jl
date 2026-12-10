@@ -344,7 +344,7 @@ end
     @inbounds for k in 1:NV
         v, w = velocity_node(eq, k)
         ψ  = SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))
-        G  = w * exp(dot(α, ψ) + lognorm)
+        G  = w * exp(foldl(+, α .* ψ) + lognorm)   # in basis order, as `_equilibrium_value` (no SIMD reassociation)
         S0 += G
         S1 += G * ψ
         S2 += G * (ψ * ψ')
@@ -501,9 +501,9 @@ end
 """
     equilibrium_component(eq::BGKEquation, α::SVector{D + 2}, k::Int) -> T
 
-Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibrium_parameters`](@ref).
-The terms of the exponent are added in basis order, independent of how particles and blocks are batched.
+Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibrium_parameters`](@ref)
 (`exp(α·ψ_k)` for `k ≤ NV`, the internal-energy part `(K/2) θ̂ exp(α·ψ_k)` of the Chu reduction beyond).
+The terms of the exponent are added in basis order, independent of how particles and blocks are batched.
 """
 @inline function equilibrium_component(eq::BGKEquation{D, M, T}, α::SVector{P, T}, k::Int) where {D, M, T, P}
     θh, c, lognorm = _chu_parameters(eq, α[P])
