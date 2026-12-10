@@ -48,6 +48,12 @@ Newton iteration on the convex dual problem, started from the continuous Maxwell
 moments of the equilibrium equal ``U`` to round-off and the collision term conserves mass, momentum
 and energy exactly. A few microseconds per particle; the iteration runs inside the kernels.
 
+A fit succeeds when the maximum absolute moment residual in the Newton quadrature, scaled by ``\rho``, ``\rho(|u|+\sqrt{\theta})``
+and ``E``, is at most 64 machine epsilons. [`equilibrium`](@ref) returns the best iterate with `ok = false` if
+the solver misses that tolerance. A collision with a failed fit contributes zero source and leaves an implicit
+stage unchanged. For a mixture this applies to the whole particle collision when any active pair fit fails.
+Initialization warns and uses the best iterate for a physical target. Non-physical initial states raise an error.
+
 On a finite grid without Chu reduction (``K = 0``), the solver can fit the moments with a non-negative energy
 multiplier ``\alpha_E``. Collisions use that discrete equilibrium to conserve mass, momentum and energy.
 For initial conditions and walls, a Maxwellian is considered representable only when the moment error is

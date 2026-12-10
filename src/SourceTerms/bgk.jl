@@ -16,7 +16,7 @@ the moments, so `M[f] = M[f*]` and `τ(f) = τ(f*)`, and `f = (f* + λ M[f*]) / 
 `λ = Δt a_ii / τ`. This is exact for any stiffness (`τ → 0` projects onto the equilibrium, and `τ = 0`,
 i.e. `λ = Inf`, returns `M[f*]`), which makes the IMEX scheme asymptotic preserving towards the Euler
 equations. The explicit form divides by `τ`, so `bgk_sources` rejects `τ = 0` for explicit tableaus. A non-physical particle state
-(`ρ ≤ 0` or `θ ≤ 0`) is left untouched (zero source).
+(`ρ ≤ 0` or `θ ≤ 0`) or a failed equilibrium fit leaves the state untouched (zero source).
 """
 struct BGKRelaxation{E <: BGKEquation} <: AbstractImplicitSourceTerm
     eq::E
@@ -31,7 +31,7 @@ const _BGKCollision = Union{BGKRelaxation, ExplicitBGKRelaxation}
 
 @inline function evaluate_source(st::_BGKCollision, f::State{M, T}, p_idx::Int, pg, t::Real) where {M, T}
     U = moments(st.eq, f)
-    f_eq, ok = equilibrium(st.eq, U)
+    f_eq, ok = _equilibrium(st.eq, U)
     ok || return zero(f)
     # τ = 0 gives ±Inf/NaN here. The IMEX steppers only evaluate it at stages with a_ii = 0, and in the shipped
     # tableaus it never enters the update there: IMEX_Euler_Tableau and IMEX_ARS233_Tableau (config keys :IMEXEuler,
@@ -44,7 +44,7 @@ end
 
 @inline function implicit_solve(st::BGKRelaxation, f::State{M, T}, dt_coeff::Real, p_idx::Int, pg, t::Real) where {M, T}
     U = moments(st.eq, f)
-    f_eq, ok = equilibrium(st.eq, U)
+    f_eq, ok = _equilibrium(st.eq, U)
     ok || return f
     return _relax(f, f_eq, T(dt_coeff) / relaxation_time(st.eq, U))
 end
@@ -93,10 +93,9 @@ _collision_term(eq::BGKEquation, ::Val{false}, storage) = ExplicitBGKRelaxation(
 
 For the BGK equation `IC` gives the macroscopic state `(ρ, ρu..., E)` (the conservative Euler variables
 of [`euler_limit`](@ref)); every particle starts in the conservative discrete Maxwellian of that state.
-If a state requires a non-negative energy multiplier or the fitted moments differ from `U` by more than `√ε`
-(relative to ρ, ρ(|u| + √θ) and E), it warns once with the number of affected particles. For a large moment error the run then starts from a different
-macroscopic state (and in the unresolved cold case the collision may not conserve it). (`equilibrium` itself runs
-in kernels and stops silently at the closest equilibrium.)
+If a state needs a non-negative energy multiplier or the solver cannot fit its moments, it warns once
+with the number of affected particles and initializes from the best iterate. A poor fit starts the run
+from a different macroscopic state. Non-physical initial states raise an error.
 """
 function set_initial_conditions!(pg::ParticleGrid, eq::BGKEquation{D, M, T}, IC::InitialCondition) where {D, M, T}
     n_bad, worst = Ref(0), Ref(zero(T))
@@ -104,14 +103,12 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKEquation{D, M, T}, IC:
         U = IC(pos)
         length(U) == D + 2 || error("BGK initial conditions give the macroscopic state (ρ, ρu..., E) of length $(D + 2), got $(length(U))")
         Uv = SVector{D + 2, T}(U)
-        α, ok = equilibrium_parameters(eq, Uv)
-        ok || error("initial state $U at $pos is not admissible for the BGK equation (ρ > 0, θ > 0)")
-        f = _equilibrium_state(eq, α)
-        r = _representation_error(eq, Uv, moments(eq, f))
-        (r > sqrt(eps(T)) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
-        f
+        α, r, physical = _fit_equilibrium(_newton_eq(eq), Uv, Val(true))
+        physical || error("initial state $U at $pos is not admissible for the BGK equation (ρ > 0, θ > 0)")
+        (!_moment_fit_ok(r) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
+        _equilibrium_state(eq, α)
     end
     n_bad[] > 0 && @warn "BGK initial state: the velocity grid cannot represent the macroscopic state of $(n_bad[]) " *
-                         "particle(s) (relative moment error up to $(worst[])); enlarge `vmax` or refine the velocity grid"
+                         "particle(s) (non-negative energy multiplier or relative moment error up to $(worst[])); enlarge `vmax` or refine the velocity grid"
     return nothing
 end

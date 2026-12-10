@@ -148,11 +148,11 @@ function set_initial_conditions!(bs::BlockState{W, T}, mb::MixtureBlocks{D, W, T
             fit = _select(sp -> _equilibrium_blocks!(buf, bs, sp, Us, i, N, mb.block_offsets[s], mb.nblocks[s]), mb.mix.species, s)
             fit === nothing && error("initial state $Us of species $s at $(pos[i]) is not admissible for the mixture (n > 0, T > 0)")
             r, decaying = fit
-            (r > sqrt(eps(T)) || !decaying) && (n_bad += 1; worst = max(worst, r))
+            (!_moment_fit_ok(r) || !decaying) && (n_bad += 1; worst = max(worst, r))
         end
     end
     _store_blocks!(bs, buf, N)
     n_bad > 0 && @warn "mixture initial state: a velocity grid cannot represent the macroscopic state of $n_bad " *
-                       "species state(s) (relative moment error up to $worst); enlarge `vmax` or refine that grid"
+                       "species state(s) (non-negative energy multiplier or relative moment error up to $worst); enlarge `vmax` or refine that grid"
     return nothing
 end

@@ -147,7 +147,7 @@ end
         for r in 1:L
             @inbounds rate = Δ * eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
             rate > zero(T) || continue
-            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tn), true)
+            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tn))
             good &= okm
             num += rate * Meq
             den += rate
@@ -175,7 +175,7 @@ const _MixtureCollision = Union{MixtureRelaxation, ExplicitMixtureRelaxation}
         for r in 1:L
             @inbounds rate = eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
             rate > zero(T) || continue
-            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tt), true)
+            Meq, okm = _equilibrium(sp, _pair_target(eq, s, r, n, U, Tt))
             good &= okm
             acc += rate * (Meq - b)
         end
@@ -212,16 +212,14 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKMixture{D, M, T, L}, I
         parts = map(eq.species, _indices(eq)) do sp, s
             off = (s - 1) * (D + 2)
             Us  = SVector{D + 2, T}(ntuple(i -> Uv[off + i], Val(D + 2)))
-            α, ok = equilibrium_parameters(sp, Us)
-            ok || error("initial state $Us of species $s at $pos is not admissible for the mixture (n > 0, T > 0)")
-            f = _equilibrium_state(sp, α)
-            r = _representation_error(sp, Us, moments(sp, f))
-            (r > sqrt(eps(T)) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
-            f
+            α, r, physical = _fit_equilibrium(_newton_eq(sp), Us, Val(true))
+            physical || error("initial state $Us of species $s at $pos is not admissible for the mixture (n > 0, T > 0)")
+            (!_moment_fit_ok(r) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
+            _equilibrium_state(sp, α)
         end
         _cat(parts)
     end
     n_bad[] > 0 && @warn "mixture initial state: a velocity grid cannot represent the macroscopic state of $(n_bad[]) " *
-                         "species state(s) (relative moment error up to $(worst[])); enlarge `vmax` or refine that grid"
+                         "species state(s) (non-negative energy multiplier or relative moment error up to $(worst[])); enlarge `vmax` or refine that grid"
     return nothing
 end

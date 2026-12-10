@@ -47,6 +47,11 @@ params[:Grid_shape] = "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), Moving(T
 
 The runners check the wall operators before the first step: an operator without a method for the equation (`SlipWall` on linear advection, `DiffuseWall` on Euler) or a sliding velocity of the wrong length is an `ArgumentError` naming the boundary tag, not a `MethodError` from inside the kernel.
 
+A prescribed diffuse wall needs a moment fit with a negative energy multiplier on the velocity grid.
+When a local diffuse fit fails during a run, the ghost keeps the mirrored state and a conservative face
+has no diffuse emission at that point. A specular reflection off the node grid interpolates the whole
+distribution if its equilibrium fits fail.
+
 The kernels of a wall get the operator in its kernel form (HyperCloudCore's [`kernel_tables`](@extref HyperCloudCore HyperCloudCore.kernel_tables)), which for a `DiffuseWall` says in its type whether the wall is fully diffuse: the kernels of a wall with `accommodation = 1` contain no specular share at all (no reflection off the velocity grid, no parameters of it), those of a wall with `accommodation < 1` the mixture of both. The `DiffuseWall` itself, its configuration keys and parameter hashes are the same for both.
 
 ## Free bodies

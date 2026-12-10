@@ -107,3 +107,50 @@ end
     @test first(equilibrium_parameters(eq, SVector(1.0, 0.0, 10.0)))[end] > 0
     @test first(HC._wall_parameters(eq, SVector(0.0), 20.0))[end] < 0
 end
+
+@testset "BGK Newton reports fit failures and callers use their fallbacks" begin
+    nodes = SVector(-1.0, 0.0, 1.0)
+    cold = BGKEquation(Val(1), nodes, ones(SVector{3, Float64}), 1.4, ConstantRelaxationTime(1.0))
+    θ = 1e-4
+    f = SVector(0.0, 1.0, 0.0, 0.0, 2θ, 0.0)
+    U = moments(cold, f)
+    g, ok = equilibrium(cold, U)
+    α, params_ok = equilibrium_parameters(cold, U)
+    @test !ok && !params_ok
+    @test g == SVector(ntuple(k -> equilibrium_component(cold, α, k), 6))
+    @test abs(moments(cold, g)[1] - U[1]) > 1
+
+    @test evaluate_source(ExplicitBGKRelaxation(cold), f, 1, nothing, 0.0) == zero(f)
+    @test implicit_solve(BGKRelaxation(cold), f, 0.1, 1, nothing, 0.0) == f
+    bk = BGKBlocks(cold, Val(2))
+    source = BGKBlockRelaxation(bk)
+    prm = finalize_reduction(source, U, 0.1, 1, nothing, 0.0)
+    b = SVector(f[1], f[2])
+    @test !prm.ok
+    @test block_source(source, b, 1, prm, 1, nothing, 0.0) == zero(b)
+    @test block_implicit_solve(source, b, 1, prm, 0.1, 1, nothing, 0.0) == b
+
+    pg, _ = test_grid((0.0,), (1.0,), (8,); M = HC.get_M(cold))
+    ic = Riemann(U, U, SVector(0.5), SVector(1.0))
+    @test_logs (:warn, r"cannot represent the macroscopic state") set_initial_conditions!(pg, cold, ic)
+    @test pg.rhos[1] == g
+
+    wall = WallPoint(SVector(0.0), SVector(1.0), 0.0, SVector(0.0))
+    gas_wall = DiffuseWall(:gas)
+    @test gas_wall(cold, f, wall) == f
+    blocks = [SVector(f[k], f[k + 1]) for k in 1:2:6]
+    prm_wall = HyperCloudCore.block_wall_reduce(gas_wall, bk, blocks, 1, 3, 1, wall, blocks)
+    @test !only(prm_wall.ok)
+    @test HyperCloudCore.block_wall_apply(gas_wall, bk, b, 1, prm_wall, wall, blocks, 1, 3, 1) == b
+    face = HyperCloudCore.wall_face(DiffuseWall(:gas; conservative = true), cold)
+    local_face = HyperCloudCore.wall_local_face(face, cold, f, wall.velocity)
+    @test HyperCloudCore.wall_emission(face, cold, local_face) == zero(f)
+
+    for T in (Float32, Float64)
+        two = SVector{2, T}(-1, 1)
+        eq = BGKEquation(Val(1), two, ones(SVector{2, T}), T(3), ConstantRelaxationTime(one(T)))
+        f2 = SVector{2, T}(0.75, 0.25)
+        @test !last(equilibrium(eq, moments(eq, f2)))
+        @test evaluate_source(ExplicitBGKRelaxation(eq), f2, 1, nothing, zero(T)) == zero(f2)
+    end
+end
