@@ -21,6 +21,8 @@ per-velocity upwind dissipation, `|v_k − w|` per component (the generic Rusano
 velocity with the largest relative speed and smeared the contact of the Sod on Lagrangian particles). Moments are quadrature sums,
 ``U = \sum_k w_k\,(1, \vec v_k, \tfrac12|\vec v_k|^2)\,f_k``.
 
+Custom `nodes` passed to [`BGKEquation`](@ref) must be strictly increasing, with `weights` in the same order.
+
 Since the state is an `SVector`, its length drives compile time and per-particle cost. The model
 keeps it small in three ways:
 

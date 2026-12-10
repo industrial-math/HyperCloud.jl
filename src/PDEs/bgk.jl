@@ -136,7 +136,7 @@ abstract type DiscreteVelocityEquation{D, M, T} <: HyperbolicPDE{D, M, T} end
     BGKEquation(::Val{D}, nodes, weights, gamma, relaxation; center = 0)
 
 Discrete-velocity model of the BGK equation `∂_t f + v·∇f = (M[f] - f) / τ` in `D` space dimensions. The
-velocity space is the tensor product of the 1-D `nodes` (with quadrature `weights`, see
+velocity space is the tensor product of the strictly increasing 1-D `nodes` (with quadrature `weights`, see
 [`velocity_grid`](@ref)) in every direction, shifted by `center`: `NV = NV1^D` discrete velocities.
 
 The state of a particle is the vector of distribution values at the nodes, so the number of equations is
@@ -174,6 +174,7 @@ end
 
 function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T}, gamma::Real,
                      relaxation::RelaxationTimeModel; center = ntuple(_ -> 0, D)) where {D, NV1, T}
+    all(i -> nodes[i - 1] < nodes[i], 2:NV1) || throw(ArgumentError("BGKEquation: nodes must be strictly increasing"))
     (isfinite(gamma) && gamma > 1) || throw(ArgumentError(
         "γ = $gamma: BGK needs 1 < γ ≤ (D + 2) / D = $((D + 2) / D) (γ = 1 would be infinitely many internal degrees of freedom)"))
     K = 2 / (Float64(gamma) - 1) - D
