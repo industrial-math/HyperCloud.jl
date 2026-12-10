@@ -54,7 +54,7 @@ The kernels of a wall get the operator in its kernel form (HyperCloudCore's [`ke
 | BGK | `ρ`, `ρu`, `Π_ab = ∫ v_a v_b f dv` | the momentum flux in the frame of the wall, `φ n` with `φ = Π − w ⊗ ρu − ρu ⊗ w + ρ w ⊗ w` |
 | BGK mixture | the same, summed over the species with their masses | `φ n` with `φ_ab = Σ_s m_s ∫ (v_a − w_a)(v_b − w_b) f_s dv` |
 
-The kinetic traction is the momentum the molecules hand to a wall that neither absorbs nor emits mass, the stress tensor relative to the wall of Tiwari, Klar and Russo; for the Chu-reduced distribution its in-plane part is a moment of `f` alone. Both forms of the BGK models have it (the block form adds the moments of a particle over its blocks in a kernel).
+The kinetic traction is the momentum the molecules hand to a wall that neither absorbs nor emits mass, the stress tensor relative to the wall of Tiwari, Klar and Russo; for the Chu-reduced distribution its in-plane part is a moment of `f` alone. Both forms of the BGK models have it (the block form adds the moments of a particle over its blocks in a kernel). HyperCloudCore fits the moments of the body's ghosts, whose states are those of the wall's condition: for a diffuse wall the incident half of the distribution and the wall's Maxwellian with the density that returns the incident mass, which is the distribution the wall exchanges momentum with. (The moments of the gas next to the wall miss the emission: in a drifting gas the load started at zero and caught up with the momentum the gas loses only over many steps, up to HyperCloudCore 0.10.1.)
 
 ```julia
 L = "union(Cuboid((T(0.4), T(0.35)), (T(0.6), T(0.45))), Cuboid((T(0.5), T(0.45)), (T(0.6), T(0.65))))"
