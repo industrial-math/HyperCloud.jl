@@ -48,17 +48,41 @@ end
         f, ok = equilibrium(eq, SVector{4, T}(1, 0.3, 0.4, 1.625))
         @test ok
         op = SlipWall()
+        @test iszero(HyperCloud._axis_of(n))
         ghost = op(eq, f, wall)
         @test abs(kinetic_wall_flux(eq, f, ghost, wall)) <= 16eps(T)
         # With seven nodes per direction some blocks straddle the f/h boundary.
         Y = [SVector(f[k], f[k + 1]) for k in 1:2:length(f)]
         bk = HyperCloudCore.kernel_tables(Array, BGKBlocks(eq, Val(2)))
+        partial = HyperCloudCore.kernel_tables(Array, DiffuseWall(one(T); accommodation = T(0.5)))
         prm = HyperCloudCore.block_wall_reduce(op, bk, Y, 1, length(Y), 1, wall)
         @test !prm.flip
+        @test !HyperCloudCore.block_wall_reduce(partial, bk, Y, 1, length(Y), 1, wall, Y).spec[1].flip
         g = vcat((HyperCloudCore.block_wall_apply(op, bk, Y[b], b, prm, wall, Y, 1, length(Y), 1)
                   for b in eachindex(Y))...)
         @test g ≈ ghost rtol = 32eps(T)
         @test abs(kinetic_wall_flux(eq, f, g, wall)) <= 16eps(T)
+
+        axis = SVector{2, T}(0, -1)
+        axis_wall = WallPoint(zero(axis), axis, zero(T), zero(axis))
+        axis_ghost = op(eq, f, axis_wall)
+        box = Rotated(Cuboid((zero(T), zero(T)), (one(T), one(T))), T(π / 2))
+        rotated = boundary_normal(box, SVector{2, T}(-0.5, 0))
+        # Cover the reviewer's 4e-11 normal and the fallback's larger error scale in Float32.
+        fallback = normalize(SVector{2, T}(cbrt(eps(T))^2, -1))
+        for near_axis in (rotated, SVector{2, T}(4e-11, -1), fallback)
+            near_wall = WallPoint(zero(axis), near_axis, zero(T), zero(axis))
+            @test HyperCloud._axis_of(near_axis) == 2
+            @test op(eq, f, near_wall) == axis_ghost
+            @test op(bk.eq, f, near_wall) == axis_ghost
+            prm = HyperCloudCore.block_wall_reduce(op, bk, Y, 1, length(Y), 1, near_wall)
+            @test prm.flip
+            @test HyperCloudCore.block_wall_reduce(partial, bk, Y, 1, length(Y), 1, near_wall, Y).spec[1].flip
+            g = vcat((HyperCloudCore.block_wall_apply(op, bk, Y[b], b, prm, near_wall, Y, 1, length(Y), 1)
+                      for b in eachindex(Y))...)
+            @test g == axis_ghost
+            @test abs(kinetic_wall_flux(eq, f, g, near_wall)) <= abs(near_axis[1]) + 16eps(T)
+        end
     end
 end
 
