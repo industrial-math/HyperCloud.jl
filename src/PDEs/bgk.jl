@@ -169,7 +169,7 @@ struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel, G} <: DiscreteVel
     K::T
     gamma::T
     relaxation::R
-    grid::G           # `nothing`, or (kernel form) the grid as arrays: `nodes[k] = (v_k..., w_k)` for k ≤ NV, `axis` the 1-D nodes
+    grid::G           # kernel tables for (v_k..., w_k), 1-D nodes and 1-D weights, or `nothing` on the host equation
 end
 
 function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T}, gamma::Real,
@@ -199,7 +199,8 @@ _with_grid(eq::BGKEquation{D, M, T, NV1, NV, R}, g) where {D, M, T, NV1, NV, R} 
 function Adapt.adapt_structure(::KernelTables{AT}, eq::BGKEquation{D, M, T, NV1, NV}) where {AT, D, M, T, NV1, NV}
     host = _with_grid(eq, nothing)
     rows = [SVector{D + 1, T}(velocity_node(host, k)[1]..., velocity_node(host, k)[2]) for k in 1:NV]
-    return _with_grid(eq, (nodes = Adapt.adapt(AT, rows), axis = Adapt.adapt(AT, collect(eq.nodes))))
+    return _with_grid(eq, (nodes = Adapt.adapt(AT, rows), axis = Adapt.adapt(AT, collect(eq.nodes)),
+                           axis_weights = Adapt.adapt(AT, collect(eq.weights))))
 end
 Adapt.adapt_structure(to, eq::BGKEquation) = _with_grid(eq, Adapt.adapt(to, eq.grid))
 
@@ -434,7 +435,11 @@ The exponential parameters `α` of the conservative discrete Maxwellian `f_k = e
 [`equilibrium`](@ref) (the Newton iteration without building the state), `ok` as there.
 """
 @inline equilibrium_parameters(eq::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(eq), U, false)
-function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, require_fit::Bool) where {D, M, T, NV1, NV, P}
+@inline _equilibrium_parameters(eq::_NewtonEq, U::SVector, require_fit::Bool) =
+    _fit_equilibrium(eq, U, require_fit, _equilibrium_system)
+
+function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, require_fit::Bool,
+                          system::F) where {D, M, T, NV1, NV, P, F}
     ρ, u, θ = _primitives(eq, U)
     (isfinite(ρ) && isfinite(θ) && all(isfinite, u) && ρ > zero(T) && θ > zero(T)) || return zero(SVector{P, T}), false
 
@@ -445,7 +450,7 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
     scale  = SVector{P, T}(ρ, ntuple(_ -> ρ * vscale, Val(D))..., U[P])
     tol    = T(16) * eps(T)
 
-    m, J = _equilibrium_system(eq, α)
+    m, J = system(eq, α)
     res  = _scaled_residual(m - U, scale)
     for _ in 1:_BGK_NEWTON_ITERATIONS
         res <= tol && break
@@ -456,7 +461,7 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
         for _ in 1:_BGK_LINE_SEARCH_STEPS
             αn = α - step * Δ
             if all(isfinite, αn) && αn[P] < zero(T)
-                mn, Jn = _equilibrium_system(eq, αn)
+                mn, Jn = system(eq, αn)
                 resn = _scaled_residual(mn - U, scale)
                 if resn < res
                     α, m, J, res = αn, mn, Jn, resn
