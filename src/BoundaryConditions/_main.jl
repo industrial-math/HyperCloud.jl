@@ -215,6 +215,8 @@ node flip, conserves to the scheme's order. The wall velocity `w` is the piece's
 velocity from the `WallPoint` plus `velocity` (a tangential sliding velocity, e.g. the plates of a Couette
 flow; a tuple of length `D`). With an `accommodation` coefficient `α < 1` (Maxwell's model) the emitted
 distribution is `α` times the diffuse one plus `1 - α` times the specular reflection of [`SlipWall`](@ref).
+At `α = 0` the diffuse operator still takes the incident components directly from the mirrored state, while
+`SlipWall` reflects the whole state. The resulting ghost states and mass errors can differ.
 
 Isothermal: a wall at the gas temperature reflects an equilibrium gas at rest into itself exactly (the discrete
 flux balance is exact on the symmetric velocity grid), a colder or hotter wall drives a thermal boundary layer.
@@ -222,9 +224,9 @@ Internal degrees of freedom (`h`) are emitted at the wall temperature as well.
 
 `DiffuseWall(:gas)` is a wall without a temperature of its own: every point of it emits at the temperature of the gas
 there, that of the interior distribution at the wall point (for a mixture the thermodynamic temperature of the
-mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It exchanges momentum with the gas but
-no heat on average: the wall of a body whose temperature is not prescribed (the free bodies of Tiwari, Klar and
-Russo take it from the surrounding gas).
+mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It can exchange heat with a
+non-equilibrium gas even when the net mass flux is zero. This option is used for bodies whose surface temperature
+is taken from the surrounding gas.
 
 `conservative = true` makes every pair of an interior particle with a ghost of the wall a wall face of its own
 (HyperCloudCore's `WallFaces`): the ghost's side of the pair is the wall's Maxwellian with the density that returns
@@ -425,7 +427,9 @@ slip_wall(; degree::Int = 1, bounded::Bool = true) = MirrorBC(SlipWall(); degree
 
 A diffusely reflecting kinetic wall:
 `MirrorBC(DiffuseWall(temperature; velocity, accommodation, conservative); degree, bounded)`, see [`DiffuseWall`](@ref).
-`diffuse_wall(:gas)` is the wall at the temperature of the gas next to it (the surface of a free body).
+`diffuse_wall(:gas)` emits at the gas temperature at the wall point and can exchange heat with a non-equilibrium
+distribution. At `accommodation = 0` the emitted components are specular, but the incident components come from
+the mirrored state. [`slip_wall`](@ref) instead reflects both sets of components.
 """
 diffuse_wall(temperature::Real; velocity = nothing, accommodation::Real = 1, conservative::Bool = false, degree::Int = 1, bounded::Bool = true) =
     MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation, conservative = conservative); degree = degree, bounded = bounded)

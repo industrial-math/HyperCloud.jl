@@ -46,3 +46,24 @@ end
     _, st = build_kinetic_system(conf, ctx)
     @test st.km(SVector(0.625, 0.375)) == SVector(1.0)
 end
+
+@testset "Gas-temperature diffuse walls can transfer heat" begin
+    nodes, weights = velocity_grid(:uniform, 40, 8.0)
+    eq = BGKEquation(Val(1), nodes, weights, 5 / 3, ConstantRelaxationTime(1.0))
+    left, ok1 = equilibrium(eq, SVector(0.5, 0.2, 0.64))
+    right, ok2 = equilibrium(eq, SVector(0.5, -0.2, 0.64))
+    @test ok1 && ok2
+    f = left + right
+    wall = WallPoint(SVector(0.0), SVector(1.0), 0.0, SVector(0.0))
+    ghost = DiffuseWall(:gas)(eq, f, wall)
+    nv = num_velocities(eq)
+    mass, energy = sum(1:nv) do i
+        (v,), w = velocity_node(eq, i)
+        g = v > 0 ? f : ghost
+        w * v * SVector(g[i], v^2 / 2 * g[i] + g[i + nv])
+    end
+    @test abs(mass) <= 8eps(Float64)
+    @test energy ≈ 0.01736 atol = 1e-5
+
+    @test DiffuseWall(1.0; accommodation = 0)(eq, left, wall) != SlipWall()(eq, left, wall)
+end
