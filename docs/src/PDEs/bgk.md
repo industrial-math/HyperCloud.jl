@@ -247,6 +247,8 @@ number density and the total momentum and energy.
   in units of ``\sqrt{1000}\,\mathrm{m/s} \approx 31.6\,\mathrm{m/s}`` (He–Ar: ``\lambda_{11} = 19.96``,
   ``\lambda_{12} = 1.153``, ``\lambda_{22} = 17.52``).
 
+For `L` species, `:PDE_lambda` accepts an `L × L` matrix or a tuple of `L` rows with `L` entries each.
+
 ```julia
 :PDE_name => :bgk_mixture, :PDE_D => 1,
 :PDE_masses => (4.0, 40.0), :PDE_lambda => [19.96 1.153; 1.153 17.52], :PDE_kB => 8.3145,

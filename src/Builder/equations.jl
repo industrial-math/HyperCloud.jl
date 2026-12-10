@@ -94,7 +94,7 @@ Discrete-velocity model of a gas mixture ([`BGKMixture`](@ref)). Keys of the `PD
 |:--|:--|
 | `:D` | space dimension |
 | `:masses` | the species' masses, one per species (sets the number of species `L`) |
-| `:lambda` | the symmetric `L × L` matrix of collision constants `λ_sr` (a matrix, or a tuple of rows) |
+| `:lambda` | the symmetric `L × L` matrix of collision constants `λ_sr` (a matrix, or a tuple of exactly `L` rows of length `L`) |
 | `:epsilon` | intra-species Knudsen number `ε` (`Inf`: no intra-species collisions) |
 | `:kappa` | inter-species Knudsen number `κ` (default `ε`) |
 | `:kB` | Boltzmann constant in the problem's units (default `1`) |
@@ -110,6 +110,10 @@ function build_equation(::Val{:bgk_mixture}, pde_conf::Dict, context::Dict)
     masses = Tuple(pde_conf[:masses])
     L = length(masses)
     lam = pde_conf[:lambda]
+    if !(lam isa AbstractMatrix)
+        length(lam) == L && all(row -> (row isa Tuple || row isa AbstractVector) && length(row) == L, lam) ||
+            throw(ArgumentError("BGK mixture: :lambda must have $L rows of length $L for $L species"))
+    end
     lambda = lam isa AbstractMatrix ? Matrix{Float64}(lam) : [Float64(lam[s][r]) for s in 1:L, r in 1:L]
     size(lambda) == (L, L) || error("BGK mixture: :lambda must be $L × $L for $L species, got $(size(lambda))")
     per_species(key, default = nothing) = begin
