@@ -145,9 +145,10 @@ function set_initial_conditions!(bs::BlockState{W, T}, mb::MixtureBlocks{D, W, T
         for s in 1:L
             off = (s - 1) * (D + 2)
             Us  = SVector{D + 2, T}(ntuple(k -> Uv[off + k], Val(D + 2)))
-            r = _select(sp -> _equilibrium_blocks!(buf, bs, sp, Us, i, N, mb.block_offsets[s], mb.nblocks[s]), mb.mix.species, s)
-            r === nothing && error("initial state $Us of species $s at $(pos[i]) is not admissible for the mixture (n > 0, T > 0)")
-            r > sqrt(eps(T)) && (n_bad += 1; worst = max(worst, r))
+            fit = _select(sp -> _equilibrium_blocks!(buf, bs, sp, Us, i, N, mb.block_offsets[s], mb.nblocks[s]), mb.mix.species, s)
+            fit === nothing && error("initial state $Us of species $s at $(pos[i]) is not admissible for the mixture (n > 0, T > 0)")
+            r, decaying = fit
+            (r > sqrt(eps(T)) || !decaying) && (n_bad += 1; worst = max(worst, r))
         end
     end
     _store_blocks!(bs, buf, N)

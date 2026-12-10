@@ -212,10 +212,11 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKMixture{D, M, T, L}, I
         parts = map(eq.species, _indices(eq)) do sp, s
             off = (s - 1) * (D + 2)
             Us  = SVector{D + 2, T}(ntuple(i -> Uv[off + i], Val(D + 2)))
-            f, ok = equilibrium(sp, Us)
+            α, ok = equilibrium_parameters(sp, Us)
             ok || error("initial state $Us of species $s at $pos is not admissible for the mixture (n > 0, T > 0)")
+            f = _equilibrium_state(sp, α)
             r = _representation_error(sp, Us, moments(sp, f))
-            r > sqrt(eps(T)) && (n_bad[] += 1; worst[] = max(worst[], r))
+            (r > sqrt(eps(T)) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
             f
         end
         _cat(parts)

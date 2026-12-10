@@ -171,8 +171,8 @@ end
     u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
     ur = u - (2 * sum((u - w) .* n)) * n
     Ur = SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
-    Mf, ok1 = equilibrium(eq, U)
-    Mr, ok2 = equilibrium(eq, Ur)
+    Mf, ok1 = _equilibrium(eq, U, false, Val(false))
+    Mr, ok2 = _equilibrium(eq, Ur, false, Val(false))
     use_eq  = ok1 && ok2
     neq = use_eq ? f - Mf : f
     raw = State{M, T}(ntuple(Val(M)) do k
@@ -290,8 +290,10 @@ Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V}) where {T, V} =
 # `sp`, and the parameters of that discrete Maxwellian (`ok = false` for `θ ≤ 0` or where the grid has none)
 @inline _wall_state(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
     SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θ)
+# Keep the wall fit on the negative-energy-multiplier branch, including for a local gas temperature.
+@inline _wall_fit(sp::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(sp), U, false, Val(false))
 @inline _wall_parameters(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
-    θ > zero(T) ? equilibrium_parameters(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
+    θ > zero(T) ? _wall_fit(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
 
 HyperCloudCore.uses_wall_state(::_AnyDiffuse) = true
 # (the three-argument form balances at the mirror point: the operator on its own, outside a `MirrorBC`)
@@ -304,8 +306,9 @@ HyperCloudCore.uses_wall_state(::_AnyDiffuse) = true
     θw > zero(T) || return f           # (a wall point without a gas temperature: the mirrored state)
     α  = T(wd.accommodation)
     # Unit-density discrete Maxwellian of the wall
-    Mw, ok = equilibrium(eq, _wall_state(eq, w, θw))
+    αw, ok = _wall_parameters(eq, w, θw)
     ok || return f                     # no wall Maxwellian on the grid: the runners refuse such a wall before the run
+    Mw = _equilibrium_state(eq, αw)
     # Flux balance of the relative normal velocity at the wall: what the fluid sends into the wall comes back
     ρw  = _returning(_flux_balance(@inline(k -> @inbounds fw[k]), @inline(k -> @inbounds Mw[k]), eq, w, n), zero(T))
     full = _fully_diffuse(wd)          # (the kernel form of a fully diffuse wall: no specular share at all)
@@ -390,11 +393,11 @@ function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where 
     _gas_wall(wd) && return nothing             # (its Maxwellians are those of the gas, which the grid carries)
     w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
     Uw = _wall_state(eq, w, T(wd.temperature))
-    # `equilibrium` reports success also where the grid cannot carry the wall's Maxwellian (θ_w = 1e-4 on 8 nodes:
-    # density 0, the wall swallowed every incoming particle; 0.05: three times the temperature): compare its moments
-    Mw, ok = equilibrium(eq, Uw)
-    m  = moments(eq, Mw)
-    ok && m[1] > zero(T) && maximum(abs.(m ./ m[1] .- Uw)) <= T(1e-3) * max(one(T), maximum(abs, Uw)) ||
+    # Reject a fit on the non-decaying branch even if its moments are exact. Check the moments as well,
+    # since a cold wall on a coarse grid can miss its target without reaching that branch.
+    α, ok = equilibrium_parameters(eq, Uw)
+    m = ok ? moments(eq, _equilibrium_state(eq, α)) : zero(Uw)
+    ok && _negative_energy_multiplier(α) && m[1] > zero(T) && maximum(abs.(m ./ m[1] .- Uw)) <= T(1e-3) * max(one(T), maximum(abs, Uw)) ||
         throw(ArgumentError("DiffuseWall of boundary tag $tag: the velocity grid has no discrete Maxwellian at the wall " *
                             "temperature $(wd.temperature) and velocity $(wd.velocity) (moments per unit density $(m ./ m[1]), " *
                             "wanted $Uw); refine or widen the velocity grid"))

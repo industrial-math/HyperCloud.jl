@@ -93,9 +93,8 @@ _collision_term(eq::BGKEquation, ::Val{false}, storage) = ExplicitBGKRelaxation(
 
 For the BGK equation `IC` gives the macroscopic state `(ρ, ρu..., E)` (the conservative Euler variables
 of [`euler_limit`](@ref)); every particle starts in the conservative discrete Maxwellian of that state.
-If the velocity grid cannot represent a state (its moments differ from `U` by more than `√ε`, relative per
-component to ρ, ρ(|u| + √θ) and E as in `equilibrium`; e.g. a mean velocity near `vmax` or a temperature the grid
-does not resolve), it warns once with the number of such particles: the run then starts from a different
+If a state requires a non-negative energy multiplier or the fitted moments differ from `U` by more than `√ε`
+(relative to ρ, ρ(|u| + √θ) and E), it warns once with the number of affected particles. For a large moment error the run then starts from a different
 macroscopic state (and in the unresolved cold case the collision may not conserve it). (`equilibrium` itself runs
 in kernels and stops silently at the closest equilibrium.)
 """
@@ -105,10 +104,11 @@ function set_initial_conditions!(pg::ParticleGrid, eq::BGKEquation{D, M, T}, IC:
         U = IC(pos)
         length(U) == D + 2 || error("BGK initial conditions give the macroscopic state (ρ, ρu..., E) of length $(D + 2), got $(length(U))")
         Uv = SVector{D + 2, T}(U)
-        f, ok = equilibrium(eq, Uv)
+        α, ok = equilibrium_parameters(eq, Uv)
         ok || error("initial state $U at $pos is not admissible for the BGK equation (ρ > 0, θ > 0)")
+        f = _equilibrium_state(eq, α)
         r = _representation_error(eq, Uv, moments(eq, f))
-        r > sqrt(eps(T)) && (n_bad[] += 1; worst[] = max(worst[], r))
+        (r > sqrt(eps(T)) || !_negative_energy_multiplier(α)) && (n_bad[] += 1; worst[] = max(worst[], r))
         f
     end
     n_bad[] > 0 && @warn "BGK initial state: the velocity grid cannot represent the macroscopic state of $(n_bad[]) " *

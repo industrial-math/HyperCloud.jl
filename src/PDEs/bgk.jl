@@ -325,13 +325,19 @@ end
 end
 
 # The conservative discrete Maxwellian is f_k = exp(α·ψ_k) (2π θ̂)^(K/2), h_k = (K/2) θ̂ f_k with
-# ψ_k = (1, v_k, |v_k|²/2) and θ̂ = -1/α_E. Its moments are the gradient of the convex dual potential
+# ψ_k = (1, v_k, |v_k|²/2) and θ̂ = -1/α_E when K > 0. Only Chu reduction needs α_E < 0 for the integral.
+# The moments are the gradient of the convex dual potential
 # Φ(α) = Σ_k w_k exp(α·ψ_k) (2π θ̂)^(K/2), so the Newton matrix (the Hessian of Φ) is symmetric positive
 # definite. Returns the moments m(α), the Hessian J(α) and the moment scale.
+@inline function _chu_parameters(eq::_NewtonEq, αE::T) where {T}
+    _has_h(eq) || return zero(T), zero(T), zero(T)
+    θh = -one(T) / αE
+    c = T(0.5) * eq.K
+    return θh, c, c * log(T(2π) * θh)
+end
+
 @inline function _equilibrium_system(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    lognorm = c * log(T(2π) * θh)
+    θh, c, lognorm = _chu_parameters(eq, α[P])
     S0 = zero(T)
     S1 = zero(SVector{P, T})
     S2 = zero(SMatrix{P, P, T})
@@ -415,15 +421,18 @@ iterations suffice). With internal degrees of freedom `h_k = (K/2) θ̂ f_k`.
 
 `ok` is `false` for a non-physical `U` (non-finite, `ρ ≤ 0` or `θ ≤ 0`); `f_eq` is meaningless then.
 If the grid cannot represent `U` (e.g. a mean velocity near `vmax`), the iteration stops at the closest
-equilibrium it reaches. Allocation free, runs inside kernels. [`equilibrium_parameters`](@ref) gives `α` alone
+equilibrium it reaches. On finite grids without internal modes, a moment fit can have a non-negative
+energy multiplier `α_E`. Collisions use that fit to conserve the moments. For initial-condition and wall
+checks, a grid represents a Maxwellian only with a negative energy multiplier and adequate moment accuracy.
+Allocation free, runs inside kernels. [`equilibrium_parameters`](@ref) gives `α` alone
 and [`equilibrium_component`](@ref) one component of the equilibrium from it (the block pipeline never
 builds the whole state).
 """
 equilibrium(eq::BGKEquation{D, M, T, NV1, NV}, U::SVector{P, T}) where {D, M, T, NV1, NV, P} =
     _equilibrium(eq, U, false)
 
-function _equilibrium(eq::BGKEquation{D, M, T}, U::SVector{P, T}, require_fit::Bool) where {D, M, T, P}
-    α, ok = _equilibrium_parameters(_newton_eq(eq), U, require_fit)
+function _equilibrium(eq::BGKEquation{D, M, T}, U::SVector{P, T}, require_fit::Bool, allow_nonnegative::Val = Val(true)) where {D, M, T, P}
+    α, ok = _equilibrium_parameters(_newton_eq(eq), U, require_fit, allow_nonnegative)
     ok || return zero(State{M, T}), false
     return _equilibrium_state(eq, α), true
 end
@@ -435,7 +444,7 @@ The exponential parameters `α` of the conservative discrete Maxwellian `f_k = e
 [`equilibrium`](@ref) (the Newton iteration without building the state), `ok` as there.
 """
 @inline equilibrium_parameters(eq::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(eq), U, false)
-function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, require_fit::Bool) where {D, M, T, NV1, NV, P}
+function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, require_fit::Bool, ::Val{AllowNonnegative} = Val(true)) where {D, M, T, NV1, NV, P, AllowNonnegative}
     ρ, u, θ = _primitives(eq, U)
     (isfinite(ρ) && isfinite(θ) && all(isfinite, u) && ρ > zero(T) && θ > zero(T)) || return zero(SVector{P, T}), false
 
@@ -456,7 +465,7 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
         accepted = false
         for _ in 1:_BGK_LINE_SEARCH_STEPS
             αn = α - step * Δ
-            if all(isfinite, αn) && αn[P] < zero(T)
+            if all(isfinite, αn) && ((AllowNonnegative && !_has_h(eq)) || αn[P] < zero(T))
                 mn, Jn = _equilibrium_system(eq, αn)
                 resn = _scaled_residual(mn - U, scale)
                 if resn < res
@@ -474,10 +483,8 @@ function _equilibrium_parameters(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, 
 end
 
 @inline function _equilibrium_state(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    lognorm = c * log(T(2π) * θh)
-    return State{M, T}(ntuple(k -> _equilibrium_value(eq, α, k, θh, c, lognorm), Val(M)))
+    θh, c, lognorm = _chu_parameters(eq, α[P])
+    return State{M, T}(ntuple(@inline(k -> _equilibrium_value(eq, α, k, θh, c, lognorm)), Val(M)))
 end
 
 """
@@ -487,15 +494,16 @@ Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibri
 (`exp(α·ψ_k)` for `k ≤ NV`, the internal-energy part `(K/2) θ̂ exp(α·ψ_k)` of the Chu reduction beyond).
 """
 @inline function equilibrium_component(eq::BGKEquation{D, M, T}, α::SVector{P, T}, k::Int) where {D, M, T, P}
-    θh = -one(T) / α[P]
-    c  = T(0.5) * eq.K
-    return _equilibrium_value(eq, α, k, θh, c, c * log(T(2π) * θh))
+    θh, c, lognorm = _chu_parameters(eq, α[P])
+    return _equilibrium_value(eq, α, k, θh, c, lognorm)
 end
 
 # `W` components of the Maxwellian with the parameters `α`, from the component `off + 1` of the species' state on (a block
 # of the block forms, `off = 0` and `W = M` the whole state)
 @inline _maxwellian_block(sp::BGKEquation, α, off::Int, ::Val{W}) where {W} =
     State{W, eltype(α)}(ntuple(@inline(j -> equilibrium_component(sp, α, off + j)), Val(W)))
+
+@inline _negative_energy_multiplier(α) = last(α) < zero(eltype(α))
 
 # The relative error of the moments `m` of the discrete Maxwellian of the macroscopic state `U`, per component relative to
 # ρ, ρ(|u| + √θ) and E as in `equilibrium`: above `√ε` the velocity grid cannot represent `U` (the initial conditions warn)

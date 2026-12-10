@@ -67,3 +67,43 @@ end
 
     @test DiffuseWall(1.0; accommodation = 0)(eq, left, wall) != SlipWall()(eq, left, wall)
 end
+
+@testset "Finite-grid BGK collision fits with a positive energy multiplier" begin
+    for T in (Float32, Float64)
+        nodes = SVector{3, T}(-1, 0, 1)
+        eq = BGKEquation(Val(1), nodes, ones(SVector{3, T}), T(3), ConstantRelaxationTime(one(T)))
+        f = SVector{3, T}(1, 0.25, 1)
+        U = moments(eq, f)
+        for gas in (eq, HyperCloudCore.kernel_tables(Array, eq))
+            α, ok = equilibrium_parameters(gas, U)
+            @test ok && α[end] > 0
+            g, ok = equilibrium(gas, U)
+            @test ok
+            @test g ≈ f rtol = 16eps(T)
+            @test SVector(ntuple(k -> equilibrium_component(gas, α, k), 3)) == g
+            @test maximum(abs, moments(gas, evaluate_source(ExplicitBGKRelaxation(gas), f, 1, nothing, 0))) <= 32eps(T)
+            bk = BGKBlocks(gas, Val(1))
+            source = BGKBlockRelaxation(bk)
+            prm = finalize_reduction(source, U, one(T), 1, nothing, zero(T))
+            @test prm.ok && prm.alpha[end] > 0
+            @test SVector(ntuple(b -> only(block_implicit_solve(source, SVector(f[b]), b, prm, one(T), 1, nothing, zero(T))), 3)) ≈ f
+        end
+    end
+
+    nodes, weights = velocity_grid(:uniform, 16, 6.0)
+    eq = BGKEquation(Val(1), nodes, weights, 3.0, ConstantRelaxationTime(1.0))
+    U = SVector(1.0, 5.5, 5.5^2 / 2 + 0.5)
+    α, ok = equilibrium_parameters(eq, U)
+    @test ok && α[end] > 0
+    @test moments(eq, first(equilibrium(eq, U))) ≈ U
+    ic = Riemann(U, U, SVector(0.5), SVector(1.0))
+    pg, _ = test_grid((0.0,), (1.0,), (8,); M = HC.get_M(eq))
+    @test_logs (:warn, r"cannot represent the macroscopic state") set_initial_conditions!(pg, eq, ic)
+    bk = BGKBlocks(eq, Val(8))
+    pg, _ = test_grid((0.0,), (1.0,), (8,); M = 8)
+    @test_logs (:warn, r"cannot represent the macroscopic state") set_initial_conditions!(BlockState(bk, pg), bk, pg, ic)
+
+    @test_throws "has no discrete Maxwellian" HC._check_wall_op(DiffuseWall(20.0), eq, 1)
+    @test first(equilibrium_parameters(eq, SVector(1.0, 0.0, 10.0)))[end] > 0
+    @test first(HC._wall_parameters(eq, SVector(0.0), 20.0))[end] < 0
+end

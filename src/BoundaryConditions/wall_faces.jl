@@ -86,7 +86,7 @@ end
 # own; the others have theirs per particle)
 function _wall_maxwellian(wd::DiffuseWall, eq::BGKEquation{D, M, T}) where {D, M, T}
     _gas_wall(wd) && return zero(SVector{D + 2, T})
-    α, ok = equilibrium_parameters(eq, _wall_state(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature)))
+    α, ok = _wall_parameters(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature))
     ok || throw(ArgumentError("a conservative diffuse wall: the velocity grid has no discrete Maxwellian at the wall temperature $(wd.temperature)"))
     return α
 end

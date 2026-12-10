@@ -130,9 +130,10 @@ function set_initial_conditions!(bs::BlockState{W, T}, bk::BGKBlocks{D, W, T}, p
     for i in 1:N
         U = IC(pos[i])
         length(U) == D + 2 || error("BGK initial conditions give the macroscopic state (ρ, ρu..., E) of length $(D + 2), got $(length(U))")
-        r = _equilibrium_blocks!(buf, bs, eq, SVector{D + 2, T}(U), i, N, 0, HyperCloudCore.num_blocks(bk))
-        r === nothing && error("initial state $U at $(pos[i]) is not admissible for the BGK equation (ρ > 0, θ > 0)")
-        r > sqrt(eps(T)) && (n_bad += 1; worst = max(worst, r))
+        fit = _equilibrium_blocks!(buf, bs, eq, SVector{D + 2, T}(U), i, N, 0, HyperCloudCore.num_blocks(bk))
+        fit === nothing && error("initial state $U at $(pos[i]) is not admissible for the BGK equation (ρ > 0, θ > 0)")
+        r, decaying = fit
+        (r > sqrt(eps(T)) || !decaying) && (n_bad += 1; worst = max(worst, r))
     end
     _store_blocks!(bs, buf, N)
     n_bad > 0 && @warn "BGK initial state: the velocity grid cannot represent the macroscopic state of $n_bad " *
@@ -142,7 +143,7 @@ end
 
 # The blocks of particle `i` of species `sp` (its blocks `boff + 1 … boff + nbl`, of them those `bs` holds) in the discrete
 # Maxwellian of the macroscopic state `Us`, into the block-major host buffer of `bs`'s blocks; returns the relative moment
-# error of that Maxwellian (`_representation_error`), `nothing` for a state that is not admissible
+# error of that Maxwellian and whether its energy multiplier is negative, or `nothing` for a non-physical state
 function _equilibrium_blocks!(buf::Vector{State{W, T}}, bs::BlockState{W, T}, sp::BGKEquation, Us::SVector, i::Int, N::Int, boff::Int,
                               nbl::Int) where {W, T}
     α, ok = equilibrium_parameters(sp, Us)
@@ -151,7 +152,7 @@ function _equilibrium_blocks!(buf::Vector{State{W, T}}, bs::BlockState{W, T}, sp
         gb = boff + bl                                                     # (the global block: `bs` may hold a range)
         gb in bs.blocks && (buf[(gb - first(bs.blocks)) * N + i] = _maxwellian_block(sp, α, (bl - 1) * W, Val(W)))
     end
-    return _representation_error(sp, Us, first(_equilibrium_system(sp, α)))
+    return _representation_error(sp, Us, first(_equilibrium_system(sp, α))), _negative_energy_multiplier(α)
 end
 
 # The block state from the block-major host buffer of its `N` particles

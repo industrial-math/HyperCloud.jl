@@ -48,6 +48,12 @@ Newton iteration on the convex dual problem, started from the continuous Maxwell
 moments of the equilibrium equal ``U`` to round-off and the collision term conserves mass, momentum
 and energy exactly. A few microseconds per particle; the iteration runs inside the kernels.
 
+On a finite grid without Chu reduction (``K = 0``), the solver can fit the moments with a non-negative energy
+multiplier ``\alpha_E``. Collisions use that discrete equilibrium to conserve mass, momentum and energy.
+For initial conditions and walls, a Maxwellian is considered representable only when the moment error is
+small and ``\alpha_E < 0``. An initial state requiring a non-negative multiplier triggers the grid warning
+even if its moments fit. Wall Maxwellians use only the negative branch.
+
 The relaxation time comes from a [`RelaxationTimeModel`](@ref): constant ([`ConstantRelaxationTime`](@ref),
 `Inf` for free transport) or ``\tau = \mu(\theta)/p`` with a power-law viscosity
 ([`ViscosityRelaxationTime`](@ref)).
