@@ -111,7 +111,8 @@ function build_equation(::Val{:bgk_mixture}, pde_conf::Dict, context::Dict)
     L = length(masses)
     lam = pde_conf[:lambda]
     if !(lam isa AbstractMatrix)
-        length(lam) == L && all(row -> (row isa Tuple || row isa AbstractVector) && length(row) == L, lam) ||
+        # one species: the plain number (or a one-element tuple or vector of it) stays accepted
+        length(lam) == L && all(row -> (row isa Tuple || row isa AbstractVector || (L == 1 && row isa Number)) && length(row) == L, lam) ||
             throw(ArgumentError("BGK mixture: :lambda must have $L rows of length $L for $L species"))
     end
     lambda = lam isa AbstractMatrix ? Matrix{Float64}(lam) : [Float64(lam[s][r]) for s in 1:L, r in 1:L]
