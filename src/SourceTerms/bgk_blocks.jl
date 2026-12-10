@@ -14,7 +14,7 @@ conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stif
 update of block `b` evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)):
 `f = (f* + λ M) / (1 + λ)` for the implicit stage (`τ = 0` projects onto `M`), `(M − f) / τ` explicitly. The
 same arithmetic as for the single state, so a block run reproduces the `SVector` run to round-off. A particle
-whose moments are not physical is left untouched (zero source).
+with non-physical moments or a failed equilibrium fit is left untouched (zero source).
 """
 struct BGKBlockRelaxation{B <: BGKBlocks} <: AbstractImplicitBlockSource
     blocks::B

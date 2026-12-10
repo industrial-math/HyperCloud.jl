@@ -17,6 +17,23 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   instead of 1–2 kB, the reduce 0.1–0.3 kB instead of 0.6–1.2 kB. Two runs with such walls change in the last bit
   (≤ 5e-16); fully diffuse walls are unchanged. (#83)
 
+Decided findings of the bug hunt (inputs that were silently wrong now raise an error):
+
+- BGK on a grid without the Chu reduction (γ = (D + 2)/D): the equilibrium fit takes the exact discrete minimiser
+  also where its energy multiplier is positive, so a collision conserves mass, momentum and energy there (an
+  explicit evaluation lost 9.8 % of the mass and 29 % of the energy on a hot three-node state). Such a state means
+  the velocity grid cannot hold the temperature: initial conditions warn (and now start from the distribution with
+  the exact moments), and walls at such a temperature are refused as before.
+- A moment fit that does not converge (residual above 64 eps) reports it instead of returning the closest
+  equilibrium as if it had: the collision of that particle contributes nothing, an initial condition warns, a
+  conservative wall pair exchanges nothing, and a gas-temperature or moving-wall ghost keeps the mirrored state.
+- Custom BGK velocity nodes must be strictly increasing (`ArgumentError`; unsorted nodes gave a CFL bound of 1
+  instead of 4).
+- `:Kinetic_velocities` that do not reproduce the conserved state and the flux are refused (the set (2, −3) for
+  Burgers gave the moment 1.04 and the flux 0 for u = 1).
+- `:lambda` of a BGK mixture must have one row and one column per species (surplus entries were dropped); one
+  species still takes a plain number.
+
 ### Fixed
 
 Found in the bug hunt of 2026-12-09/10 (#85); each with a regression test.
@@ -35,6 +52,14 @@ Found in the bug hunt of 2026-12-09/10 (#85); each with a regression test.
 - The planar Burgers rarefaction reference is independent of the scale of its normal.
 - Runners: an invalid or `missing` equation name is logged like other build errors; namespace keys with multibyte
   characters work; a reused checkpoint handle starts a fresh run with a restart count of zero.
+
+Decided findings of the bug hunt, each with a regression test:
+
+- Free-body mixture runs are bitwise the same for every CPU thread count: the exponent of the discrete Maxwellian
+  is summed in a fixed order (a SIMD dot product was reassociated differently per thread chunk, differences of
+  7.6e-15). All BGK runs change at round-off (≤ 5e-14); evaluating a Maxwellian got about 40 % faster.
+- Docs: a gas-temperature diffuse wall can exchange heat; accommodation 0 and a slip wall differ in the incident
+  values.
 
 ## [0.9.1] - 2026-12-08
 
