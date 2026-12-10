@@ -94,8 +94,8 @@ end
     ax, flip = _node_flip(eq, n, w)
     flip && return SpecularParams{P, T}(ax, true, false, zero(SVector{P, T}), zero(SVector{P, T}), one(T))
     Ur = _reflected_moments(U, w, n)
-    α_f, ok1 = equilibrium_parameters(eq, U)
-    α_r, ok2 = equilibrium_parameters(eq, Ur)
+    α_f, ok1 = _wall_fit(eq, U)
+    α_r, ok2 = _wall_fit(eq, Ur)
     prm = SpecularParams{P, T}(ax, false, ok1 && ok2, α_f, α_r, one(T))
     return _scale_specular(eq, Y, N, g, boff, prm, w, n, Val(W))
 end
@@ -212,7 +212,7 @@ end
     ok_w = ok_f = ok_r = false
     for fit in (θw > zero(T) ? 1 : 2):(interpolate ? 3 : 1)
         target = fit == 1 ? _wall_state(eq, w, θw) : fit == 2 ? U : _reflected_moments(U, w, n)
-        α, ok = equilibrium_parameters(eq, target)
+        α, ok = _wall_fit(eq, target)
         if fit == 1
             αw, ok_w = α, ok
         elseif fit == 2

@@ -268,7 +268,7 @@ const TEST_GROUPS = [
     "examples"           => ["examples.jl", "sims_sod.jl"],
     "sweep-a"            => ["sims_sweep.jl"],
     "sweep-b"            => ["sims_sweep.jl"],
-    "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl"],
+    "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl", "bugs_decisions.jl"],
 ]
 const TEST_GROUP = get(ENV, "HYPERCLOUD_TEST_GROUP", "")
 TEST_GROUP == "" || TEST_GROUP in first.(TEST_GROUPS) ||

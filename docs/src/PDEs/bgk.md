@@ -21,6 +21,8 @@ per-velocity upwind dissipation, `|v_k − w|` per component (the generic Rusano
 velocity with the largest relative speed and smeared the contact of the Sod on Lagrangian particles). Moments are quadrature sums,
 ``U = \sum_k w_k\,(1, \vec v_k, \tfrac12|\vec v_k|^2)\,f_k``.
 
+Custom `nodes` passed to [`BGKEquation`](@ref) must be strictly increasing, with `weights` in the same order.
+
 Since the state is an `SVector`, its length drives compile time and per-particle cost. The model
 keeps it small in three ways:
 
@@ -45,6 +47,18 @@ discrete entropic equilibrium, ``h_k = \tfrac K2\,\hat\theta f_k``): ``\alpha`` 
 Newton iteration on the convex dual problem, started from the continuous Maxwellian, so the discrete
 moments of the equilibrium equal ``U`` to round-off and the collision term conserves mass, momentum
 and energy exactly. A few microseconds per particle; the iteration runs inside the kernels.
+
+A fit succeeds when the maximum absolute moment residual in the Newton quadrature, scaled by ``\rho``, ``\rho(|u|+\sqrt{\theta})``
+and ``E``, is at most 64 machine epsilons. [`equilibrium`](@ref) returns the best iterate with `ok = false` if
+the solver misses that tolerance. A collision with a failed fit contributes zero source and leaves an implicit
+stage unchanged. For a mixture this applies to the whole particle collision when any active pair fit fails.
+Initialization warns and uses the best iterate for a physical target. Non-physical initial states raise an error.
+
+On a finite grid without Chu reduction (``K = 0``), the solver can fit the moments with a non-negative energy
+multiplier ``\alpha_E``. Collisions use that discrete equilibrium to conserve mass, momentum and energy.
+For initial conditions and walls, a Maxwellian is considered representable only when the moment error is
+small and ``\alpha_E < 0``. An initial state requiring a non-negative multiplier triggers the grid warning
+even if its moments fit. Wall Maxwellians use only the negative branch.
 
 The relaxation time comes from a [`RelaxationTimeModel`](@ref): constant ([`ConstantRelaxationTime`](@ref),
 `Inf` for free transport) or ``\tau = \mu(\theta)/p`` with a power-law viscosity
@@ -244,6 +258,8 @@ number density and the total momentum and energy.
   with the molar masses in g/mol as ``m_s`` and ``k_B = R = 8.3145`` temperatures are in kelvin and velocities
   in units of ``\sqrt{1000}\,\mathrm{m/s} \approx 31.6\,\mathrm{m/s}`` (He–Ar: ``\lambda_{11} = 19.96``,
   ``\lambda_{12} = 1.153``, ``\lambda_{22} = 17.52``).
+
+For `L` species, `:PDE_lambda` accepts an `L × L` matrix or a tuple of `L` rows with `L` entries each.
 
 ```julia
 :PDE_name => :bgk_mixture, :PDE_D => 1,
