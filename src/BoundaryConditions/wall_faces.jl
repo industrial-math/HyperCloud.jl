@@ -5,8 +5,9 @@
 # the ghost's side is the wall's emission E with the density λ = −a / b, a = mass[c ⋅ F*(f_i, 0)] what the particle
 # sends through the pair, b = mass[c ⋅ F*(0, E)] what the wall sends. The transport of a kinetic model is diagonal and
 # its numerical flux the exact upwind flux of every velocity (linear in the states), so a counts the velocities that
-# leave the particle towards the ghost and b those that leave the wall. A moving wall is closed in its frame (the flux
-# of `ALEFrame(eq, w)`, per velocity |v − w|): the velocities that hit the wall are those with (v − w) ⋅ n > 0.
+# leave the particle towards the ghost and b those that leave the wall. A moving wall is closed in the frame of its normal
+# motion (w ⋅ ν) ν (the flux of `ALEFrame(eq, (w ⋅ ν) ν)`, per velocity): the velocities that hit the wall are those with
+# (v − w) ⋅ ν > 0, and the pair carries the flux the wall sweeps; its tangential motion only moves the emitted Maxwellian.
 #
 # What HyperCloud supplies: the emission, the wall's discrete Maxwellian of unit density per species (at rest with the
 # wall's temperature and sliding velocity, or per particle, `DiffuseLocal`, at the velocity of the wall's piece and for a
