@@ -34,7 +34,8 @@ Operator of a reflecting (slip, adiabatic) wall for [`MirrorBC`](@extref HyperCl
 - **BGK:** specular reflection of the distribution, `f'(v) = f(v - 2 ((v - w) ⋅ n) n)`. Exact on the tensor
   velocity grid when the reflection maps the grid onto itself: a wall normal along an axis whose normal wall
   velocity equals the grid centre on that axis (`:PDE_vcenter`; a static wall on a grid centred at 0), where the
-  node index is flipped. Otherwise (oblique or curved walls, moving walls, a shifted grid) the reflected velocity
+  node index is flipped. Normals within the finite-difference accuracy of an axis also use this flip.
+  Otherwise (oblique or curved walls, moving walls, a shifted grid) the reflected velocity
   is not a node: the reflection is split into the discrete equilibrium of the reflected macroscopic state
   (density and internal energy kept, velocity reflected as for Euler), which is exact, and the non-equilibrium
   rest of the distribution, interpolated (multilinearly on the tensor grid) at the reflected velocities. The
@@ -76,13 +77,23 @@ struct SlipWall end
     return prim2cons(eq, State{M, T}(ρ2, (wall.velocity + ut + dut - un * n)..., p2))
 end
 
-# The axis a unit normal is aligned with, 0 if none
+# The axis of a normal, with slack for rotations and the central-difference boundary_normal fallback.
+# With a step of cbrt(eps(T)), its error away from edges is a few cbrt(eps(T))^2.
 @inline function _axis_of(n::Space{D, T}) where {D, T}
-    ax = 0
-    for d in 1:D
-        abs(abs(n[d]) - one(T)) <= T(1e-6) && (ax = d)
+    len = sqrt(sum(abs2, n))
+    isfinite(len) && len > zero(T) || return 0
+    tol = (4 * cbrt(eps(T))^2) * len
+    ax = _unrolled_fold(0, Val(D)) do ax, d
+        @inline
+        abs(n[d]) <= tol && return ax
+        return iszero(ax) ? d : -1
     end
-    return ax
+    return max(ax, 0)
+end
+
+@inline function _node_flip(eq::BGKEquation, n::Space, w::Space)
+    ax = _axis_of(n)
+    return ax, ax > 0 && _entry(eq.center, ax) == _entry(w, ax)
 end
 
 # Component whose velocity is that of `k` with the node index along axis `d` flipped (symmetric node sets)
@@ -141,11 +152,11 @@ end
 end
 
 @inline function _specular(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, n::Space{D, T}, w::Space{D, T}) where {D, M, T, NV1, NV}
-    ax = _axis_of(n)
-    # Exact node flip: along an axis the reflection v_ax -> 2 w_ax - v_ax maps the (symmetric) grid onto itself if
+    ax, flip = _node_flip(eq, n, w)
+    # Along the selected axis the reflection v_ax -> 2 w_ax - v_ax maps the (symmetric) grid onto itself if
     # the grid is centred at the wall's normal velocity (it used to be taken for any static wall, which reflected
     # about the grid centre: with :PDE_vcenter != 0 the wall was penetrable)
-    if ax > 0 && eq.center[ax] == w[ax]
+    if flip
         return State{M, T}(ntuple(@inline(k -> (@inbounds f[_flipped_index(eq, k, ax)])), Val(M)))
     end
     # Otherwise the components leaving the wall ((v - w)⋅n < 0) take the reflection of f at their reflected velocity:
@@ -354,6 +365,7 @@ end
 # The specular reflection at a wall along an axis flips the node index, `i → NV1 + 1 − i`: exact only on nodes and weights
 # symmetric about the grid's centre. `velocity_grid` gives such sets; the constructor `BGKEquation(Val(D), nodes, weights, …)`
 # takes any, and on others the flip was a wrong reflection without a message.
+# These checks have no wall point, so they require symmetry whenever a specular share can reach _node_flip.
 _check_symmetric_nodes(eq, tag) = nothing
 function _check_symmetric_nodes(eq::BGKEquation{D, M, T, NV1}, tag) where {D, M, T, NV1}
     tx, tw = 8 * eps(T) * maximum(abs, eq.nodes), 8 * eps(T) * maximum(abs, eq.weights)

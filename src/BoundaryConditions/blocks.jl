@@ -22,8 +22,6 @@ struct SpecularParams{P, T}
     scale::T
 end
 
-@inline _node_flip(eq::BGKEquation, n::Space, w::Space) = (ax = _axis_of(n); ax > 0 && _entry(eq.center, ax) == _entry(w, ax) ? (ax, true) : (ax, false))
-
 # A partial diffuse wall selects a block's component with static indices (the probe's specular apply went from
 # 1024 / 2048 B to 0 B per work item for one / two species).
 struct _WallBlockSelect{A}

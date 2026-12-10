@@ -35,13 +35,23 @@ end
 # states near vacuum.
 @inline _euler_floor(::Type{T}) where {T} = T(1e-9)
 
+# Squaring momentum can overflow even though the kinetic energy is representable.
+@inline function _euler_kinetic_energy(m_sq::T, U::State{M, T}, rho::T, ::Val{D}) where {D, M, T}
+    isfinite(m_sq) && return T(0.5) * m_sq / rho
+    return sum(ntuple(Val(D)) do d
+        @inline
+        m = U[1 + d]
+        (T(0.5) * m) * (m / rho)
+    end)
+end
+
 @inline function cons2prim(eq::EulerEquation{D, M, T}, U::State{M, T}) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m = Space{D, T}(ntuple(d -> U[1+d], Val(D)))
     E = U[M]
     
     u = m ./ rho
-    p = (eq.gamma - T(1)) * (E - T(0.5) * sum(abs2, m) / rho)
+    p = (eq.gamma - T(1)) * (E - _euler_kinetic_energy(sum(abs2, m), U, rho, Val(D)))
     
     return State{M, T}(rho, u..., max(p, _euler_floor(T)))
 end
@@ -69,7 +79,7 @@ end
     rho = U[1]
     rho > zero(T) || return false
     m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))
-    return (eq.gamma - one(T)) * (U[M] - T(0.5) * m_sq / rho) > zero(T)
+    return (eq.gamma - one(T)) * (U[M] - _euler_kinetic_energy(m_sq, U, rho, Val(D))) > zero(T)
 end
 
 """
@@ -210,7 +220,7 @@ end
 @inline function max_eigenvalue(eq::EulerEquation{D, M, T}, U::State{M, T}, d::Int, shift::Real) where {D, M, T}
     rho = max(U[1], _euler_floor(T))
     m_sq = sum(abs2, ntuple(i -> U[1+i], Val(D)))
-    p = max((eq.gamma - one(T)) * (U[M] - T(0.5) * m_sq / rho), _euler_floor(T))
+    p = max((eq.gamma - one(T)) * (U[M] - _euler_kinetic_energy(m_sq, U, rho, Val(D))), _euler_floor(T))
     return abs(U[1+d] / rho - T(shift)) + sqrt(eq.gamma * p / rho)
 end
 

@@ -264,11 +264,11 @@ const TEST_GROUPS = [
     "walls-conservative" => ["walls_conservative.jl"],
     "sims-bgk"           => ["sims_bgk.jl", "blocks.jl"],
     "walls"              => ["sims_walls.jl"],
-    "sims"               => ["sims.jl", "checkpoint.jl"],
+    "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl"],
     "examples"           => ["examples.jl", "sims_sod.jl"],
     "sweep-a"            => ["sims_sweep.jl"],
     "sweep-b"            => ["sims_sweep.jl"],
-    "units"              => ["units.jl", "param_identity.jl"],
+    "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl"],
 ]
 const TEST_GROUP = get(ENV, "HYPERCLOUD_TEST_GROUP", "")
 TEST_GROUP == "" || TEST_GROUP in first.(TEST_GROUPS) ||

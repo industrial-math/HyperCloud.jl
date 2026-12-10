@@ -57,7 +57,10 @@ function _physics(params::ParamDict, called::Symbol = :run_simulation)
     direct_named = called === :run_direct_simulation || get(params, :sim_func_name, nothing) === :run_direct_simulation
     return haskey(params, :Kinetic_velocities) && !direct_named ? _Kinetic() : _Direct()
 end
-_is_bgk(params::ParamDict) = get(params, :PDE_name, nothing) in (:bgk, :bgk_mixture)
+function _is_bgk(params::ParamDict)
+    name = get(params, :PDE_name, nothing)
+    return name === :bgk || name === :bgk_mixture
+end
 
 # The namespaces of a run's parameters, each read once (`Grid` configures the domain and the particle grid)
 const _NAMESPACES = (:PDE, :Kinetic, :Grid, :Weight, :Flux, :Limiter, :MOOD, :Scheme, :IC, :Time, :Adapt)

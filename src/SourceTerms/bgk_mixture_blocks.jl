@@ -63,7 +63,7 @@ end
         s, r = (i - 1) ÷ L + 1, (i - 1) % L + 1
         rate = @inbounds eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
         if good && rate > zero(T)
-            α, okm = _select(@inline(sp -> equilibrium_parameters(sp, _pair_target(eq, s, r, n, U, Tn))), eq.species, s)
+            α, okm = _select(@inline(sp -> _equilibrium_parameters(_newton_eq(sp), _pair_target(eq, s, r, n, U, Tn), true)), eq.species, s)
             (α, rate, okm)
         else
             (zero(SVector{D + 2, T}), rate, true)

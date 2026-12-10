@@ -133,7 +133,10 @@ end
 function _resume!(restore!, ck::Union{Nothing, Checkpointing}, xs, us, ts, fields = ())
     ck === nothing && return nothing
     data = _read_checkpoint(ck)
-    data === nothing && return nothing
+    if data === nothing
+        ck.restarts[] = 0
+        return nothing
+    end
     stored = data["fields"]
     for (name, _) in fields
         haskey(stored, name) || throw(ArgumentError("the checkpoint $(ck.path) holds the snapshot fields $(sort!(collect(keys(stored)))), " *

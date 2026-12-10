@@ -121,7 +121,7 @@ function analytic_closure(eq::BurgersEquation{D, T}, ic::Union{Riemann, SRiemann
             return SVector{1, T}(uL)
         elseif ξ > aR * t                  # right of the fan
             return SVector{1, T}(uR)
-        elseif abs(a) < T(1e-14)           # stationary interface (a = 0): same convention as the IC
+        elseif iszero(a)                  # stationary interface (a = 0): same convention as the IC
             return SVector{1, T}(uR)
         else                               # inside the fan
             return SVector{1, T}(ξ / (a * t))
