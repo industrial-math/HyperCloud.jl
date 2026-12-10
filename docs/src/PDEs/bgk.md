@@ -180,6 +180,9 @@ the Maxwellian component by component ([`equilibrium_component`](@ref)), `f = (f
 for the single state. Nothing of length `M` is ever built. A block run reproduces the `SVector` run
 (`BGKRelaxation`, same scheme and tableau) to round-off.
 
+The Maxwellian evaluator sums the terms of each component's exponent in basis order. The sum is the same when
+the CPU backend batches the particles or blocks differently.
+
 ```julia
 eq  = BGKEquation(Val(1), nodes, weights, 1.4, ConstantRelaxationTime(1e-3))    # M = 2 Nv
 bk  = BGKBlocks(eq, Val(8))                                                    # blocks of 8 components
