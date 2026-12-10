@@ -17,6 +17,25 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   instead of 1–2 kB, the reduce 0.1–0.3 kB instead of 0.6–1.2 kB. Two runs with such walls change in the last bit
   (≤ 5e-16); fully diffuse walls are unchanged. (#83)
 
+### Fixed
+
+Found in the bug hunt of 2026-12-09/10 (#85); each with a regression test.
+
+- A mixture collision no longer creates mass when an exchange target lies outside a species' velocity grid: the
+  particle's collision is skipped for that stage.
+- A slip wall whose normal is slightly off an axis (beyond the accuracy of a computed normal) interpolates the
+  specular reflection instead of taking the axis flip, which leaked mass; normals within round-off of an axis keep
+  the exact flip.
+- Gauss–Hermite velocity grids are exactly symmetric again (a nine-node grid was refused by specular walls).
+- `Float32(5/3)` is recognised as the monatomic γ in 3-D (it switched on the Chu reduction).
+- Custom relaxation-time models that implement the documented hook are accepted by `BGKEquation`.
+- Euler: pressure, flux and wave speeds stay finite for large Float32 states (the squared momentum overflowed).
+- Kinetic relaxation: positive subnormal relaxation times no longer give NaN.
+- A completed fixed-step run ends exactly at `tmax`.
+- The planar Burgers rarefaction reference is independent of the scale of its normal.
+- Runners: an invalid or `missing` equation name is logged like other build errors; namespace keys with multibyte
+  characters work; a reused checkpoint handle starts a fresh run with a restart count of zero.
+
 ## [0.9.1] - 2026-12-08
 
 Needs the HyperCloudCore release with its pull requests #81 and #82.
