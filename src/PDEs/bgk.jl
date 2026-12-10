@@ -482,7 +482,8 @@ end
 """
     equilibrium_component(eq::BGKEquation, α::SVector{D + 2}, k::Int) -> T
 
-Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibrium_parameters`](@ref)
+Component `k` of the discrete Maxwellian with the parameters `α` of [`equilibrium_parameters`](@ref).
+The terms of the exponent are added in basis order, independent of how particles and blocks are batched.
 (`exp(α·ψ_k)` for `k ≤ NV`, the internal-energy part `(K/2) θ̂ exp(α·ψ_k)` of the Chu reduction beyond).
 """
 @inline function equilibrium_component(eq::BGKEquation{D, M, T}, α::SVector{P, T}, k::Int) where {D, M, T, P}
@@ -506,7 +507,9 @@ end
 
 @inline function _equilibrium_value(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, k::Int, θh::T, c::T, lognorm::T) where {D, M, T, NV1, NV, P}
     v, _ = velocity_node(eq, k)
-    G = exp(dot(α, SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))) + lognorm)
+    ψ = SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))
+    # StaticArrays' SIMD dot can reassociate the terms differently in the caller's and workers' loops.
+    G = exp(foldl(+, α .* ψ) + lognorm)
     return k > NV ? c * θh * G : G
 end
 
