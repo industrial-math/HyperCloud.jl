@@ -54,14 +54,17 @@ where ``c_m = 1 / (\text{number of kinetic variables of } m)``, ``F_d^m`` is the
 and ``\gamma`` is `interior_factor` (default ``D``). The constructor precomputes the ``s_{k,d}``
 and ``1/\epsilon``.
 
-For the velocity sets from `generate_relax_params` with the default `interior_factor`, the
-equilibrium reproduces the macroscopic state and flux exactly:
+The equilibrium must reproduce both the macroscopic state and flux. The velocity sets from
+`generate_relax_params` satisfy these conditions with the default `interior_factor`:
 
 ```math
 \sum_{k \in m} \mathcal{M}_k(u) = u_m,
 \qquad
 \sum_{k \in m} \lambda_{k,d}\,\mathcal{M}_k(u) = F_d^m(u).
 ```
+
+The kinetic builder checks both identities for each macroscopic component and direction. An invalid
+`:Kinetic_velocities` or `:Kinetic_interior_factor` combination raises an error naming the failed condition.
 
 `evaluate_source` returns ``(\mathcal{M}_k(u) - f_k)/\epsilon``.
 

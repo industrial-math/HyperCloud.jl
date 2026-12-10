@@ -22,3 +22,27 @@ end
     eq = build_equation(merge(conf, Dict(:lambda => ((1.0, 2.0), (2.0, 1.0)))), ctx)
     @test eq.lambda == [1.0 2.0; 2.0 1.0]
 end
+
+@testset "Kinetic velocity sets reproduce the conserved state and flux" begin
+    for T in (Float32, Float64)
+        macro_eq = BurgersEquation{1, T}()
+        ctx = Dict{Symbol, Any}(:T => T, :D => 1, :M => 1, :Equation => macro_eq)
+        conf = Dict{Symbol, Any}(:indices => (1, 3), :epsilon => 1e-4)
+        @test_throws "flux of component 1 in direction 1" build_kinetic_system(merge(conf, Dict(:velocities => ((2.0, -3.0),))), ctx)
+        @test_throws "conserved moment of component 1" build_kinetic_system(merge(conf, Dict(:velocities => ((1.0, 1.0, -2.0),), :indices => (1, 4))), ctx)
+        conf[:velocities] = ((2.0, -2.0),)
+        @test_throws "flux of component 1 in direction 1" build_kinetic_system(merge(conf, Dict(:interior_factor => 2)), ctx)
+        eq, st = build_kinetic_system(conf, ctx)
+        u = SVector(one(T))
+        F = flux(macro_eq, u)
+        f = SVector(ntuple(k -> HC._kinetic_maxwellian(st, u, F, k), 2))
+        @test st.km(f) == u
+        @test st.km(only(flux(eq, f))) == only(F)
+    end
+    # Burgers has identical fluxes along both axes, so paired diagonal speeds can also reproduce them.
+    ctx = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1, :Equation => BurgersEquation{2, Float64}())
+    conf = Dict{Symbol, Any}(:indices => (1, 3), :epsilon => 1e-4, :velocities => ((2.0, -2.0), (2.0, -2.0)),
+                            :interior_factor => 0.5)
+    _, st = build_kinetic_system(conf, ctx)
+    @test st.km(SVector(0.625, 0.375)) == SVector(1.0)
+end
