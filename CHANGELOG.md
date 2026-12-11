@@ -8,6 +8,13 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
 
 ### Changed
 
+- The Newton fit of the single-gas BGK block collision factors its sums over the tensor velocity grid in two and three
+  dimensions (five 1-D moments per axis: 48 instead of 4096 exponentials per Newton system for 16³ velocities), with
+  the same iteration, the same positive energy multiplier without the Chu reduction and the same 64 eps acceptance
+  as the full sums, which it falls back to when the factored fit fails. The collision reduction on a B200 takes
+  12.4 → 0.79 ms per call on a 3-D cube of 24³ particles with 16³ velocities (Float64) and 1.59 → 0.63 ms on a 2-D
+  wave of 512² particles with 16² velocities. Results change at round-off (at most 2e-15 relative); mixtures,
+  walls and the standard pipeline are unchanged.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
