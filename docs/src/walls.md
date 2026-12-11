@@ -37,7 +37,7 @@ params[:Grid_mins], params[:Grid_maxs] = (0.0,), (1.5,)
 params[:Grid_bc]     = Dict(1 => slip_wall(), 2 => slip_wall())
 ```
 
-The canvas must reach beyond a moving face: a face on the end of the canvas shares its ghosts with the static wall there, and the grid refuses it. Keep the step below a quarter spacing per step for the piece (`|w| Δt ≤ Δx / 4`; the CFL number does not see the wall speed).
+The canvas must reach beyond a moving face: a face on the end of the canvas shares its ghosts with the static wall there, and the grid refuses it. Keep the step below a quarter spacing per step for the piece (`|w| Δt ≤ Δx / 4`; the CFL number does not see the wall speed). Walls, conservative walls, moving pieces and free bodies at least a tenth as dense as the gas do not lower the CFL limit of a kinetic run; a lighter free body does (see [Time step of kinetic runs](@ref)).
 
 **Caching.** The motion of a `Moving` piece is a function, and the parameter hash reduces functions to `"Closure"`: two runs that differ only in the motion of a shape instance share one cache file, and the second returns the first's result. Give the shape as a string of code instead, which the hash sees in full and in which `T` is the run's float type (so it works in Float32 too); [`euler_1d_piston`](@ref) does this:
 

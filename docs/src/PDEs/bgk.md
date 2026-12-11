@@ -81,7 +81,9 @@ velocity is its exact upwind flux: `RusanovFlux`, `UpwindFlux` and `AlignedRusan
 dissipation ``|v_{k,d}|`` per component instead of the largest node speed for all components (which
 smears the slow velocities; on a smooth collisionless wave it costs a factor 2 to 10 in the error).
 `max_eigenvalue` is the largest node speed, which sets the CFL time step (in a moving frame the largest relative node
-speed).
+speed). That bound is conservative for the kinetic models: runs are stable up to CFL 3.2 in 2-D (5.7 in 3-D, 1.5 in
+1-D) at any relaxation time and further with a stiff collision; use 2.5 in 2-D, 4 in 3-D and 1 in 1-D (see
+[Time step of kinetic runs](@ref)).
 
 The PAD of MOOD (`is_admissible`) asks for positive density and temperature; individual ``f_k`` may
 dip below zero.
