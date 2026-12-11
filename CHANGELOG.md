@@ -6,8 +6,16 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 Needs the HyperCloudCore release with the kernel form of wall operators.
 
+### Added
+
+- A docs page "Time Step of Kinetic Runs": what `:Time_CFL` means for the BGK models, their measured stability
+  limits (3.2–3.4 in 2-D, 5.7 in 3-D, 1.5 in 1-D for any relaxation time), the time error against the CFL number,
+  and the recommended numbers (2.5 in 2-D, 4 in 3-D, 1 in 1-D). The meaning of the key is unchanged.
+- A BGK run whose CFL number is above the measured limit of its dimension warns once when it starts.
+
 ### Changed
 
+- The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
