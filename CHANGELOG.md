@@ -47,6 +47,8 @@ Found in the bug hunt of 2026-12-09/10 (#85); each with a regression test.
 - `Float32(5/3)` is recognised as the monatomic γ in 3-D (it switched on the Chu reduction).
 - Custom relaxation-time models that implement the documented hook are accepted by `BGKEquation`.
 - Euler: pressure, flux and wave speeds stay finite for large Float32 states (the squared momentum overflowed).
+- Docs: the load of a free body comes from its ghosts' states (HyperCloudCore), what those hold for each wall
+  operator, and the walls whose momentum exchange the load misses (kinetic slip walls, conservative walls).
 - Kinetic relaxation: positive subnormal relaxation times no longer give NaN.
 - A completed fixed-step run ends exactly at `tmax`.
 - The planar Burgers rarefaction reference is independent of the scale of its normal.
