@@ -171,8 +171,8 @@ end
     u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
     ur = u - (2 * sum((u - w) .* n)) * n
     Ur = SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
-    Mf, ok1 = equilibrium(eq, U)
-    Mr, ok2 = equilibrium(eq, Ur)
+    Mf, ok1 = _equilibrium(eq, U, Val(false))
+    Mr, ok2 = _equilibrium(eq, Ur, Val(false))
     use_eq  = ok1 && ok2
     neq = use_eq ? f - Mf : f
     raw = State{M, T}(ntuple(Val(M)) do k
@@ -215,6 +215,8 @@ node flip, conserves to the scheme's order. The wall velocity `w` is the piece's
 velocity from the `WallPoint` plus `velocity` (a tangential sliding velocity, e.g. the plates of a Couette
 flow; a tuple of length `D`). With an `accommodation` coefficient `α < 1` (Maxwell's model) the emitted
 distribution is `α` times the diffuse one plus `1 - α` times the specular reflection of [`SlipWall`](@ref).
+At `α = 0` the diffuse operator still takes the incident components directly from the mirrored state, while
+`SlipWall` reflects the whole state. The resulting ghost states and mass errors can differ.
 
 Isothermal: a wall at the gas temperature reflects an equilibrium gas at rest into itself exactly (the discrete
 flux balance is exact on the symmetric velocity grid), a colder or hotter wall drives a thermal boundary layer.
@@ -222,9 +224,10 @@ Internal degrees of freedom (`h`) are emitted at the wall temperature as well.
 
 `DiffuseWall(:gas)` is a wall without a temperature of its own: every point of it emits at the temperature of the gas
 there, that of the interior distribution at the wall point (for a mixture the thermodynamic temperature of the
-mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It exchanges momentum with the gas but
-no heat on average: the wall of a body whose temperature is not prescribed (the free bodies of Tiwari, Klar and
-Russo take it from the surrounding gas).
+mixture, `n_dof n k_B T = 2 (E − ρ |U|² / 2)`, the same for every species). It can exchange heat with a
+non-equilibrium gas even when the net mass flux is zero. This option is used for bodies whose surface temperature
+is taken from the surrounding gas. If a local Maxwellian fit fails, the ghost uses the mirrored state and
+a conservative wall face has no diffuse emission at that point.
 
 `conservative = true` makes every pair of an interior particle with a ghost of the wall a wall face of its own
 (HyperCloudCore's `WallFaces`): the ghost's side of the pair is the wall's Maxwellian with the density that returns
@@ -288,8 +291,10 @@ Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V}) where {T, V} =
 # `sp`, and the parameters of that discrete Maxwellian (`ok = false` for `θ ≤ 0` or where the grid has none)
 @inline _wall_state(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
     SVector{D + 2, T}(one(T), w..., T(0.5) * sum(abs2, w) + T(0.5) * (T(D) + sp.K) * θ)
+# Keep the wall fit on the negative-energy-multiplier branch, including for a local gas temperature.
+@inline _wall_fit(sp::BGKEquation, U::SVector) = _equilibrium_parameters(_newton_eq(sp), U, Val(false))
 @inline _wall_parameters(sp::BGKEquation{D, M, T}, w::Space{D, T}, θ::T) where {D, M, T} =
-    θ > zero(T) ? equilibrium_parameters(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
+    θ > zero(T) ? _wall_fit(sp, _wall_state(sp, w, θ)) : (zero(SVector{D + 2, T}), false)
 
 HyperCloudCore.uses_wall_state(::_AnyDiffuse) = true
 # (the three-argument form balances at the mirror point: the operator on its own, outside a `MirrorBC`)
@@ -302,8 +307,9 @@ HyperCloudCore.uses_wall_state(::_AnyDiffuse) = true
     θw > zero(T) || return f           # (a wall point without a gas temperature: the mirrored state)
     α  = T(wd.accommodation)
     # Unit-density discrete Maxwellian of the wall
-    Mw, ok = equilibrium(eq, _wall_state(eq, w, θw))
+    αw, ok = _wall_parameters(eq, w, θw)
     ok || return f                     # no wall Maxwellian on the grid: the runners refuse such a wall before the run
+    Mw = _equilibrium_state(eq, αw)
     # Flux balance of the relative normal velocity at the wall: what the fluid sends into the wall comes back
     ρw  = _returning(_flux_balance(@inline(k -> @inbounds fw[k]), @inline(k -> @inbounds Mw[k]), eq, w, n), zero(T))
     full = _fully_diffuse(wd)          # (the kernel form of a fully diffuse wall: no specular share at all)
@@ -385,14 +391,15 @@ function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where 
         throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
     invoke(_check_wall_op, Tuple{Any, HyperbolicPDE{D, M, T}, Any}, wd, eq, tag)
     wd.accommodation < 1 && _check_symmetric_nodes(eq, tag)
-    _gas_wall(wd) && return nothing             # (its Maxwellians are those of the gas, which the grid carries)
+    _gas_wall(wd) && return nothing             # (the local fits are checked during the run)
     w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
     Uw = _wall_state(eq, w, T(wd.temperature))
-    # `equilibrium` reports success also where the grid cannot carry the wall's Maxwellian (θ_w = 1e-4 on 8 nodes:
-    # density 0, the wall swallowed every incoming particle; 0.05: three times the temperature): compare its moments
-    Mw, ok = equilibrium(eq, Uw)
-    m  = moments(eq, Mw)
-    ok && m[1] > zero(T) && maximum(abs.(m ./ m[1] .- Uw)) <= T(1e-3) * max(one(T), maximum(abs, Uw)) ||
+    # Reject a fit on the non-decaying branch even if its moments are exact. Check the moments as well,
+    # since a cold wall on a coarse grid can miss its target without reaching that branch.
+    α, residual, physical = _fit_equilibrium(_newton_eq(eq), Uw, Val(true))
+    m = physical ? moments(eq, _equilibrium_state(eq, α)) : zero(Uw)
+    physical && _moment_fit_ok(residual) && _negative_energy_multiplier(α) &&
+        m[1] > zero(T) && maximum(abs.(m ./ m[1] .- Uw)) <= T(1e-3) * max(one(T), maximum(abs, Uw)) ||
         throw(ArgumentError("DiffuseWall of boundary tag $tag: the velocity grid has no discrete Maxwellian at the wall " *
                             "temperature $(wd.temperature) and velocity $(wd.velocity) (moments per unit density $(m ./ m[1]), " *
                             "wanted $Uw); refine or widen the velocity grid"))
@@ -425,7 +432,9 @@ slip_wall(; degree::Int = 1, bounded::Bool = true) = MirrorBC(SlipWall(); degree
 
 A diffusely reflecting kinetic wall:
 `MirrorBC(DiffuseWall(temperature; velocity, accommodation, conservative); degree, bounded)`, see [`DiffuseWall`](@ref).
-`diffuse_wall(:gas)` is the wall at the temperature of the gas next to it (the surface of a free body).
+`diffuse_wall(:gas)` emits at the gas temperature at the wall point and can exchange heat with a non-equilibrium
+distribution. At `accommodation = 0` the emitted components are specular, but the incident components come from
+the mirrored state. [`slip_wall`](@ref) instead reflects both sets of components.
 """
 diffuse_wall(temperature::Real; velocity = nothing, accommodation::Real = 1, conservative::Bool = false, degree::Int = 1, bounded::Bool = true) =
     MirrorBC(DiffuseWall(temperature; velocity = velocity, accommodation = accommodation, conservative = conservative); degree = degree, bounded = bounded)

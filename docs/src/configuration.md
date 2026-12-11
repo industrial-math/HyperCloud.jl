@@ -195,7 +195,7 @@ The number of particles at the end is stored in the statistic `final_particle_co
 
 | Key | Default | Meaning |
 |:----|:--------|:--------|
-| `:velocities` | — | Kinetic speeds, one `NK`-tuple per dimension. Use [`generate_relax_params`](@ref). |
+| `:velocities` | — | Kinetic speeds, one `NK`-tuple per dimension, reproducing the conserved state and flux with the chosen `:interior_factor`. Use [`generate_relax_params`](@ref). |
 | `:indices` | — | Edges (a `Vector{Int}` or a tuple) mapping kinetic to macroscopic variables (see [`Kin2Macro`](@ref)). |
 | `:epsilon` | — | Relaxation time ``\epsilon``. |
 | `:interior_factor` | `D` | Scaling of the inverse kinetic speeds in the Maxwellian. |

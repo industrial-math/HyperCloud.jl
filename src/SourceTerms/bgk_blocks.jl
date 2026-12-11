@@ -14,8 +14,8 @@ conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stif
 The Newton moment sums factor across the tensor-product velocity grid in two and three dimensions. The
 update of block `b` evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)).
 The implicit stage uses `f = (f* + λ M) / (1 + λ)` (`τ = 0` projects onto `M`), and the explicit evaluation
-uses `(M − f) / τ`. The block and `SVector` runs agree to round-off. A particle whose moments are not
-physical is left untouched (zero source).
+uses `(M − f) / τ`. The block and `SVector` runs agree to round-off. A particle with non-physical moments
+or a failed equilibrium fit is left untouched (zero source).
 """
 struct BGKBlockRelaxation{B <: BGKBlocks} <: AbstractImplicitBlockSource
     blocks::B
@@ -76,9 +76,10 @@ end
 end
 
 @inline function (system::_TensorEquilibrium{D, T})(eq::_GridView{D, M, T}, α::SVector{P, T}) where {D, M, T, P}
-    c = T(0.5) * eq.K
-    θ = -one(T) / α[P]
-    a = (α[1] + c * log(T(2π) * θ)) / T(D)
+    # θ, c and the normalisation as for the sums over all nodes: zero without a Chu reduction, where the energy
+    # multiplier may be non-negative (on a finite grid every 1-D sum is finite then too)
+    θ, c, lognorm = _chu_parameters(eq, α[P])
+    a = (α[1] + lognorm) / T(D)
     axes = ntuple(Val(D)) do d
         @inline
         _axis_equilibrium_moments(eq.grid.axis, eq.grid.axis_weights, system.center[d], a, α[d + 1], α[P])
@@ -113,10 +114,13 @@ end
 @inline function _block_equilibrium_parameters(eq::BGKEquation{D, M, T, NV1, NV, R, G}, U) where {D, M, T, NV1, NV, R, G}
     (D == 1 || G === Nothing) && return equilibrium_parameters(eq, U)
     v = _tensor_newton_eq(eq)
-    α, ok = _fit_equilibrium(v, U, true, _TensorEquilibrium(eq.center))
-    # Badly scaled axis factors can underflow or overflow separately. Keep the original iteration
-    # and its best-iterate semantics when the factored fit cannot match the target.
-    return ok ? (α, true) : equilibrium_parameters(eq, U)
+    # The same iteration, line search and acceptance as `equilibrium_parameters` (positive energy multiplier without
+    # a Chu reduction, `ok` for a residual within 64 eps), on the factored sums.
+    α, residual, physical = _fit_equilibrium(v, U, Val(true), _TensorEquilibrium(eq.center))
+    physical && _moment_fit_ok(residual) && return α, true
+    # Badly scaled axis factors can underflow or overflow separately. Keep the original iteration and its best
+    # iterate (with its `ok`) when the factored fit cannot match the target.
+    return equilibrium_parameters(eq, U)
 end
 
 @inline function HyperCloudCore.block_implicit_solve(st::BGKBlockRelaxation, f::State{W, T}, b::Int, prm::BGKBlockParams,
