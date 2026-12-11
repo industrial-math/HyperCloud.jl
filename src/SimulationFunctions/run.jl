@@ -108,6 +108,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         is_cfl = haskey(conf.Time, :CFL)
         dt = is_cfl ? T(conf.Time[:CFL]) : T(conf.Time[:dt])
         tmax = T(_tmax(conf.Time, params))
+        is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
 
         # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
         ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
