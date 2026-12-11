@@ -10,11 +10,12 @@ export BGKBlockRelaxation, ExplicitBGKBlockRelaxation
 The BGK collision term `(M[f] − f) / τ` of [`BGKRelaxation`](@ref) for the block form [`BGKBlocks`](@ref), as a
 block source of HyperCloudCore's block pipeline (wrap it in a `BlockSourceTerm`). The reduction over the blocks
 of a particle gives the moments `U`, the relaxation time `τ(U)`, the exponential parameters `α` of the
-conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stiffness `λ = Δt a_ii / τ`; the
-update of block `b` evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)):
-`f = (f* + λ M) / (1 + λ)` for the implicit stage (`τ = 0` projects onto `M`), `(M − f) / τ` explicitly. The
-same arithmetic as for the single state, so a block run reproduces the `SVector` run to round-off. A particle
-whose moments are not physical is left untouched (zero source).
+conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stiffness `λ = Δt a_ii / τ`.
+The Newton moment sums factor across the tensor-product velocity grid in two and three dimensions. The
+update of block `b` evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)).
+The implicit stage uses `f = (f* + λ M) / (1 + λ)` (`τ = 0` projects onto `M`), and the explicit evaluation
+uses `(M − f) / τ`. The block and `SVector` runs agree to round-off. A particle whose moments are not
+physical is left untouched (zero source).
 """
 struct BGKBlockRelaxation{B <: BGKBlocks} <: AbstractImplicitBlockSource
     blocks::B
@@ -50,9 +51,72 @@ _bgk_params_type(::BGKBlocks{D, W, T}) where {D, W, T} = BGKBlockParams{D + 2, T
 # state split over devices over every part's blocks and then over the parts)
 @inline function HyperCloudCore.finalize_reduction(st::_BGKBlockCollision, U::SVector{P, T}, dt_coeff, p, pg, t) where {P, T}
     eq = st.blocks.eq
-    α, ok = equilibrium_parameters(eq, U)
+    α, ok = _block_equilibrium_parameters(eq, U)
     τ  = ok ? relaxation_time(eq, U) : one(T)
     return BGKBlockParams(α, τ, T(dt_coeff) / τ, ok)
+end
+
+struct _TensorEquilibrium{D, T}
+    center::Space{D, T}
+end
+
+@inline _tensor_newton_eq(eq::BGKEquation) = _grid_view(eq, (axis = eq.grid.axis, axis_weights = eq.grid.axis_weights))
+
+# The tensor product needs only five 1-D moments per axis. The products below use normalized moments,
+# so that the mass appears once in each entry of the gradient and Hessian.
+@inline function _axis_equilibrium_moments(nodes, weights, center::T, a::T, b::T, c::T) where {T}
+    s = zero(SVector{5, T})
+    @inbounds for k in eachindex(nodes)
+        v = center + nodes[k]
+        q = T(0.5) * v^2
+        g = weights[k] * exp(a + b * v + c * q)
+        s += SVector(g, v * g, q * g, v * (q * g), q * (q * g))
+    end
+    return s
+end
+
+@inline function (system::_TensorEquilibrium{D, T})(eq::_GridView{D, M, T}, α::SVector{P, T}) where {D, M, T, P}
+    c = T(0.5) * eq.K
+    θ = -one(T) / α[P]
+    a = (α[1] + c * log(T(2π) * θ)) / T(D)
+    axes = ntuple(Val(D)) do d
+        @inline
+        _axis_equilibrium_moments(eq.grid.axis, eq.grid.axis_weights, system.center[d], a, α[d + 1], α[P])
+    end
+    ρ = prod(map(@inline(s -> s[1]), axes))
+    means = map(@inline(s -> s / s[1]), axes)
+    energy = sum(map(@inline(s -> s[3]), means)) + c * θ
+    μ = SVector{P, T}(one(T), map(@inline(s -> s[2]), means)..., energy)
+    # Mixed moments of different axes factor. Add the within-axis covariances and the independent
+    # variance of the internal energy (zero without a Chu reduction).
+    vq = sum(map(@inline(s -> s[5] - s[3]^2), means)) + c * θ^2
+    cov = SMatrix{P, P, T}(ntuple(Val(P * P)) do k
+        @inline
+        i, j = (k - 1) % P + 1, (k - 1) ÷ P + 1
+        if i == 1 || j == 1
+            zero(T)
+        elseif i == P && j == P
+            vq
+        elseif i == P || j == P
+            s = means[min(i, j) - 1]
+            s[4] - s[2] * s[3]
+        elseif i == j
+            s = means[i - 1]
+            T(2) * s[3] - s[2]^2
+        else
+            zero(T)
+        end
+    end)
+    return ρ * μ, ρ * (μ * μ' + cov)
+end
+
+@inline function _block_equilibrium_parameters(eq::BGKEquation{D, M, T, NV1, NV, R, G}, U) where {D, M, T, NV1, NV, R, G}
+    (D == 1 || G === Nothing) && return equilibrium_parameters(eq, U)
+    v = _tensor_newton_eq(eq)
+    α, ok = _fit_equilibrium(v, U, true, _TensorEquilibrium(eq.center))
+    # Badly scaled axis factors can underflow or overflow separately. Keep the original iteration
+    # and its best-iterate semantics when the factored fit cannot match the target.
+    return ok ? (α, true) : equilibrium_parameters(eq, U)
 end
 
 @inline function HyperCloudCore.block_implicit_solve(st::BGKBlockRelaxation, f::State{W, T}, b::Int, prm::BGKBlockParams,
