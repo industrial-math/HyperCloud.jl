@@ -125,40 +125,54 @@ function set_initial_conditions!(bs::BlockState{W, T}, bk::BGKBlocks{D, W, T}, p
     eq  = bk.eq
     N   = pg.meta.N
     pos = host_view(pg.core.positions, N)
-    buf = Vector{State{W, T}}(undef, bs.nb * N)
+    αs  = Vector{SVector{D + 2, T}}(undef, N)
     n_bad, worst = 0, zero(T)
     for i in 1:N
         U = IC(pos[i])
         length(U) == D + 2 || error("BGK initial conditions give the macroscopic state (ρ, ρu..., E) of length $(D + 2), got $(length(U))")
-        fit = _equilibrium_blocks!(buf, bs, eq, SVector{D + 2, T}(U), i, N, 0, HyperCloudCore.num_blocks(bk))
+        fit = _equilibrium_fit(eq, SVector{D + 2, T}(U))
         fit === nothing && error("initial state $U at $(pos[i]) is not admissible for the BGK equation (ρ > 0, θ > 0)")
-        r, decaying = fit
+        αs[i], r, decaying = fit
         (!_moment_fit_ok(r) || !decaying) && (n_bad += 1; worst = max(worst, r))
     end
-    _store_blocks!(bs, buf, N)
+    _store_blocks!(bs, N) do i, gb
+        @inline
+        _maxwellian_block(eq, αs[i], (gb - 1) * W, Val(W))
+    end
     n_bad > 0 && @warn "BGK initial state: the velocity grid cannot represent the macroscopic state of $n_bad " *
                        "particle(s) (non-negative energy multiplier or relative moment error up to $worst); enlarge `vmax` or refine the velocity grid"
     return nothing
 end
 
-# The blocks of particle `i` of species `sp` (its blocks `boff + 1 … boff + nbl`, of them those `bs` holds) in the discrete
-# Maxwellian of the macroscopic state `Us`, into the block-major host buffer of `bs`'s blocks; returns the relative moment
-# error of that Maxwellian and whether its energy multiplier is negative, or `nothing` for a non-physical state
-function _equilibrium_blocks!(buf::Vector{State{W, T}}, bs::BlockState{W, T}, sp::BGKEquation, Us::SVector, i::Int, N::Int, boff::Int,
-                              nbl::Int) where {W, T}
+# The Maxwellian parameters of the macroscopic state `Us` of a species, the relative moment error of that Maxwellian and
+# whether its energy multiplier is negative, or `nothing` for a non-physical state
+function _equilibrium_fit(sp::BGKEquation, Us::SVector)
     α, residual, physical = _fit_equilibrium(_newton_eq(sp), Us, Val(true))
     physical || return nothing
-    for bl in 1:nbl
-        gb = boff + bl                                                     # (the global block: `bs` may hold a range)
-        gb in bs.blocks && (buf[(gb - first(bs.blocks)) * N + i] = _maxwellian_block(sp, α, (bl - 1) * W, Val(W)))
-    end
-    return residual, _negative_energy_multiplier(α)
+    return α, residual, _negative_energy_multiplier(α)
 end
 
-# The block state from the block-major host buffer of its `N` particles
-function _store_blocks!(bs::BlockState, buf::Vector, N::Int)
+# The bytes of the host buffer the initial state is built in, a tile of blocks at a time (the whole state on the host
+# was one more state array beside the device's: 32 KB per particle of a 3-D cube with 16³ velocities in Float64)
+const _IC_TILE_BYTES = 1 << 28
+
+# The block state of `N` particles from `block(i, gb)`, the state of particle `i` in the global block `gb`: built on the
+# host and copied a tile of blocks at a time (at most `_IC_TILE_BYTES` of host buffer)
+function _store_blocks!(block::F, bs::BlockState{W, T}, N::Int) where {F, W, T}
     bs.N[] = N
     HyperCloudCore.ensure_capacity!(bs.data, bs.nb * N)
-    copyto!(parent(bs.data), 1, buf, 1, bs.nb * N)
+    N == 0 && return bs
+    tile = clamp(_IC_TILE_BYTES ÷ (N * sizeof(State{W, T})), 1, bs.nb)
+    buf  = Vector{State{W, T}}(undef, tile * N)
+    for lb0 in 1:tile:bs.nb
+        lb1 = min(lb0 + tile - 1, bs.nb)
+        for lb in lb0:lb1
+            gb = first(bs.blocks) + lb - 1                                 # (the global block: `bs` may hold a range)
+            for i in 1:N
+                buf[(lb - lb0) * N + i] = block(i, gb)
+            end
+        end
+        copyto!(parent(bs.data), (lb0 - 1) * N + 1, buf, 1, (lb1 - lb0 + 1) * N)
+    end
     return bs
 end
