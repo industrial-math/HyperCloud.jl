@@ -295,6 +295,10 @@ end
     return _select(@inline(sp -> _diffuse_block(sp, U, (bl - 1) * W, α, ρw, T(wd.accommodation), spec, Y, N, g, boff, w, wall.normal)), mb.mix.species, s)
 end
 
+# The kernel form of a fully diffuse wall reads no other block of a ghost (no specular share): a state split over devices
+# gathers the mirrored rows of all blocks for each part's share of the ghosts only
+HyperCloudCore.wall_apply_reads_blocks(::_FullDiffuse, eq) = false
+
 # Select the species once, with static loads of its wall parameters inside the selected branch.
 @inline function HyperCloudCore.block_wall_apply(wd::_PartialDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, U::State{W, T}, b::Int,
                                                  prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T, NB, L}
