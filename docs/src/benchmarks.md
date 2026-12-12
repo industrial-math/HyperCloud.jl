@@ -3,7 +3,9 @@
 Run times of HyperCloud's models. The step throughput of the engine on CPUs and GPUs, the block pipeline on NVIDIA GPUs
 and the cost of single numerical features are on HyperCloudCore's
 [Benchmarks](https://www.industrial-mathematics.org/HyperCloudCore.jl/dev/benchmarks/) page; `benchmark/runners.jl` of this
-package compares whole runs on the CPU and the GPU. The accuracy results are on the [Verification](@ref) page.
+package compares whole runs on the CPU and the GPU. The accuracy results are on the [Verification](@ref) page. Kinetic runs need far fewer steps than the customary
+`:Time_CFL` of 0.2–0.3 gives them: CFL 2.5 in 2-D is stable for every relaxation time and costs 8–13 times fewer steps at
+the same cost per step ([Time step of kinetic runs](@ref)).
 
 ## Cost of the velocity space: measurements
 

@@ -6,6 +6,13 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 Needs the HyperCloudCore release with the kernel form of wall operators.
 
+### Added
+
+- A docs page "Time Step of Kinetic Runs": what `:Time_CFL` means for the BGK models, their measured stability
+  limits (3.2–3.4 in 2-D, 5.7 in 3-D, 1.5 in 1-D for any relaxation time), the time error against the CFL number,
+  and the recommended numbers (2.5 in 2-D, 4 in 3-D, 1 in 1-D). The meaning of the key is unchanged.
+- A BGK run whose CFL number is above the measured limit of its dimension warns once when it starts.
+
 ### Changed
 
 - The Newton fit of the single-gas BGK block collision factors its sums over the tensor velocity grid in two and three
@@ -20,6 +27,7 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   wave of 512² particles with 16² velocities (measured before the check of the emitted moments, which costs about
   one evaluation of the Maxwellian per fit). Results change at round-off (at most 2e-15 relative); mixtures,
   walls and the standard pipeline are unchanged.
+- The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
@@ -59,6 +67,8 @@ Found in the bug hunt of 2026-12-09/10 (#85); each with a regression test.
 - `Float32(5/3)` is recognised as the monatomic γ in 3-D (it switched on the Chu reduction).
 - Custom relaxation-time models that implement the documented hook are accepted by `BGKEquation`.
 - Euler: pressure, flux and wave speeds stay finite for large Float32 states (the squared momentum overflowed).
+- Docs: the load of a free body comes from its ghosts' states (HyperCloudCore), what those hold for each wall
+  operator, and the walls whose momentum exchange the load misses (kinetic slip walls, conservative walls).
 - Kinetic relaxation: positive subnormal relaxation times no longer give NaN.
 - A completed fixed-step run ends exactly at `tmax`.
 - The planar Burgers rarefaction reference is independent of the scale of its normal.

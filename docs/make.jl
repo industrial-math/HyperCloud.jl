@@ -49,6 +49,7 @@ makedocs(;
         "Execution Macros" => "macros.md",
         "Simulation Engine" => "simulation.md",
         "Time Integration" => "time_integration.md",
+        "Time Step of Kinetic Runs" => "time_step_kinetic.md",
         "Initial Conditions" => "ICs.md",
         "PDEs" => [
             "Architecture" => "PDEs/main.md",
