@@ -360,6 +360,24 @@ end
     return m, J
 end
 
+# The moments of the Maxwellian with the parameters `α` as the collision emits it: the sums of `_equilibrium_system`
+# (the same terms in the same order, so the moments its residual measures) without the Hessian.
+@inline function _equilibrium_moments(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
+    θh, c, lognorm = _chu_parameters(eq, α[P])
+    S0 = zero(T)
+    S1 = zero(SVector{P, T})
+    @inbounds for k in 1:NV
+        v, w = velocity_node(eq, k)
+        ψ  = SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))
+        G  = w * exp(foldl(+, α .* ψ) + lognorm)
+        S0 += G
+        S1 += G * ψ
+    end
+    _has_h(eq) || return S1
+    eP = SVector{P, T}(ntuple(@inline(i -> i == P ? one(T) : zero(T)), Val(P)))
+    return S1 + (c * θh * S0) * eP
+end
+
 # Cholesky solve of a small SPD system without allocation (kernel safe); `false` if not positive definite. Unrolled for
 # the size `P` (the moment systems: P ≤ 5, the species systems of a mixture: P = L): the operations of the column-wise
 # loops in their order, on scalars. (The loops indexed the factor with run-time indices: on a GPU a frame of ~1 kB of
@@ -408,6 +426,12 @@ end
 # Moment residual relative to the natural scale of each component (mass ρ, momentum ρ(|u| + √θ), energy E).
 @inline function _scaled_residual(r::SVector{P, T}, scale::SVector{P, T}) where {P, T}
     return maximum(abs.(r) ./ scale)
+end
+
+# The scales of `_scaled_residual` for the target `U` with the primitives `ρ, u, θ`
+@inline function _residual_scale(::_NewtonEq{D}, U::SVector{P, T}, ρ::T, u, θ::T) where {D, P, T}
+    vscale = sqrt(sum(abs2, u)) + sqrt(θ)
+    return SVector{P, T}(ρ, ntuple(_ -> ρ * vscale, Val(D))..., U[P])
 end
 
 const _BGK_NEWTON_ITERATIONS = 12
@@ -470,8 +494,7 @@ function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, ::V
     # Start: the continuous Maxwellian ρ (2πθ)^(-(D+K)/2) exp(-|v - u|²/(2θ)) in the exponential form
     α = SVector{P, T}(log(ρ) - T(0.5) * (T(D) + eq.K) * log(T(2π) * θ) - T(0.5) * sum(abs2, u) / θ,
                       (u / θ)..., -one(T) / θ)
-    vscale = sqrt(sum(abs2, u)) + sqrt(θ)
-    scale  = SVector{P, T}(ρ, ntuple(_ -> ρ * vscale, Val(D))..., U[P])
+    scale  = _residual_scale(eq, U, ρ, u, θ)
     tol    = T(16) * eps(T)
 
     m, J = system(eq, α)
