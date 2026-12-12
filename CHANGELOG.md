@@ -32,6 +32,9 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   growth headroom), and the block initial conditions build the state in tiles of blocks (at most 256 MiB of host
   buffer instead of a host copy of the whole state). With HyperCloudCore's storage plan of the stage arrays, a 3-D
   cube of 64³ particles with 16³ velocities in Float64 runs in 65 GiB on a B200. Results bit for bit unchanged.
+- Several devices: a fully diffuse wall (accommodation 1) declares that its application reads no other block
+  (`wall_apply_reads_blocks`), so a state split over devices gathers its mirrored rows for each part's share of the
+  ghosts only (needs HyperCloudCore `claude/devices-scale`). Results bit for bit unchanged.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
