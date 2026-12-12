@@ -136,25 +136,26 @@ const _BGK_EMITTED_CORRECTIONS = 2
     # The same iteration and line search as `equilibrium_parameters` (positive energy multiplier without a Chu
     # reduction) on the factored sums.
     α, residual, physical = _fit_equilibrium(v, U, Val(true), system)
-    # Otherwise the original iteration and its best iterate (with its `ok`): a refusal there is a refusal here
-    (physical && _moment_fit_ok(residual)) || return equilibrium_parameters(eq, U)
     # The round-off of the factored sums differs from that of the Maxwellian the collision emits (in basis order,
     # `equilibrium_component`): by hundreds of eps on cold, drifting or shifted grids, and by tens of eps on large grids
     # (the sum over 16³ nodes). Accept the fit on the moments of the emitted Maxwellian (`equilibrium_parameters`'
     # residual: one sum without the Hessian), after up to two Newton corrections on them with the factored Hessian.
-    full = _newton_eq(eq)
-    ρ, u, θ = _primitives(full, U)
-    scale = _residual_scale(full, U, ρ, u, θ)
-    for n in 0:_BGK_EMITTED_CORRECTIONS
-        r = _equilibrium_moments(full, α) - U
-        _moment_fit_ok(_scaled_residual(r, scale)) && return α, true
-        n == _BGK_EMITTED_CORRECTIONS && break
-        _, J = system(v, α)
-        Δ, spd = _spd_solve(J, r)
-        αn = α - Δ
-        (spd && all(isfinite, αn) && (!_has_h(full) || αn[end] < zero(T))) || break
-        α = αn
+    if physical && _moment_fit_ok(residual)
+        full = _newton_eq(eq)
+        ρ, u, θ = _primitives(full, U)
+        scale = _residual_scale(full, U, ρ, u, max(θ, zero(T)))   # (θ > 0 for a physical fit: no DomainError path)
+        for n in 0:_BGK_EMITTED_CORRECTIONS
+            r = _equilibrium_moments(full, α) - U
+            _moment_fit_ok(_scaled_residual(r, scale)) && return α, true
+            n == _BGK_EMITTED_CORRECTIONS && break
+            _, J = system(v, α)
+            Δ, spd = _spd_solve(J, r)
+            αn = α - Δ
+            (spd && all(isfinite, αn) && (!_has_h(full) || αn[end] < zero(T))) || break
+            α = αn
+        end
     end
+    # Otherwise the original iteration and its best iterate (with its `ok`): a refusal there is a refusal here
     return equilibrium_parameters(eq, U)
 end
 
