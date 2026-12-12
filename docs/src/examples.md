@@ -68,7 +68,9 @@ The Sod problem for the discrete-velocity [BGK model](PDEs/bgk.md) with ``\gamma
 
 - **Model:** 24 uniform velocity nodes on ``[-6, 6]`` and the Chu-reduced pair ``(f, h)``
   (48 equations); the IC gives the Sod states as Euler variables.
-- **Grid:** as `euler_1d_sod` (330 jittered particles, Dirichlet left, outflow right, `tmax = 0.2`).
+- **Grid:** as `euler_1d_sod` (330 jittered particles, Dirichlet left, outflow right, `tmax = 0.2`), at
+  `:Time_CFL => 1.0` (it was 0.2; the [time step of kinetic runs](@ref "Time step of kinetic runs"): at 1.0 the
+  error against the exact solution grows by 0.3 %, and the runs are stable up to 1.5 for every ``\tau``).
 - **Methods:** `ARS222MUSCL2_VK` and `ARS222MUSCL2_U2_EPD1` (implicit collision), the inactive explicit
   `RK2MUSCL2_VK` (only stable for the larger ``\tau``), against the exact Euler solution
   (`reference = :euler_limit_solution`).
