@@ -1446,3 +1446,35 @@ end
 # -------------------------------------------------------------------------
 # 8. FULL SIMULATIONS
 # -------------------------------------------------------------------------
+
+@testset "Kinetic runs: the CFL number is checked against the measured stability limits" begin
+    ctx = Dict{Symbol, Any}(:T => Float64)
+    bgk(D, τ) = build_equation(Dict{Symbol, Any}(:name => :bgk, :D => D, :Nv => 4, :vmax => 3.0, :tau => τ), ctx)
+    ars222, ars233 = HyperCloudCore.IMEX_ARS222_Tableau(Float64), HyperCloudCore.IMEX_ARS233_Tableau(Float64)
+    lim = HyperCloud._KINETIC_CFL_LIMITS
+    # stiffly accurate implicit parts: ARS222, IMEX Euler, SSP2(3,3,2); not ARS233, not explicit tableaus
+    @test HyperCloud._stiffly_accurate(ars222) && HyperCloud._stiffly_accurate(HyperCloudCore.IMEX_Euler_Tableau(Float64)) &&
+          HyperCloud._stiffly_accurate(HyperCloudCore.IMEX_SSP2332_Tableau(Float64))
+    @test !HyperCloud._stiffly_accurate(ars233) && !HyperCloud._stiffly_accurate(HyperCloudCore.RK3_SSP_Tableau(Float64))
+    called = Ref(0)
+    dt1(v) = () -> (called[] += 1; v)
+    for D in 1:3
+        eq = bgk(D, 1e-3)
+        called[] = 0
+        # below the limit for any τ: no step is evaluated, no warning
+        @test HyperCloud._kinetic_cfl_limit(eq, ars222, 0.3, dt1(1.0)) == (lim.free[D], false)
+        @test called[] == 0
+        @test_logs HyperCloud._check_kinetic_cfl(eq, ars222, lim.free[D], dt1(1.0))
+        # above it: the stiff limit when Δt = CFL · dt1 ≥ 10 τ and the tableau is stiffly accurate, else the one for any τ
+        c = (lim.free[D] + lim.stiff[D]) / 2
+        @test HyperCloud._kinetic_cfl_limit(eq, ars222, c, dt1(1e-2)) == (lim.stiff[D], true)
+        @test HyperCloud._kinetic_cfl_limit(eq, ars222, c, dt1(1e-4)) == (lim.free[D], false)
+        @test HyperCloud._kinetic_cfl_limit(eq, ars233, c, dt1(1e-2)) == (lim.free[D], false)
+        @test HyperCloud._kinetic_cfl_limit(bgk(D, Inf), ars222, c, dt1(1e-2)) == (lim.free[D], false)
+        @test HyperCloud._kinetic_cfl_limit(eq, ars222, c, dt1(NaN)) == (lim.free[D], false)
+        @test (@test_logs HyperCloud._check_kinetic_cfl(eq, ars222, c, dt1(1e-2))) == false
+        @test (@test_logs (:warn, r"above the largest CFL number measured stable") HyperCloud._check_kinetic_cfl(eq, ars222, c, dt1(1e-4))) == true
+        @test (@test_logs (:warn, r"stiff collision") HyperCloud._check_kinetic_cfl(eq, ars222, lim.stiff[D] + 1, dt1(1e-2))) == true
+    end
+    @test lim.free[1] < lim.free[2] < lim.free[3] && all(lim.stiff .> lim.free)
+end

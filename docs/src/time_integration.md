@@ -12,7 +12,8 @@ it is enabled, reports progress, and stores snapshots.
   physical step is recomputed every iteration as `dt * get_time_step(pg, eq, div_interp)`. This
   uses the current wave speeds of the equation and the MLS derivative stencils of the grid; see
   HyperCloudCore's [CFL time step](@extref HyperCloudCore CFL-time-step) for the formula and
-  measured limits.
+  measured limits, and [Time step of kinetic runs](@ref) for the BGK models (much larger CFL numbers; a run above the
+  measured limit gets a warning).
 
 The last step is shortened so the run ends exactly at `tmax`.
 
