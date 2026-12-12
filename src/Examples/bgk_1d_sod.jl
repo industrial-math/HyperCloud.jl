@@ -52,7 +52,7 @@ function bgk_1d_sod()
         :IC_p0 => (0.0,),
         :IC_n => (1.0,),
 
-        :Time_CFL => 0.2,
+        :Time_CFL => 1.0,    # kinetic runs take larger steps: see the page "Time step of kinetic runs"
     )
 
     methods = Dict{Symbol, Dict{Symbol, Any}}(

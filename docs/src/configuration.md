@@ -152,7 +152,7 @@ See HyperCloudCore's [Numerical Flux Functions](@extref HyperCloudCore Numerical
 | Key | Meaning |
 |:----|:--------|
 | `:stepper` | Explicit: `:Euler`, `:RK2` (SSP), `:RK2Ralston`, `:RK3` (SSP), `:RK4SSP` (SSPRK(5,4), Spiteri–Ruuth), `:RK4` (classical). IMEX: `:IMEXEuler`, `:ARS222`, `:ARS233`, `:PRSSP3`, `:SSP332`. |
-| `:CFL` | CFL number; the step is recomputed every iteration. It is not a classical Courant number, see [what the CFL number means on a point cloud](@extref HyperCloudCore What-the-CFL-number-means-on-a-point-cloud). |
+| `:CFL` | CFL number; the step is recomputed every iteration. It is not a classical Courant number, see [what the CFL number means on a point cloud](@extref HyperCloudCore What-the-CFL-number-means-on-a-point-cloud). Kinetic (BGK) runs: 2.5 in 2-D, 4 in 3-D, 1 in 1-D, and a warning above the measured limit ([Time step of kinetic runs](@ref)). |
 | `:dt` | Fixed time step, used when `:CFL` is absent. |
 | `:tmax` | Optional override of the global `:tmax`. |
 | `:full_search_per_stage` | `true` rebuilds the neighbour lists at every stage of a moving grid (default `false`). |

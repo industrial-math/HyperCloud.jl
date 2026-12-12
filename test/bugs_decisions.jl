@@ -181,3 +181,45 @@ end
         @test prm.alpha == α
     end
 end
+
+@testset "Factored block collision fit is accepted on the emitted moments" begin
+    # Review of T-20261211-13: on a cold, drifting state of a shifted Gauss–Hermite grid the factored sums met 64 eps
+    # while the Maxwellian the collision emits (in basis order) missed mass, momentum and energy by up to ~290 eps; the
+    # full fit refuses that state, and so must the block collision. A random set of such states: every accepted fit
+    # conserves to 64 eps of the full sums, and every fit the full iteration accepts is accepted.
+    for (T, U) in ((Float32, SVector(0.34987137f0, 1.2009614f0, 1.4194002f0, 5.000907f0)),
+                   (Float64, SVector(0.34987137326691103, 1.2009625554960757, 1.4194008569340784, 5.000906901873068)))
+        nodes, weights = velocity_grid(:gauss_hermite, 12, 5, T)
+        gas = HyperCloudCore.kernel_tables(Array, BGKEquation(Val(2), nodes, weights, T(1.4), ConstantRelaxationTime(zero(T));
+                                                              center = (2, -0.75)))
+        src = BGKBlockRelaxation(BGKBlocks(gas, Val(8)))
+        prm = HyperCloudCore.finalize_reduction(src, U, one(T), 1, nothing, zero(T))
+        @test !last(equilibrium_parameters(gas, U))
+        @test !prm.ok
+        f = SVector{8, T}(ntuple(j -> T(j), 8))
+        @test HyperCloudCore.block_implicit_solve(src, f, 1, prm, one(T), 1, nothing, zero(T)) == f
+    end
+    unit(k, j) = mod(k * sqrt((2.0, 3.0, 5.0, 7.0, 11.0, 13.0)[j]), 1.0)   # a fixed equidistributed sample in [0, 1)
+    for (T, D, Nv, center) in ((Float32, 2, 12, (2, -0.75)), (Float64, 2, 12, (2, -0.75)), (Float32, 3, 6, (3, -0.75, 1)))
+        nodes, weights = velocity_grid(:gauss_hermite, Nv, 5, T)
+        gas = HyperCloudCore.kernel_tables(Array, BGKEquation(Val(D), nodes, weights, T(1.4), ConstantRelaxationTime(one(T)); center))
+        full = HC._newton_eq(gas)
+        accepted = 0
+        for k in 1:300
+            θ = T(10.0^(-2.2 + 3.0 * unit(k, 1)))
+            u = gas.center + SVector{D, T}(ntuple(d -> T((2 * unit(k, d + 2) - 1) * 0.97 * maximum(nodes)), D))
+            ρ = T(10.0^(-1.5 + 3 * unit(k, 2)))
+            U = SVector{D + 2, T}(ρ, (ρ * u)..., ρ * (sum(abs2, u) + (T(D) + gas.K) * θ) / 2)
+            α, ok = HC._block_equilibrium_parameters(gas, U)
+            okm = last(equilibrium_parameters(gas, U))
+            okm && @test ok
+            if ok
+                accepted += 1
+                ρ_, u_, θ_ = HC._primitives(full, U)
+                r = HC._scaled_residual(HC._equilibrium_moments(full, α) - U, HC._residual_scale(full, U, ρ_, u_, θ_))
+                @test r <= 64eps(T)
+            end
+        end
+        @test accepted > 50
+    end
+end
