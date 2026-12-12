@@ -28,6 +28,10 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   one evaluation of the Maxwellian per fit). Results change at round-off (at most 2e-15 relative); mixtures,
   walls and the standard pipeline are unchanged.
 - The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
+- Memory of kinetic block runs: the block runner sizes the buffers of a static run without adaptivity exactly (no
+  growth headroom), and the block initial conditions build the state in tiles of blocks (at most 256 MiB of host
+  buffer instead of a host copy of the whole state). With HyperCloudCore's storage plan of the stage arrays, a 3-D
+  cube of 64³ particles with 16³ velocities in Float64 runs in 65 GiB on a B200. Results bit for bit unchanged.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
   the block reduce keep 0–0.6 kB of local memory per work item instead of 1–2 kB. `DiffuseWall`, its configs and
