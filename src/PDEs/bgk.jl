@@ -431,7 +431,7 @@ end
 # The scales of `_scaled_residual` for the target `U` with the primitives `ρ, u, θ`
 @inline function _residual_scale(::_NewtonEq{D}, U::SVector{P, T}, ρ::T, u, θ::T) where {D, P, T}
     vscale = sqrt(sum(abs2, u)) + sqrt(θ)
-    return SVector{P, T}(ρ, ntuple(_ -> ρ * vscale, Val(D))..., U[P])
+    return SVector{P, T}(ρ, ntuple(@inline(_ -> ρ * vscale), Val(D))..., U[P])
 end
 
 const _BGK_NEWTON_ITERATIONS = 12
