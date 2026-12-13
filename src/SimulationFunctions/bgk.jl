@@ -72,7 +72,7 @@ The BGK model or the mixture on HyperCloudCore's block pipeline ([`BGKBlocks`](@
 discrete Maxwellian of the `IC` state, and the snapshots hold the macroscopic moments (`:save_relax` is refused:
 the full distribution is never assembled). `:PDE_devices => n` (or a vector of device ids) splits the blocks over the
 devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; `set_device_selector!(CUDA.device!)` first; on the
-`Array` storage host parts), without the particle adaptivity and a memory limit. MOOD works with every criterion (the admissibility
+`Array` storage host parts; moving pieces and free bodies on every part in lockstep), without the particle adaptivity, conservative walls and a memory limit. MOOD works with every criterion (the admissibility
 across the blocks is the positivity of the moments). Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
 frame on blocks), the kinetic walls (`SlipWall`, `DiffuseWall`) act in two passes (the specular reflection as the exact

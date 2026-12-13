@@ -83,7 +83,7 @@ With these walls the gas of the closed cavity gains mass (1 % by `t = 2` and 3.7
 
 Give the shape as a string, as for a `Moving` piece: the body's parameters are then part of the parameter hash. The run stores the body's state at every snapshot as statistics ([`HyperCloud.BODY_STATISTICS`](@ref): `:body_x`, `:body_y`, `:body_angle`, `:body_vx`, …, `:body_force`, `:body_torque`, `:body_contact`; a second body's as `:body2_x`, …) and the trajectory of every time step in the metadata (`sim.metadata[:bodies]`: `:time`, `:center`, `:angle`, `:velocity`, `:angular_velocity`, `:force`, `:torque`, `:contact_force` per step, with the body's `:mass`, `:inertia` and `:center_of_mass`). A checkpoint holds the trajectory, so a resumed run continues it.
 
-The body is advanced once per step with the load of the step's start (the semi-implicit Euler method, as the first-order scheme of Tiwari, Klar and Russo); `clearance` and the contact model `PointRepulsion(C_r, l_r; range)` keep it off the other walls, which the gas of an Eulerian cloud does not. Free bodies run on one device (not with `:PDE_devices`), like every moving piece.
+The body is advanced once per step with the load of the step's start (the semi-implicit Euler method, as the first-order scheme of Tiwari, Klar and Russo); `clearance` and the contact model `PointRepulsion(C_r, l_r; range)` keep it off the other walls, which the gas of an Eulerian cloud does not. Free bodies and every moving piece also run on a state split over devices (`:PDE_devices`): every part sweeps its copy of the cloud in lockstep, and the load is summed from the parts' partial moments (HyperCloudCore's [A state split over devices](@extref HyperCloudCore A-state-split-over-devices)).
 
 ## Measurements
 
