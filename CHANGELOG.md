@@ -19,14 +19,17 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   dimensions (five 1-D moments per axis: 48 instead of 4096 exponentials per Newton system for 16³ velocities), with
   the same iteration and the same positive energy multiplier without the Chu reduction as the full sums. A fit is
   accepted on the moments of the Maxwellian the collision emits, with the full sums and the same 64 eps as before
-  (one sum over the velocities, after at most two Newton corrections on it), so every accepted collision conserves
-  mass, momentum and energy as before; otherwise the full fit decides. Every fit the full iteration accepts is
-  accepted; on cold, drifting states of shifted grids a few it refuses (0.3 % of such states) are accepted, because
-  their emitted moments pass its 64 eps where its own iteration stops above. The collision reduction on a B200 takes
-  12.4 → 0.79 ms per call on a 3-D cube of 24³ particles with 16³ velocities (Float64) and 1.59 → 0.63 ms on a 2-D
-  wave of 512² particles with 16² velocities (measured before the check of the emitted moments, which costs about
-  one evaluation of the Maxwellian per fit). Results change at round-off (at most 2e-15 relative); mixtures,
-  walls and the standard pipeline are unchanged.
+  (one sum over the velocities, after at most two Newton corrections on it); otherwise the full fit decides. The
+  64 eps are an acceptance test, not the conservation itself: an accepted collision conserves mass, momentum and
+  energy to about 100 eps. The test is measured with `main`'s summation order; with another order, or in exact
+  arithmetic, the change of the moments of an accepted fit was measured at up to 80 eps on a 3-D cube with 16³
+  velocities, where `main`'s own fit gives 59. Every fit the full iteration accepts is accepted; in about 0.2–0.3 % of
+  cold, drifting states on shifted grids it also accepts a fit where `main`'s iteration stops short and refuses
+  (those emitted moments pass the 64 eps test), so a run through such states takes a different collision decision
+  there. The collision reduction on a B200 takes 12.4 → 0.79 ms per call on a 3-D cube of 24³ particles with 16³
+  velocities (Float64) and 1.59 → 0.63 ms on a 2-D wave of 512² particles with 16² velocities (measured before the
+  check of the emitted moments, which costs about one evaluation of the Maxwellian per fit). Otherwise results change
+  at round-off (at most 2e-15 relative); mixtures, walls and the standard pipeline are unchanged.
 - The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and
