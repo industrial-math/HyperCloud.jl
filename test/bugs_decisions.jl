@@ -155,10 +155,7 @@ end
     end
 end
 
-@testset "Factored block collision fit keeps the fit decisions" begin
-    # The block collision of a 2-D or 3-D kernel form solves on the factored sums over the tensor grid: the same
-    # positive energy multiplier without a Chu reduction, the same failure (and fall-back to the full sums), the
-    # same `ok` as `equilibrium_parameters` to round-off.
+@testset "Factored block fit accepts a positive multiplier and falls back on a failed cold fit" begin
     for T in (Float32, Float64), D in (2, 3)
         nodes = SVector{3, T}(-1, 0, 1)
         eq = BGKEquation(Val(D), nodes, ones(SVector{3, T}), T(D + 2) / T(D), ConstantRelaxationTime(one(T)))
@@ -185,8 +182,8 @@ end
 @testset "Factored block collision fit is accepted on the emitted moments" begin
     # Review of T-20261211-13: on a cold, drifting state of a shifted Gauss–Hermite grid the factored sums met 64 eps
     # while the Maxwellian the collision emits (in basis order) missed mass, momentum and energy by up to ~290 eps; the
-    # full fit refuses that state, and so must the block collision. A random set of such states: every accepted fit
-    # conserves to 64 eps of the full sums, and every fit the full iteration accepts is accepted.
+    # full fit refuses that state, and so must the block collision. For the deterministic sample below, check that
+    # accepted fits pass the full quadrature test and every refusal also fails the full iteration.
     for (T, U) in ((Float32, SVector(0.34987137f0, 1.2009614f0, 1.4194002f0, 5.000907f0)),
                    (Float64, SVector(0.34987137326691103, 1.2009625554960757, 1.4194008569340784, 5.000906901873068)))
         nodes, weights = velocity_grid(:gauss_hermite, 12, 5, T)
@@ -204,15 +201,15 @@ end
         nodes, weights = velocity_grid(:gauss_hermite, Nv, 5, T)
         gas = HyperCloudCore.kernel_tables(Array, BGKEquation(Val(D), nodes, weights, T(1.4), ConstantRelaxationTime(one(T)); center))
         full = HC._newton_eq(gas)
+        vmax = maximum(nodes)
         accepted = 0
         for k in 1:300
             θ = T(10.0^(-2.2 + 3.0 * unit(k, 1)))
-            u = gas.center + SVector{D, T}(ntuple(d -> T((2 * unit(k, d + 2) - 1) * 0.97 * maximum(nodes)), D))
+            u = gas.center + SVector{D, T}(ntuple(d -> T((2 * unit(k, d + 2) - 1) * 0.97 * vmax), D))
             ρ = T(10.0^(-1.5 + 3 * unit(k, 2)))
             U = SVector{D + 2, T}(ρ, (ρ * u)..., ρ * (sum(abs2, u) + (T(D) + gas.K) * θ) / 2)
             α, ok = HC._block_equilibrium_parameters(gas, U)
-            okm = last(equilibrium_parameters(gas, U))
-            okm && @test ok
+            @test ok || !last(equilibrium_parameters(gas, U))
             if ok
                 accepted += 1
                 ρ_, u_, θ_ = HC._primitives(full, U)
