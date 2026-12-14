@@ -169,7 +169,7 @@ struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel, G} <: DiscreteVel
     K::T
     gamma::T
     relaxation::R
-    grid::G           # `nothing`, or (kernel form) the grid as arrays: `nodes[k] = (v_k..., w_k)` for k ≤ NV, `axis` the 1-D nodes
+    grid::G           # kernel tables for (v_k..., w_k), 1-D nodes and 1-D weights, or `nothing` on the host equation
 end
 
 function BGKEquation(::Val{D}, nodes::SVector{NV1, T}, weights::SVector{NV1, T}, gamma::Real,
@@ -200,7 +200,8 @@ _with_grid(eq::BGKEquation{D, M, T, NV1, NV, R}, g) where {D, M, T, NV1, NV, R} 
 function Adapt.adapt_structure(::KernelTables{AT}, eq::BGKEquation{D, M, T, NV1, NV}) where {AT, D, M, T, NV1, NV}
     host = _with_grid(eq, nothing)
     rows = [SVector{D + 1, T}(velocity_node(host, k)[1]..., velocity_node(host, k)[2]) for k in 1:NV]
-    return _with_grid(eq, (nodes = Adapt.adapt(AT, rows), axis = Adapt.adapt(AT, collect(eq.nodes))))
+    return _with_grid(eq, (nodes = Adapt.adapt(AT, rows), axis = Adapt.adapt(AT, collect(eq.nodes)),
+                           axis_weights = Adapt.adapt(AT, collect(eq.weights))))
 end
 Adapt.adapt_structure(to, eq::BGKEquation) = _with_grid(eq, Adapt.adapt(to, eq.grid))
 
@@ -216,7 +217,7 @@ _is_collisionless(eq::BGKEquation) = _is_collisionless(eq.relaxation)
 
 @inline _has_h(::BGKEquation{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
 
-# What the Newton solve of the conservative Maxwellian reads of the kernel form of an equation: `K` and the grid's arrays.
+# What the Newton solve of the conservative Maxwellian reads of the kernel form of an equation: `K` and its grid tables.
 # `_fit_equilibrium` is a call the GPU compiler keeps (it is large, and inlined into a kernel that calls it several
 # times it costs registers there), and a call that gets the equation gets a pointer into the kernel arguments, which then
 # are all copied to local memory; this small value is built in the kernel instead. The host form solves on the equation.
@@ -226,7 +227,10 @@ struct _GridView{D, M, T, NV1, NV, G}
 end
 const _NewtonEq{D, M, T, NV1, NV} = Union{BGKEquation{D, M, T, NV1, NV}, _GridView{D, M, T, NV1, NV}}
 @inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, Nothing}) where {D, M, T, NV1, NV, R} = eq
-@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, G}) where {D, M, T, NV1, NV, R, G} = _GridView{D, M, T, NV1, NV, G}(eq.K, eq.grid)
+@inline _newton_eq(eq::BGKEquation{D, M, T, NV1, NV, R, G}) where {D, M, T, NV1, NV, R, G} =
+    _grid_view(eq, (nodes = eq.grid.nodes,))
+@inline _grid_view(eq::BGKEquation{D, M, T, NV1, NV}, grid::G) where {D, M, T, NV1, NV, G} =
+    _GridView{D, M, T, NV1, NV, G}(eq.K, grid)
 @inline _has_h(::_GridView{D, M, T, NV1, NV}) where {D, M, T, NV1, NV} = M != NV
 @inline velocity_node(g::_GridView, k::Int) = _velocity_node(g.grid, g, k)
 
@@ -356,6 +360,24 @@ end
     return m, J
 end
 
+# The moments of the Maxwellian with the parameters `α` as the collision emits it: the sums of `_equilibrium_system`
+# (the same terms in the same order, so the moments its residual measures) without the Hessian.
+@inline function _equilibrium_moments(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
+    θh, c, lognorm = _chu_parameters(eq, α[P])
+    S0 = zero(T)
+    S1 = zero(SVector{P, T})
+    @inbounds for k in 1:NV
+        v, w = velocity_node(eq, k)
+        ψ  = SVector{P, T}(one(T), v..., T(0.5) * sum(abs2, v))
+        G  = w * exp(foldl(+, α .* ψ) + lognorm)
+        S0 += G
+        S1 += G * ψ
+    end
+    _has_h(eq) || return S1
+    eP = SVector{P, T}(ntuple(@inline(i -> i == P ? one(T) : zero(T)), Val(P)))
+    return S1 + (c * θh * S0) * eP
+end
+
 # Cholesky solve of a small SPD system without allocation (kernel safe); `false` if not positive definite. Unrolled for
 # the size `P` (the moment systems: P ≤ 5, the species systems of a mixture: P = L): the operations of the column-wise
 # loops in their order, on scalars. (The loops indexed the factor with run-time indices: on a GPU a frame of ~1 kB of
@@ -404,6 +426,12 @@ end
 # Moment residual relative to the natural scale of each component (mass ρ, momentum ρ(|u| + √θ), energy E).
 @inline function _scaled_residual(r::SVector{P, T}, scale::SVector{P, T}) where {P, T}
     return maximum(abs.(r) ./ scale)
+end
+
+# The scales of `_scaled_residual` for the target `U` with the primitives `ρ, u, θ`
+@inline function _residual_scale(::_NewtonEq{D}, U::SVector{P, T}, ρ::T, u, θ::T) where {D, P, T}
+    vscale = sqrt(sum(abs2, u)) + sqrt(θ)
+    return SVector{P, T}(ρ, ntuple(@inline(_ -> ρ * vscale), Val(D))..., U[P])
 end
 
 const _BGK_NEWTON_ITERATIONS = 12
@@ -455,7 +483,10 @@ end
 # The Newton tolerance is 16 eps; allow a small margin for the round-off floor.
 @inline _moment_fit_ok(residual::T) where {T} = residual <= T(64) * eps(T)
 
-function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, ::Val{AllowNonnegative}) where {D, M, T, NV1, NV, P, AllowNonnegative}
+# `system(eq, α)` gives the moments and the Hessian at `α`: `_equilibrium_system` (the sums over all nodes), or the
+# factored sums over the tensor grid of the block collision (`_TensorEquilibrium`).
+function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, ::Val{AllowNonnegative},
+                          system::F = _equilibrium_system) where {D, M, T, NV1, NV, P, AllowNonnegative, F}
     ρ, u, θ = _primitives(eq, U)
     (isfinite(ρ) && isfinite(θ) && all(isfinite, u) && ρ > zero(T) && θ > zero(T)) ||
         return zero(SVector{P, T}), T(Inf), false
@@ -463,11 +494,10 @@ function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, ::V
     # Start: the continuous Maxwellian ρ (2πθ)^(-(D+K)/2) exp(-|v - u|²/(2θ)) in the exponential form
     α = SVector{P, T}(log(ρ) - T(0.5) * (T(D) + eq.K) * log(T(2π) * θ) - T(0.5) * sum(abs2, u) / θ,
                       (u / θ)..., -one(T) / θ)
-    vscale = sqrt(sum(abs2, u)) + sqrt(θ)
-    scale  = SVector{P, T}(ρ, ntuple(_ -> ρ * vscale, Val(D))..., U[P])
+    scale  = _residual_scale(eq, U, ρ, u, θ)
     tol    = T(16) * eps(T)
 
-    m, J = _equilibrium_system(eq, α)
+    m, J = system(eq, α)
     res  = _scaled_residual(m - U, scale)
     for _ in 1:_BGK_NEWTON_ITERATIONS
         res <= tol && break
@@ -478,7 +508,7 @@ function _fit_equilibrium(eq::_NewtonEq{D, M, T, NV1, NV}, U::SVector{P, T}, ::V
         for _ in 1:_BGK_LINE_SEARCH_STEPS
             αn = α - step * Δ
             if all(isfinite, αn) && ((AllowNonnegative && !_has_h(eq)) || αn[P] < zero(T))
-                mn, Jn = _equilibrium_system(eq, αn)
+                mn, Jn = system(eq, αn)
                 resn = _scaled_residual(mn - U, scale)
                 if resn < res
                     α, m, J, res = αn, mn, Jn, resn
