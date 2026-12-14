@@ -13,13 +13,14 @@ solution approaches for ``\tau \to 0``; for ``\tau \to \infty`` every velocity m
 ## Velocity space as the state vector
 
 The velocity space is discretised by a tensor grid of `Nv` nodes per direction
-([`velocity_grid`](@ref)), and the particle state is the vector of distribution values at the
-nodes: the number of equations is the number of discrete velocities. Everything HyperCloudCore
+([`velocity_grid`](@ref)), and the particle state holds the distribution values at the nodes.
+The Chu reduction adds one component per velocity. Everything HyperCloudCore
 offers (MUSCL, limiters, MOOD, IMEX, moving grids, the device backends) therefore runs on the BGK
 model unchanged. On a moving grid the Rusanov flux of the frame (`ALEFrame`, `LagrangianFrame`) keeps the
 per-velocity upwind dissipation, `|v_k − w|` per component (the generic Rusanov of the frame dissipated every
-velocity with the largest relative speed and smeared the contact of the Sod on Lagrangian particles). Moments are quadrature sums,
-``U = \sum_k w_k\,(1, \vec v_k, \tfrac12|\vec v_k|^2)\,f_k``.
+velocity with the largest relative speed and smeared the contact of the Sod on Lagrangian particles).
+The macroscopic state is the quadrature sum
+``U = \sum_k w_k\,(f_k, \vec v_k f_k, \tfrac12|\vec v_k|^2f_k + h_k)``, with ``h_k = 0`` without the Chu reduction.
 
 Custom `nodes` passed to [`BGKEquation`](@ref) must be strictly increasing, with `weights` in the same order.
 
@@ -35,9 +36,9 @@ keeps it small in three ways:
 - **Gauss–Hermite nodes** (`:velocity_grid => :gauss_hermite`) integrate polynomials times the
   Gaussian of their scale exactly, so near-equilibrium flows need far fewer nodes than the uniform
   midpoint grid (`:uniform`, the robust choice for strongly non-equilibrium flows).
-- **No per-velocity arrays in kernels.** The equation is a small bits type (1-D nodes and weights,
-  grid centre, ``K``, ``\gamma``, relaxation model); the node of a component is resolved from its index
-  at compile time, so the flux and the dissipation unroll into straight-line code.
+- **Velocity tables for block kernels.** The host equation keeps the one-dimensional nodes and weights in
+  static vectors. Block steppers put the full velocity and weight table on their storage so kernels can read
+  each block's nodes by index. The factored Newton fit reads the one-dimensional nodes and weights.
 
 ## Collision term
 
@@ -45,14 +46,19 @@ The equilibrium is the conservative discrete Maxwellian of [`equilibrium`](@ref)
 (``f_k = \exp(\alpha\cdot\psi_k)`` with ``\psi = (1, \vec v, \tfrac12|\vec v|^2)``, Mieussens'
 discrete entropic equilibrium, ``h_k = \tfrac K2\,\hat\theta f_k``): ``\alpha`` is found by a damped
 Newton iteration on the convex dual problem, started from the continuous Maxwellian, so the discrete
-moments of the equilibrium equal ``U`` to round-off and the collision term conserves mass, momentum
-and energy exactly. A few microseconds per particle; the iteration runs inside the kernels.
+moments of the equilibrium approach ``U``. An accepted fit conserves mass, momentum and energy to
+round-off. The iteration runs inside the kernels.
 
 A fit succeeds when the maximum absolute moment residual in the Newton quadrature, scaled by ``\rho``, ``\rho(|u|+\sqrt{\theta})``
 and ``E``, is at most 64 machine epsilons. [`equilibrium`](@ref) returns the best iterate with `ok = false` if
 the solver misses that tolerance. A collision with a failed fit contributes zero source and leaves an implicit
 stage unchanged. For a mixture this applies to the whole particle collision when any active pair fit fails.
 Initialization warns and uses the best iterate for a physical target. Non-physical initial states raise an error.
+
+The two- and three-dimensional single-gas block collision factors the Newton sums over the tensor velocity grid.
+It checks the resulting Maxwellian with the full moment quadrature, with up to two corrections, and falls back
+to the full Newton iteration when the factored solve or the check fails. Other summation orders can measure
+slightly different residuals. See [`BGKBlockRelaxation`](@ref).
 
 On a finite grid without Chu reduction (``K = 0``), the solver can fit the moments with a non-negative energy
 multiplier ``\alpha_E``. Collisions use that discrete equilibrium to conserve mass, momentum and energy.
@@ -80,10 +86,9 @@ The flux is ``v_{k,d} f_k``. The transport is linear and diagonal, so the Rusano
 velocity is its exact upwind flux: `RusanovFlux`, `UpwindFlux` and `AlignedRusanovFlux` use the
 dissipation ``|v_{k,d}|`` per component instead of the largest node speed for all components (which
 smears the slow velocities; on a smooth collisionless wave it costs a factor 2 to 10 in the error).
-`max_eigenvalue` is the largest node speed, which sets the CFL time step (in a moving frame the largest relative node
-speed). That bound is conservative for the kinetic models: runs are stable up to CFL 3.2 in 2-D (5.7 in 3-D, 1.5 in
-1-D) at any relaxation time and further with a stiff collision; use 2.5 in 2-D, 4 in 3-D and 1 in 1-D (see
-[Time step of kinetic runs](@ref)).
+`max_eigenvalue` is the largest node speed relative to the frame. The tested collisionless runs stayed stable
+up to CFL 3.2 in 2-D, 5.7 in 3-D and 1.5 in 1-D. Use 2.5 in 2-D, 4 in 3-D and 1 in 1-D for the configurations
+described in [Time step of kinetic runs](@ref).
 
 The PAD of MOOD (`is_admissible`) asks for positive density and temperature; individual ``f_k`` may
 dip below zero.
@@ -105,8 +110,8 @@ range (`:MOOD_relative`, 2 %), by the collision increment of the candidate (`:MO
 relaxation is no transport) and, where it is constant up to `:MOOD_flat` of the particle's whole
 distribution, by that range; a rough component (a jump, a kink such as the head of a rarefaction) has
 no tolerance. What is noise is measured against the largest component of the particle's distribution
-(over all blocks in the block form, and over all devices), so the standard and the block form give
-the same run at every block width. On the Gresho vortex and the Kelvin–Helmholtz layer in the Euler limit `:K` runs as
+(over all blocks in the block form and over all devices), so every block uses the scale of the whole
+distribution. On the Gresho vortex and the Kelvin–Helmholtz layer in the Euler limit `:K` runs as
 the scheme without a criterion, and it keeps the shock tubes bounded; HyperCloudCore's page on
 [MOOD](@extref HyperCloudCore Multi-Dimensional-Optimal-Order-Detection-(MOOD)) (`MOODk`) links to the measurements.
 
@@ -202,17 +207,21 @@ mixture, [`MixtureBlocks`](@ref) with [`MixtureBlockRelaxation`](@ref): `W` must
 length; `:PDE_blocks_per_launch` sets how many blocks one launch of the scheme's pre-pass and flux pass covers,
 HyperCloudCore's `blocks_per_launch`, the scratch of those passes being replicated that many times; MUSCL streams its
 divergence there unless `:Scheme_streamed => false`, see [Configuration](../configuration.md)); the snapshots
-hold the macroscopic moments; `:PDE_devices` splits the blocks over the GPUs of one node, every device holding the
-whole cloud and a range of blocks and the devices exchanging the moments of their blocks per stage (the collision's
-parameters, the frame velocity, the admissibility; the kinetic walls' ghost rows), see HyperCloudCore's `BlockDevices`; `:save_relax` is refused, MOOD works with every criterion (the
-admissibility across the blocks is the positivity of the moments), a moving
-grid runs in the ALE frame with the mean velocity of the moments as the particle velocity (the Lagrangian movers;
-the conservative Lagrangian frame of the single state has no block form), and the kinetic walls act in two passes
+hold the macroscopic moments. `:PDE_devices` splits the blocks over the GPUs of one node, each holding the whole cloud
+and a range of blocks. The devices exchange block moments and ghost rows per stage. See HyperCloudCore's `BlockDevices`.
+A split run excludes adaptivity, a memory limit, conservative walls, moving boundary pieces including free bodies,
+and MOOD diagnostics.
+
+The block form refuses `:save_relax`. Its admissibility check uses the summed moments. The entropy criteria,
+`:MOOD_shock_only` and `:MOOD_components` require the standard form. With a Lagrangian mover the moving grid runs in
+the ALE frame using the mean velocity of the summed moments. Kinetic walls act in two passes
 (the zero-flux density of a diffuse wall from all velocities; the specular reflection as the exact node flip where
 it applies and as the reflection off the node grid otherwise, as on the single state). Moving boundary pieces (a
-piston) and the particle adaptivity work on every block; the storage follows the backend (the parameter arrays of the
-collision included), and `set_memory_limit!` reserves the block stepper and the block state (the state arrays count
-`nb` elements per particle). The block forms give their moments per block (`block_moments(bk, U, b)`, the contribution
+piston) and particle adaptivity work on every block on a single device. Storage follows the backend, including the
+collision parameters. `set_memory_limit!` reserves the block stepper and block state, whose state arrays use
+`nb` elements per particle. A static grid without adaptivity uses exact buffer sizes from the first CFL calculation.
+Initialization copies whole blocks from a host buffer of up to 256 MiB or the size of one block when it exceeds that
+target. The block forms give their moments per block (`block_moments(bk, U, b)`, the contribution
 of the components a block holds, an `h` value of the Chu reduction included whatever block its `f` value lies in);
 HyperCloudCore sums them over the blocks of a particle (on a split state over every device's blocks, then over the
 devices), and the collision, the frame velocity and the admissibility finalize the sums.
