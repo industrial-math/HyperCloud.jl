@@ -81,6 +81,10 @@ with `ka_cpu` too when a change touches anything that ends up in a kernel.
 - New examples go into `src/Examples/` (exported function + `_main.jl` include) and
   `docs/src/examples.md`; keep their default run time short.
 - Commit subjects follow the repo style: `Area: what changed`.
+- Every user-visible change gets a line in `CHANGELOG.md` (the full discussion, measurements) and, if a user has
+  to act on it or would notice it (breaking change, changed results or hashes, stricter inputs, new API, big speed
+  or memory change), a short line in `RELEASE_NOTES.md` under "Unreleased". At a release (the bump PR, on the
+  user's request) that section becomes the version's heading. Keep the notes short; link to the changelog.
 
 ## Rules for kernel code
 
