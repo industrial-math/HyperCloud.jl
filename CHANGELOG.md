@@ -4,7 +4,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
-Needs the HyperCloudCore release with the kernel form of wall operators.
+Needs the HyperCloudCore release with the kernel form of wall operators and `_exact_sizes!`.
 
 ### Added
 
@@ -33,9 +33,10 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   Float64) had a maximum absolute distribution difference of 2.22e-15 after 11 steps. Shifted velocity grids can
   give larger differences even when both fits accept. Mixtures, wall fits and the standard pipeline use the full fit.
 - The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
-- Memory of kinetic block runs: the block runner sizes the buffers of a static run without adaptivity exactly (no
-  growth headroom), and the block initial conditions build the state in tiles of blocks (at most 256 MiB of host
-  buffer instead of a host copy of the whole state). With HyperCloudCore's storage plan of the stage arrays, a 3-D
+- Memory of kinetic block runs: the block runner sizes the buffers of a static run without adaptivity without
+  growth headroom, including the scheme's first CFL calculation. Block initial conditions build the state in tiles
+  of whole blocks. The tile buffer is at most 256 MiB unless a single block needs more, in which case it holds one
+  block. With HyperCloudCore's storage plan of the stage arrays, a 3-D
   cube of 64³ particles with 16³ velocities in Float64 runs in 65 GiB on a B200. Results bit for bit unchanged.
 - GPU: a fully diffuse wall (accommodation 1) reaches its kernels without the specular share of partial
   accommodation, and the small solve of the equilibrium Newton iteration is unrolled: the diffuse-wall kernels and

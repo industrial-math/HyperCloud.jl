@@ -157,7 +157,7 @@ end
 const _IC_TILE_BYTES = 1 << 28
 
 # The block state of `N` particles from `block(i, gb)`, the state of particle `i` in the global block `gb`: built on the
-# host and copied a tile of blocks at a time (at most `_IC_TILE_BYTES` of host buffer)
+# host and copied a tile of whole blocks at a time. The buffer target is `_IC_TILE_BYTES` with a minimum of one block.
 function _store_blocks!(block::F, bs::BlockState{W, T}, N::Int) where {F, W, T}
     bs.N[] = N
     HyperCloudCore.ensure_capacity!(bs.data, bs.nb * N)
