@@ -151,6 +151,14 @@ end
     return acc
 end
 
+# The moments of the mirrored distribution with its mean velocity reflected in the wall frame.
+@inline function _reflected_moments(U::SVector{P, T}, w::Space{D, T}, n::Space{D, T}) where {P, D, T}
+    ρ  = U[1]
+    u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
+    ur = u - (2 * sum((u - w) .* n)) * n
+    return SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
+end
+
 @inline function _specular(eq::BGKEquation{D, M, T, NV1, NV}, f::State{M, T}, n::Space{D, T}, w::Space{D, T}) where {D, M, T, NV1, NV}
     ax, flip = _node_flip(eq, n, w)
     # Along the selected axis the reflection v_ax -> 2 w_ax - v_ax maps the (symmetric) grid onto itself if
@@ -167,10 +175,7 @@ end
     # equilibrium; the nearest node, used before, lost or gained mass (a gas at rest next to a disc drifted by 9 % in
     # t = 0.1). If a discrete equilibrium does not exist, the whole of f is interpolated.
     U  = moments(eq, f)
-    ρ  = U[1]
-    u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
-    ur = u - (2 * sum((u - w) .* n)) * n
-    Ur = SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
+    Ur = _reflected_moments(U, w, n)
     Mf, ok1 = _equilibrium(eq, U, Val(false))
     Mr, ok2 = _equilibrium(eq, Ur, Val(false))
     use_eq  = ok1 && ok2

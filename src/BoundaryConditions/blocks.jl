@@ -1,9 +1,10 @@
 # =========================================================================
 # Kinetic walls in the block pipeline: the two passes of HyperCloudCore's block `MirrorBC`
 # =========================================================================
-# The mirrored interior state of every block is in the scratch array `Y` (block b of ghost g at Y[(b - 1) N + g]); the
-# reduction over the blocks gives what a wall needs of the whole distribution (the zero-flux density of a diffuse wall,
-# the specular parameters), the application gives one block's ghost state. The specular reflection is the exact node
+# The mirrored interior state of every block is in the scratch array `Y` (block b of ghost g at Y[(b - 1) N + g]).
+# For a diffuse wall, `Yw` holds the interior distribution fitted at the wall point, where the flux balance and the
+# gas temperature are evaluated. The reduction over blocks supplies the diffuse density and specular parameters,
+# and the apply pass gives one block's ghost state. The specular reflection is the exact node
 # flip where it applies (an axis-aligned wall whose normal velocity is the grid centre: the mirrored value of the flipped
 # velocity, read from its block) and otherwise the reflection off the node grid of `_specular` (the equilibrium of the
 # reflected moments plus the interpolated non-equilibrium part, flux-scaled on the emitted velocities).
@@ -70,14 +71,6 @@ end
     c = sum((v - w) .* n)
     base = prm.use_eq ? equilibrium_component(eq, prm.alpha_r, k) : zero(T)
     return max(zero(T), base + _interp_neq_block(eq, Y, N, g, boff, prm.use_eq, prm.alpha_f, v - (2c) * n, k > NV ? NV : 0, Val(W)))
-end
-
-# The moments of the mirrored distribution with its mean velocity reflected in the wall frame.
-@inline function _reflected_moments(U::SVector{P, T}, w::Space{D, T}, n::Space{D, T}) where {P, D, T}
-    ρ  = U[1]
-    u  = Space{D, T}(ntuple(@inline(d -> U[1 + d]), Val(D))) / ρ
-    ur = u - (2 * sum((u - w) .* n)) * n
-    return SVector{D + 2, T}(ρ, (ρ * ur)..., U[D + 2] + T(0.5) * ρ * (sum(abs2, ur) - sum(abs2, u)))
 end
 
 # Mass flux through the wall: the incident part of the mirrored state, the emitted part of the reflection.
