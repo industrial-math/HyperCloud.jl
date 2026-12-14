@@ -13,8 +13,8 @@ reduction) split into `M / W` blocks of `W` consecutive components; block `b` ho
 per-velocity upwind dissipation of `RusanovFlux`, `UpwindFlux`, `AlignedRusanovFlux`), the collision
 ([`BGKBlockRelaxation`](@ref)) couples the blocks through the moments. `W` must divide `M`.
 
-The equation object is `eq` itself (its small node tables); only the state is distributed, so the state
-length `M` can be thousands of components without compiling anything of that size. HyperCloudCore's
+`BGKBlocks` wraps `eq`. The stepper holds one velocity grid, while state kernels operate on blocks of width `W`
+even when `M` is several thousand. HyperCloudCore's
 `block_moments(bk, bs, p)` reduces the moments of a particle from a `BlockState` (the sum over the blocks of the
 per-block contribution `block_moments(bk, U, b)`); `set_initial_conditions!(bs, bk, pg, IC)` starts every particle
 in the discrete Maxwellian of the macroscopic initial state.
@@ -103,8 +103,9 @@ HyperCloudCore.parent_equation(bk::BGKBlocks) = bk.eq
     equilibrium_block(bk::BGKBlocks, U::State{D + 2}, b::Int) -> State{W}
 
 Block `b` of the conservative discrete Maxwellian of the macroscopic state `U` (for initial conditions:
-`set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)`; `set_initial_conditions!` does this for an
-`InitialCondition`). Errors for a non-physical `U`. Internal.
+`set_block_states!((x, b) -> equilibrium_block(bk, U0(x), b), bs, pg)`). Use `set_initial_conditions!` with an
+`InitialCondition` to fit the equilibrium once per particle and fill its blocks in tiles. Errors for a
+non-physical `U`. Internal.
 """
 function equilibrium_block(bk::BGKBlocks{D, W, T}, U::SVector{P, T}, b::Int) where {D, W, T, P}
     α, _, physical = _fit_equilibrium(_newton_eq(bk.eq), U, Val(true))
@@ -118,8 +119,9 @@ end
 
 Every particle starts in the conservative discrete Maxwellian of the macroscopic state `IC(x)` (as
 `set_initial_conditions!` for the single state): one Newton solve per particle ([`equilibrium_parameters`](@ref)),
-then the blocks from the parameters. Warns once for a failed moment fit or a non-negative energy multiplier,
-using the best iterate as in the single-state initialization.
+then the blocks from the parameters. A host buffer holds up to 256 MiB of whole blocks, or one block if it is
+larger. Warns once for a failed moment fit or a non-negative energy multiplier, using the best iterate as in the
+single-state initialization.
 """
 function set_initial_conditions!(bs::BlockState{W, T}, bk::BGKBlocks{D, W, T}, pg::ParticleGrid{D, W, T}, IC::InitialCondition) where {D, W, T}
     eq  = bk.eq

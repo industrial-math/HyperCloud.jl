@@ -481,7 +481,8 @@ end
 The time loop of a block state split over devices: `devs(t, dt)` advances, and the stored snapshots hold the sum
 over all blocks of the per-block contribution `reduce_partial(U, b)` (a kernel function of the state `U` of block `b`
 of a particle, the moments: `(U, b) -> block_moments(bk, U, b)`), summed over every device's blocks and then on the host
-(HyperCloudCore's `host_reduction`). No adaptivity. The other keywords and the returned
+(HyperCloudCore's `host_reduction`). The split stepper supports fixed boundary pieces and excludes particle adaptivity,
+conservative walls and MOOD diagnostics. The other keywords and the returned
 `LSimData` as for the block state (a `checkpoint` holds the blocks of all parts: it resumes on any split, or on
 a single block state; the snapshot fields are those of the first part's grid, the same cloud on every part).
 """
@@ -492,7 +493,7 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
     pg = first(devs.parts).pg                         # (every part holds the same cloud: the fields are read from the first)
     P  = typeof(reduce_partial(zero(State{W, T}), 1)) # (the type of the reduction, from the zero state)
     xs, us, ts = _snapshot_slots(Space{D, T}, P, T, snapshots)
-    # (a split state records no MOOD diagnostics: HyperCloudCore refuses them there; without MOOD the key is left aside as elsewhere)
+    # Core refuses a split stepper with a MOOD recorder. With MOOD disabled, the diagnostic request is ignored as usual.
     fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
     moments()   = host_reduction(reduce_partial, devs)
     step!(t, d) = (devs(t, d); nothing)

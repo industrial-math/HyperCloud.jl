@@ -60,8 +60,8 @@ end
 
 _collision_label((explicit, implicit)) = isempty(explicit) && isempty(implicit) ? "none (collisionless)" :
                                          isempty(implicit) ? "explicit" : "implicit"
-# (the block stepper takes its sources in one tuple, each knows whether it is implicit)
-_flat((explicit, implicit)) = (explicit..., implicit...)
+# The block stepper takes a single tuple. Each source carries its own implicit or explicit type.
+_block_source_terms((explicit, implicit)) = (explicit..., implicit...)
 
 """
     The BGK run with `:PDE_block_width => W`
@@ -71,13 +71,14 @@ The BGK model or the mixture on HyperCloudCore's block pipeline ([`BGKBlocks`](@
 `M / W` blocks (`W` must divide the state length of every species), the collision in two passes. Every particle starts in the
 discrete Maxwellian of the `IC` state, and the snapshots hold the macroscopic moments (`:save_relax` is refused:
 the full distribution is never assembled). `:PDE_devices => n` (or a vector of device ids) splits the blocks over the
-devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; `set_device_selector!(CUDA.device!)` first; on the
-`Array` storage host parts), without the particle adaptivity and a memory limit. MOOD works with every criterion (the admissibility
-across the blocks is the positivity of the moments). Moving grids run in the ALE frame
+devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; register the backend's device selector first
+with `set_device_selector!`; `Array` storage uses host parts). Split runs exclude particle adaptivity, memory limits,
+conservative walls, moving boundary pieces including free bodies, and MOOD diagnostics. The admissibility check across
+blocks requires positive density and temperature from the summed moments. Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
 frame on blocks), the kinetic walls (`SlipWall`, `DiffuseWall`) act in two passes (the specular reflection as the exact
-node flip where it applies, the reflection off the node grid otherwise). Moving boundary pieces are swept with every
-block remapped, the particle adaptivity acts on every block (host grids); the storage follows the backend as for the
+node flip where it applies, the reflection off the node grid otherwise). On one device, moving boundary pieces are
+swept with every block remapped and particle adaptivity acts on every block (host grids). Storage follows the backend as for the
 standard form; the other keys as for the standard form.
 """
 struct _BlockRun{E, B, S}
@@ -110,8 +111,8 @@ function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict,
     bk = run.bk
     # (HyperCloudCore's builder takes the options of the standard stepper; a memory limit reserves the block stepper and
     # the block state below)
-    method = build_block_timestepper(context, _flat(run.sources); time_conf = conf.Time, blocks_per_launch = _blocks_per_launch(conf.PDE))
-    _exact_sizes!(pg, adaptivity, context[:Scheme])
+    method = build_block_timestepper(context, _block_source_terms(run.sources); time_conf = conf.Time, blocks_per_launch = _blocks_per_launch(conf.PDE))
+    _mark_exact_block_sizes!(pg, adaptivity, context[:Scheme])
     bs = BlockState(bk, pg; storage = context[:Storage])
     if haskey(context, :MemoryLimit)
         rkw = (; limit = context[:MemoryLimit]::Integer)
@@ -125,8 +126,8 @@ end
 
 # A run on a static grid without particle adaptivity cannot grow its buffers: they are sized exactly (HyperCloudCore's
 # `_exact_sizes!`). Mark the scheme here since the first CFL can size its caches before the first step.
-_exact_sizes!(pg, adaptivity, objs...) =
-    (adaptivity === nothing && !HyperCloudCore._is_moving(pg)) && HyperCloudCore._exact_sizes!(pg, objs...)
+_mark_exact_block_sizes!(pg, adaptivity, scheme) =
+    (adaptivity === nothing && !HyperCloudCore._is_moving(pg)) && HyperCloudCore._exact_sizes!(pg, scheme)
 
 function _solve(run::_BlockRun, (method, bs), pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
@@ -136,7 +137,7 @@ end
 
 function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict, pg_host, IC, adaptivity)
     bk, devices, storage = run.bk, run.devices, run.storage
-    adaptivity === nothing || error("the particle adaptivity is not available on a state split over devices")
+    adaptivity === nothing || error(":Adapt_enabled is not supported with :PDE_devices on a state split over devices")
     context[:Flux] isa HyperCloudCore.WallFaces &&
         error("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet")
     haskey(context, :MemoryLimit) && error("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))")
@@ -156,8 +157,8 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
         # the one built before the split lives on the default device (every other part's kernels read it there)
         part[:Scheme] = build_scheme(scheme_conf, part)
         sources = bgk_sources(bk, context[:Tableau]; storage = storage)
-        ts = build_block_timestepper(part, _flat(sources); time_conf = conf.Time, blocks_per_launch = bpl, blocks = r)
-        _exact_sizes!(pg_d, adaptivity, part[:Scheme])
+        ts = build_block_timestepper(part, _block_source_terms(sources); time_conf = conf.Time, blocks_per_launch = bpl, blocks = r)
+        _mark_exact_block_sizes!(pg_d, adaptivity, part[:Scheme])
         bs = BlockState(bk, pg_d; storage = storage, blocks = r)
         set_initial_conditions!(bs, bk, pg_d, IC)
         BlockPart(pg_d, ts, bs; activate = activate)
