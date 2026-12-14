@@ -111,6 +111,7 @@ function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict,
     # (HyperCloudCore's builder takes the options of the standard stepper; a memory limit reserves the block stepper and
     # the block state below)
     method = build_block_timestepper(context, _flat(run.sources); time_conf = conf.Time, blocks_per_launch = _blocks_per_launch(conf.PDE))
+    _exact_sizes!(pg, adaptivity, context[:Scheme])
     bs = BlockState(bk, pg; storage = context[:Storage])
     if haskey(context, :MemoryLimit)
         rkw = (; limit = context[:MemoryLimit]::Integer)
@@ -121,6 +122,11 @@ function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict,
     set_initial_conditions!(bs, bk, pg, IC)
     return (method, bs)
 end
+
+# A run on a static grid without particle adaptivity cannot grow its buffers: they are sized exactly (HyperCloudCore's
+# `_exact_sizes!`). Mark the scheme here since the first CFL can size its caches before the first step.
+_exact_sizes!(pg, adaptivity, objs...) =
+    (adaptivity === nothing && !HyperCloudCore._is_moving(pg)) && HyperCloudCore._exact_sizes!(pg, objs...)
 
 function _solve(run::_BlockRun, (method, bs), pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
@@ -151,6 +157,7 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
         part[:Scheme] = build_scheme(scheme_conf, part)
         sources = bgk_sources(bk, context[:Tableau]; storage = storage)
         ts = build_block_timestepper(part, _flat(sources); time_conf = conf.Time, blocks_per_launch = bpl, blocks = r)
+        _exact_sizes!(pg_d, adaptivity, part[:Scheme])
         bs = BlockState(bk, pg_d; storage = storage, blocks = r)
         set_initial_conditions!(bs, bk, pg_d, IC)
         BlockPart(pg_d, ts, bs; activate = activate)
