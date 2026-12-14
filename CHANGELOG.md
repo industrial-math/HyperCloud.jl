@@ -28,8 +28,10 @@ Needs the HyperCloudCore release with the kernel form of wall operators.
   (those emitted moments pass the 64 eps test), so a run through such states takes a different collision decision
   there. The collision reduction on a B200 takes 12.4 → 0.79 ms per call on a 3-D cube of 24³ particles with 16³
   velocities (Float64) and 1.59 → 0.63 ms on a 2-D wave of 512² particles with 16² velocities (measured before the
-  check of the emitted moments, which costs about one evaluation of the Maxwellian per fit). Otherwise results change
-  at round-off (at most 2e-15 relative); mixtures, walls and the standard pipeline are unchanged.
+  check of the emitted moments, which costs about one evaluation of the Maxwellian per fit). In the CPU comparison
+  of the original tensor fit against the full fit, the 2-D periodic BGK wave (24² particles, 16² velocities,
+  Float64) had a maximum absolute distribution difference of 2.22e-15 after 11 steps. Shifted velocity grids can
+  give larger differences even when both fits accept. Mixtures, wall fits and the standard pipeline use the full fit.
 - The example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2); the parameter hashes of its tasks change.
 - Memory of kinetic block runs: the block runner sizes the buffers of a static run without adaptivity exactly (no
   growth headroom), and the block initial conditions build the state in tiles of blocks (at most 256 MiB of host

@@ -13,11 +13,13 @@ of a particle gives the moments `U`, the relaxation time `τ(U)`, the exponentia
 conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stiffness `λ = Δt a_ii / τ`.
 The Newton moment sums factor across the tensor-product velocity grid in two and three dimensions; the fit is
 accepted on the moments of the Maxwellian the collision emits, to the 64 eps of `equilibrium_parameters`, and
-falls back to the full sums otherwise. The
-update of block `b` evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)).
+falls back to the full sums otherwise. The factorized iteration can accept a fit that the full iteration
+would refuse, including for cold, drifting states on shifted velocity grids. The update of block `b`
+evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)).
 The implicit stage uses `f = (f* + λ M) / (1 + λ)` (`τ = 0` projects onto `M`), and the explicit evaluation
-uses `(M − f) / τ`. The block and `SVector` runs agree to round-off. A particle with non-physical moments
-or a failed equilibrium fit is left untouched (zero source).
+uses `(M − f) / τ`. The block and `SVector` forms implement the same collision, with potentially different
+fit parameters and acceptance decisions. A particle with non-physical moments or a failed equilibrium fit
+is left untouched (zero source).
 """
 struct BGKBlockRelaxation{B <: BGKBlocks} <: AbstractImplicitBlockSource
     blocks::B
