@@ -26,15 +26,20 @@ and adds its own result. [`run_simulation`](@ref) runs them in this order for a 
 | 2 | [`build_tableau`](@extref HyperCloudCore HyperCloudCore.build_tableau) | `:T` | runner stores `:Tableau` |
 | 3 | [`build_ic`](@ref) | `:T`, `:D`, `:M` | runner sets `:Equation`, `:M` and the sources before building the IC |
 | 4 | [`build_domain`](@extref HyperCloudCore HyperCloudCore.build_domain) | `:T`, `:D` | runner stores `:Domain`, `:WeightConf` |
-| 5 | [`build_particle_grid`](@extref HyperCloudCore HyperCloudCore.build_particle_grid) | `:T`, `:D`, `:M`, `:Domain`, `:WeightConf`, `:Storage` | `:max_dx`, `:Grid` |
+| 5 | [`build_particle_grid`](@extref HyperCloudCore HyperCloudCore.build_particle_grid) | `:T`, `:D`, `:M`, `:Domain`, `:WeightConf`, `:Storage` | `:max_dx`, `:Grid`, `:VolumeEstimator` |
 | 5a | [`build_weights`](@extref HyperCloudCore HyperCloudCore.build_weights), [`build_mover`](@extref HyperCloudCore HyperCloudCore.build_mover), [`build_volume_estimator`](@extref HyperCloudCore HyperCloudCore.build_volume_estimator) (called by step 5) | `:T`, `:max_dx`, `:Domain` | `:interp_range` |
-| 5b | [`build_adaptivity`](@extref HyperCloudCore HyperCloudCore.build_adaptivity) | `:T` | — |
+| 5b | [`build_adaptivity`](@extref HyperCloudCore HyperCloudCore.build_adaptivity) | `:T`, `:Grid` (when enabled), `:VolumeEstimator` (on moving grids) | — |
 | 6 | [`build_flux`](@extref HyperCloudCore HyperCloudCore.build_flux), [`build_limiter`](@extref HyperCloudCore HyperCloudCore.build_limiter), [`build_mood`](@extref HyperCloudCore HyperCloudCore.build_mood) | `:T`, `:Grid` (MOOD) | runner stores `:Flux`, `:Limiter`, `:MOOD` |
 | 7 | [`build_scheme`](@extref HyperCloudCore HyperCloudCore.build_scheme) | `:T`, `:D`, `:M`, `:Flux`, `:Limiter`, `:Storage` | runner stores `:Scheme` |
-| 8 | [`build_timestepper`](@extref HyperCloudCore HyperCloudCore.build_timestepper) | grid, scheme, tableau and sources | `:Memory` (with a memory limit) |
+| 8 | [`build_timestepper`](@extref HyperCloudCore HyperCloudCore.build_timestepper) | `:Equation`, `:Scheme`, `:MOOD`, `:Tableau`, `:ExplicitSources`, `:ImplicitSources`, `:Storage`, optional `:VolumeEstimator`, and `:Grid` for memory reservation | `:Memory` (with a memory limit) |
+
+The grid builder stores the estimator it used for the initial volumes. The time stepper and
+moving-grid adaptivity reuse it when updating volumes. For example, `:Grid_volumes_sweeps => 3`
+with the default Shepard estimator uses three sweeps for the initial volumes and later volume updates.
 
 The particle grid is built on a CPU backend and then moved to the device when `:Storage` is a
-device array type, and the time stepper's memory reservation is checked against a fingerprint of
+device array type. For memory reservation the time stepper reads `:MemoryLimit` and any optional
+`:MemoryTolerance` and `:SlotsPerParticle`. The reservation is checked against a fingerprint of
 the grid (see [Running on a GPU](@ref)).
 
 For kinetic relaxation the initial condition is built with the macroscopic `:M` at step 3.

@@ -33,12 +33,13 @@ Every run follows the same steps, sharing one `context` dictionary (see
    `Flux`, `Limiter`, `MOOD`, `Scheme`, `IC`, `Time`, `Adapt`, and `Kinetic` for the kinetic relaxation).
 2. **Build the equation, tableau and initial condition.** The equation determines `D` and the
    size of the initial state. Kinetic and BGK runs then configure the equation and sources used for stepping.
-3. **Build the geometry and particle grid**, including the MLS weight function.
+3. **Build the geometry and particle grid**, including the MLS weight function, then configure
+   particle adaptivity from the `Adapt` namespace.
 4. **Build the spatial discretization:** flux, limiter, MOOD and scheme.
-5. **Build the time stepper**, HyperCloudCore's
-   [`GeneralRKTimeStepper`](@extref HyperCloudCore HyperCloudCore.GeneralRKTimeStepper), from the
-   tableau (explicit RK or IMEX) and the spatial discretization. The `Adapt` namespace configures
-   particle adaptivity during the run.
+5. **Build the time stepper** from the tableau (explicit RK or IMEX) and the spatial discretization.
+   Standard runs use HyperCloudCore's
+   [`GeneralRKTimeStepper`](@extref HyperCloudCore HyperCloudCore.GeneralRKTimeStepper).
+   Block runs use [`BlockTimeStepper`](@extref HyperCloudCore HyperCloudCore.BlockTimeStepper).
 6. **Apply the initial condition.**
 7. **Integrate** with [`solve_equation`](@ref) up to `tmax`, using either a fixed `dt` or a CFL
    number.
