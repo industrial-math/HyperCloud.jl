@@ -21,7 +21,7 @@ parameters, so any key below may appear in either place.
 | `:snapshot_fields` | `(:volumes, :particle_orders)` | Per-particle arrays of the grid stored with every snapshot as statistics (`:volumes`, `:particle_orders`, `:neighbor_counts`, `:is_boundary`, `:tags`, `:wall_distances`, see [`snapshot_field`](@ref)); a name, a tuple or a vector; `()` stores none. Runs that save the full kinetic states (`:save_relax`) store none by default. |
 | `:T` | `Float64` | Floating-point type of the simulation. |
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
-| `:save_relax` | `false` | Kinetic and BGK runs only: store the raw kinetic variables (distributions) instead of the macroscopic state. |
+| `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
 
 ## `PDE_` — equation
 

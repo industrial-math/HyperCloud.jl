@@ -182,12 +182,13 @@ linear kinetic system with ``N_K`` variables plus a stiff relaxation term (see
 `:sim_func_name`, so the method dictionaries (which name the solver by the stepper) work unchanged; see
 [`run_bgk_simulation`](@ref).
 
-- **Macroscopic initial data.** Use `D + 2` Euler variables for a single gas and `D + 2` variables
-  per species for a mixture. Each particle starts in the discrete Maxwellian of its initial state.
-- **Collision term.** [`BGKRelaxation`](@ref) (implicit) for an IMEX tableau,
-  [`ExplicitBGKRelaxation`](@ref) for an explicit one, none for `:PDE_tau => Inf`.
-- **Output.** Snapshots hold the moments ``(\rho, \rho\vec u, E)``; `:save_relax => true` keeps the
-  distributions.
+- **Macroscopic initial data.** Use `D + 2` Euler variables for a single gas and `D + 2` number
+  moments per species for a mixture. Each particle starts in the discrete Maxwellian of its initial state.
+- **Collision term.** IMEX tableaus treat collisions implicitly and explicit tableaus treat them
+  explicitly. For a collisionless single gas use `:PDE_tau => Inf`. A mixture is collisionless when
+  all collision constants are zero or both `:PDE_epsilon` and `:PDE_kappa` are infinite.
+- **Output.** Snapshots hold the single gas's Euler moments or the number moments of each species
+  in order. With the standard BGK form, `:save_relax => true` keeps the distributions.
 
 ## API
 
