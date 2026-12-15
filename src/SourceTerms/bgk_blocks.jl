@@ -11,11 +11,12 @@ The BGK collision term `(M[f] − f) / τ` of [`BGKRelaxation`](@ref) for the bl
 block source of HyperCloudCore's block pipeline (wrap it in a `BlockSourceTerm`). The reduction over the blocks
 of a particle gives the moments `U`, the relaxation time `τ(U)`, the exponential parameters `α` of the
 conservative discrete Maxwellian ([`equilibrium_parameters`](@ref)) and the stiffness `λ = Δt a_ii / τ`.
-The Newton moment sums factor across the tensor-product velocity grid in two and three dimensions; the fit is
-accepted on the moments of the Maxwellian the collision emits, to the 64 eps of `equilibrium_parameters`, and
-falls back to the full sums otherwise. The factorized iteration can accept a fit that the full iteration
-would refuse, including for cold, drifting states on shifted velocity grids. The update of block `b`
-evaluates the Maxwellian component by component ([`equilibrium_component`](@ref)).
+With kernel velocity tables in two and three dimensions, the Newton moment sums factor across the tensor grid.
+The fit parameters must pass the 64 eps test in the full Newton quadrature of the Maxwellian the collision emits,
+with up to two corrections. If the factored solve or that check fails, the full iteration decides. The factored
+iteration can accept a fit that the full iteration would refuse, including for cold, drifting states on shifted
+velocity grids. The update of block `b` evaluates the Maxwellian component by component
+([`equilibrium_component`](@ref)).
 The implicit stage uses `f = (f* + λ M) / (1 + λ)` (`τ = 0` projects onto `M`), and the explicit evaluation
 uses `(M − f) / τ`. The block and `SVector` forms implement the same collision, with potentially different
 fit parameters and acceptance decisions. A particle with non-physical moments or a failed equilibrium fit
@@ -122,12 +123,6 @@ end
     return ρ * μ, ρ * (μ * μ' + cov)
 end
 
-# Whether the Maxwellian with the parameters `α` has the moments `U` to the 64 eps of `equilibrium_parameters`
-@inline function _emitted_fit_ok(eq::_NewtonEq, U::SVector{P, T}, α::SVector{P, T}) where {P, T}
-    ρ, u, θ = _primitives(eq, U)
-    return _moment_fit_ok(_scaled_residual(_equilibrium_moments(eq, α) - U, _residual_scale(eq, U, ρ, u, θ)))
-end
-
 # Newton corrections of a factored fit on the moments of the emitted Maxwellian (see below)
 const _BGK_EMITTED_CORRECTIONS = 2
 
@@ -157,7 +152,7 @@ const _BGK_EMITTED_CORRECTIONS = 2
             α = αn
         end
     end
-    # Otherwise the original iteration and its best iterate (with its `ok`): a refusal there is a refusal here
+    # If the factored path cannot certify the fit, return the full iteration's best parameters and its acceptance flag.
     return equilibrium_parameters(eq, U)
 end
 

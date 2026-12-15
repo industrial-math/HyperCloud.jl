@@ -132,21 +132,21 @@ default for an equation with transport speeds.
 abstract type DiscreteVelocityEquation{D, M, T} <: HyperbolicPDE{D, M, T} end
 
 """
-    BGKEquation{D, M, T, NV1, NV, R} <: HyperbolicPDE{D, M, T}
+    BGKEquation{D, M, T, NV1, NV, R, G} <: DiscreteVelocityEquation{D, M, T}
     BGKEquation(::Val{D}, nodes, weights, gamma, relaxation; center = 0)
 
 Discrete-velocity model of the BGK equation `∂_t f + v·∇f = (M[f] - f) / τ` in `D` space dimensions. The
 velocity space is the tensor product of the strictly increasing 1-D `nodes` (with quadrature `weights`, see
 [`velocity_grid`](@ref)) in every direction, shifted by `center`: `NV = NV1^D` discrete velocities.
 
-The state of a particle is the vector of distribution values at the nodes, so the number of equations is
-the number of velocities. Degrees of freedom beyond the `D` resolved velocity directions (the remaining
-velocity directions of a 3-D gas and internal ones, `K = 2 / (γ - 1) - D` in total) are carried by a
+The state of a particle holds the distribution values at the nodes. Degrees of freedom beyond the `D`
+resolved velocity directions (the remaining velocity directions of a 3-D gas and internal ones,
+`K = 2 / (γ - 1) - D` in total) are carried by a
 second distribution `h` (a Chu reduction, `h = ∫ |ξ|²/2 f dξ` over the unresolved directions): for
 `K = 0` (`γ = (D + 2) / D`) the state is `f` (`M = NV`), otherwise `(f, h)` (`M = 2 NV`). Any `γ` thus
 needs only a `D`-dimensional velocity grid.
 
-The macroscopic state is `U = (ρ, ρu..., E) = Σ_k w_k (1, v_k, |v_k|²/2) f_k + (0, 0, h_k)` (see
+The macroscopic state is `U = (ρ, ρu..., E) = Σ_k w_k (f_k, v_k f_k, |v_k|² f_k/2 + h_k)` (see
 [`moments`](@ref)), the conservative variables of the Euler equations with the same `γ`
 ([`euler_limit`](@ref)), which the BGK solution approaches for `τ → 0`. The collision term relaxes
 towards the conservative discrete Maxwellian of [`equilibrium`](@ref) (source terms `BGKRelaxation`,
@@ -154,12 +154,11 @@ towards the conservative discrete Maxwellian of [`equilibrium`](@ref) (source te
 
 The transport is linear and diagonal (velocity `k` moves with `v_k`): the flux is `v_{k,d} f_k`, the
 Rusanov and Upwind fluxes reduce to exact upwinding per velocity (dissipation `|v_{k,d}|` instead of the
-largest speed for every component), and `max_eigenvalue` is the largest node speed. The equation object
-is a small bits type (nodes, weights, center, `K`, `γ`, the relaxation model); node indices are resolved
-at compile time. The kernels of a block stepper get the equation with its velocity grid as arrays on the stepper's
-storage (HyperCloudCore's `kernel_tables`: the velocity and weight of every node, read with the run-time index of a
-block's component; a run-time index into the `SVector`s of the equation, an argument of the kernel, copied all
-arguments of a GPU kernel to local memory); the values are the same.
+largest speed for every component), and `max_eigenvalue` is the largest relative node speed in the chosen frame.
+The host equation keeps the one-dimensional nodes and weights in static vectors. A block stepper's kernels
+read the velocity and weight of each node by index from arrays on the stepper's storage (HyperCloudCore's
+`kernel_tables`). Run-time indexing into the equation's static vectors copied all GPU kernel arguments to
+local memory.
 """
 struct BGKEquation{D, M, T, NV1, NV, R <: RelaxationTimeModel, G} <: DiscreteVelocityEquation{D, M, T}
     nodes::SVector{NV1, T}
@@ -360,8 +359,8 @@ end
     return m, J
 end
 
-# The moments of the Maxwellian with the parameters `α` as the collision emits it: the sums of `_equilibrium_system`
-# (the same terms in the same order, so the moments its residual measures) without the Hessian.
+# The moment sums of `_equilibrium_system` in the same order, without its Hessian. They use the basis-order exponent
+# of the emitted Maxwellian. Summing its components via `moments` or `block_moments` can round differently.
 @inline function _equilibrium_moments(eq::_NewtonEq{D, M, T, NV1, NV}, α::SVector{P, T}) where {D, M, T, NV1, NV, P}
     θh, c, lognorm = _chu_parameters(eq, α[P])
     S0 = zero(T)
@@ -442,7 +441,7 @@ const _BGK_LINE_SEARCH_STEPS = 6
 
 Conservative discrete Maxwellian of the macroscopic state `U = (ρ, ρu..., E)`: the discrete entropic
 equilibrium `f_k = exp(α·ψ_k)` (Mieussens), whose discrete moments reproduce `U` to round-off on the
-velocity grid, so the collision term conserves mass, momentum and energy exactly. `α` is found by a
+velocity grid, so the collision term conserves mass, momentum and energy to round-off. `α` is found by a
 damped Newton iteration on the convex dual problem, started from the continuous Maxwellian (on a grid
 that resolves the Maxwellian that start is already accurate to the quadrature error, so one or two
 iterations suffice). With internal degrees of freedom `h_k = (K/2) θ̂ f_k`.

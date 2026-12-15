@@ -16,15 +16,16 @@ equation; only the recommended values differ.
 
 with the first-derivative weights ``c_{ij}`` of the divergence fit at particle ``i``. For the discrete-velocity models
 `max_eigenvalue` is the largest node speed of the velocity grid along the axis, ``\lambda_d = v_{max,d}`` (the
-largest over the species of a mixture), the same for every particle, block and component, so
+largest over the species of a mixture), the same for every particle, block and component. Thus
 
 ```math
-\Delta t_1 = \frac{1}{D\, v_{max} \max_i \sum_d S_{i,d}}, \qquad S_{i,d} = \sum_j \lvert c^{(d)}_{ij} \rvert ,
+\Delta t_1 = \frac{1}{D\, \max_i \sum_d v_{max,d} S_{i,d}}, \qquad S_{i,d} = \sum_j \lvert c^{(d)}_{ij} \rvert ,
 ```
 
-a property of the cloud and the velocity grid alone, recomputed every step only because the cloud may move. The
-standard and the block form give the same step, and so do the cached slot weights and the Taylor fit of the divergence
-(to 0.5 % for MUSCL2 on lattice and jittered clouds).
+a property of the cloud and the velocity grid alone, recomputed every step. The speed factors out of the
+sum over axes when ``v_{max,d}`` is common to all axes. The standard and the block form use the same bound.
+The cached slot weights and the Taylor fit gave steps within 0.5 % of each other for the tested MUSCL2 lattice
+and jittered clouds.
 
 **What CFL 1 is.** On a lattice with the central 3-point weights (``S_d \Delta x = 1``), CFL ``D`` is the classical
 first-order upwind condition of the corner node, ``\sum_d \lvert v_d\rvert \Delta t / \Delta x \le 1``. The MLS
@@ -146,7 +147,8 @@ error (the smooth wave; well below 1 % in the cavity, in 3-D and in the Sod tube
 **A single number:** 2.5 in 2-D (4 in 3-D, 1 in 1-D), 8–13 times fewer steps than 0.2–0.3, whatever the relaxation
 time.
 
-A run gets one warning when it starts if its CFL number is above the limit of its dimension: 1.4 / 3.2 / 5.5 in
+A run gets one warning at startup if its CFL number exceeds the warning threshold, chosen conservatively from the
+measurements. The thresholds are 1.4 / 3.2 / 5.5 in
 1-D / 2-D / 3-D for any relaxation time, 3.5 / 7 / 7 with a constant ``\tau``, ``\Delta t \ge 10\,\tau`` and a stiffly
 accurate tableau (ARS222, IMEX Euler, SSP2(3,3,2)). Nothing is changed or refused, and a light free body is not
 checked. Moving pieces need ``\lvert w \rvert \Delta t \le \Delta x / 4`` as well ([Moving walls](@ref "Moving walls")):

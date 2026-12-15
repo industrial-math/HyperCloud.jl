@@ -60,7 +60,7 @@ end
 
 _collision_label((explicit, implicit)) = isempty(explicit) && isempty(implicit) ? "none (collisionless)" :
                                          isempty(implicit) ? "explicit" : "implicit"
-# (the block stepper takes its sources in one tuple, each knows whether it is implicit)
+# The block stepper takes a single tuple. Each source carries its own implicit or explicit type.
 _flat((explicit, implicit)) = (explicit..., implicit...)
 
 """
@@ -71,14 +71,15 @@ The BGK model or the mixture on HyperCloudCore's block pipeline ([`BGKBlocks`](@
 `M / W` blocks (`W` must divide the state length of every species), the collision in two passes. Every particle starts in the
 discrete Maxwellian of the `IC` state, and the snapshots hold the macroscopic moments (`:save_relax` is refused:
 the full distribution is never assembled). `:PDE_devices => n` (or a vector of device ids) splits the blocks over the
-devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; `set_device_selector!(CUDA.device!)` first; on the
-`Array` storage host parts), without the particle adaptivity and a memory limit. MOOD works with every criterion (the admissibility
-across the blocks is the positivity of the moments). Moving grids run in the ALE frame
+devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; register the backend's device selector first
+with `set_device_selector!`; `Array` storage uses host parts). Split runs exclude particle adaptivity, memory limits,
+conservative walls, moving boundary pieces including free bodies, and MOOD diagnostics. The admissibility check across
+blocks requires positive density and temperature from the summed moments. Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
 frame on blocks), the kinetic walls (`SlipWall`, `DiffuseWall`) act in two passes (the specular reflection as the exact
-node flip where it applies, the reflection off the node grid otherwise). Moving boundary pieces are swept with every
-block remapped, the particle adaptivity acts on every block (host grids); the storage follows the backend as for the
-standard form; the other keys as for the standard form.
+node flip where it applies, the reflection off the node grid otherwise). Without `:PDE_devices`, moving boundary pieces
+are swept with every block remapped and particle adaptivity acts on every block (host grids). Storage and the other keys
+follow the standard form.
 """
 struct _BlockRun{E, B, S}
     eq::E           # the point form (the walls are checked against it)
