@@ -5,7 +5,9 @@
 # 2. MACROS & LAUNCHERS
 # -------------------------------------------------------------------------
 module ConfigFileTestCaller
-    using HyperCloud, Random, Dates
+    # Random is not a test dependency: take it from HyperCloud, which keeps `using Random` for user configuration files
+    using HyperCloud, Dates
+    using HyperCloud.Random
 end
 
 @testset "Macro utilities & simulation launchers" begin
