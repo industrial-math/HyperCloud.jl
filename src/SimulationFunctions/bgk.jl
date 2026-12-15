@@ -137,7 +137,7 @@ end
 
 function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict, pg_host, IC, adaptivity)
     bk, devices, storage = run.bk, run.devices, run.storage
-    adaptivity === nothing || error(":Adapt_enabled is not supported with :PDE_devices on a state split over devices")
+    adaptivity === nothing || error("the particle adaptivity is not available on a state split over devices")
     context[:Flux] isa HyperCloudCore.WallFaces &&
         error("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet")
     haskey(context, :MemoryLimit) && error("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))")
