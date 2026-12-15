@@ -33,7 +33,7 @@ statistics of the run (`solve_equation`). The physics follows from the parameter
   ([`run_kinetic_simulation`](@ref)), unless the run is named `run_direct_simulation` (see below);
 - otherwise the equation itself ([`run_direct_simulation`](@ref)).
 
-Exceptions are caught and logged; the run then returns `nothing`.
+Setup and integration errors are logged and the run returns `nothing`. Keyboard interrupts are rethrown.
 
 # `:sim_func_name`
 
