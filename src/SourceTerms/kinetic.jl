@@ -3,7 +3,9 @@ export Kin2Macro, RelaxationSourceTerm
 """
     Kin2Macro{NM, NK}
 
-A mapping structure bridging kinetic (`NK`) and macroscopic (`NM`) state components.
+Maps `NK` kinetic components to `NM` macroscopic components. Construct it from the increasing
+edges of the ranges, from `1` to `NK + 1`. Calling it with a kinetic state sums each range.
+Calling it with a kinetic component index returns the index of its macroscopic component.
 """
 struct Kin2Macro{NM, NK}
     ranges::NTuple{NM, UnitRange{Int}}
@@ -41,7 +43,9 @@ end
 Models the stiff local relaxation of a kinetic system toward the macroscopic Maxwellian equilibrium state.
 
 # Constructors
-- `RelaxationSourceTerm(km, eps, coeffs, macro_eq, eq_kin, interior_factor)`: Precomputes the scaled inverse kinetic wave speeds utilizing the `kinetic_wave_speed` API, scaling them by the `interior_factor` (which defaults to the spatial dimension `D`). It stores the inverse of the relaxation parameter (`eps`) to optimize the runtime implicit solve.
+- `RelaxationSourceTerm(km, eps, coeffs, macro_eq, eq_kin, interior_factor = D)` uses
+  `kinetic_wave_speed` to precompute the scaled inverse speeds in the Maxwellian. It stores both
+  `eps` and its reciprocal, so the source can divide by `eps` if the reciprocal overflows.
 """
 struct RelaxationSourceTerm{D, NM, NK, T, MEQ <: HyperbolicPDE} <: AbstractImplicitSourceTerm
     km::Kin2Macro{NM, NK}
@@ -73,7 +77,6 @@ function RelaxationSourceTerm(
     interior_factor::T = T(D)
 ) where {D, NM, NK, T}
     
-    # We now extract speeds using the generic kinetic_wave_speed API instead of hardcoded .vel
     scaled_inv_speeds = ntuple(Val(NK)) do k
         Space{D, T}(ntuple(Val(D)) do d
             v = kinetic_wave_speed(eq_kin, d, k)
@@ -134,11 +137,6 @@ end
     end)
 end
 
-# =========================================================================
-# 1. SET INITIAL CONDITIONS
-# =========================================================================
-
-# --- LOCAL Relaxation Initialization ---
 function set_initial_conditions!(
     pg::ParticleGrid{D, NK}, 
     st::RelaxationSourceTerm{D, NM, NK},     

@@ -40,8 +40,7 @@ function build_ic(::Val{:s_riemann}, conf::Dict, ctx::Dict)
     p0 = _ic_vector(conf, :p0, D, T)
     width = T(conf[:width])
 
-    n_tup = get(conf, :n, ntuple(i -> i == 1 ? 1.0 : 0.0, D))
-    n = normalize(_ic_vector(conf, :n, D, T, n_tup))
+    n = _ic_normal(conf, D, T)
 
     return SRiemann(uL, uR, p0, n, width)
 end

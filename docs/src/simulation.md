@@ -31,12 +31,15 @@ Every run follows the same steps, sharing one `context` dictionary (see
 
 1. **Split the parameters** into namespaces with `extract_namespace` (`PDE`, `Grid`, `Weight`,
    `Flux`, `Limiter`, `MOOD`, `Scheme`, `IC`, `Time`, `Adapt`, and `Kinetic` for the kinetic relaxation).
-2. **Build the equation.** It determines the dimension `D` and system size `M`.
-3. **Build the geometry and particle grid**, including the MLS weight function.
+2. **Build the equation, tableau and initial condition.** The equation determines `D` and the
+   size of the initial state. Kinetic and BGK runs then configure the equation and sources used for stepping.
+3. **Build the geometry and particle grid**, including the MLS weight function, then configure
+   particle adaptivity from the `Adapt` namespace.
 4. **Build the spatial discretization:** flux, limiter, MOOD and scheme.
-5. **Build the time stepper**, HyperCloudCore's
-   [`GeneralRKTimeStepper`](@extref HyperCloudCore HyperCloudCore.GeneralRKTimeStepper), from the
-   Butcher tableau (explicit RK or IMEX), and optionally the particle adaptivity (`Adapt` namespace).
+5. **Build the time stepper** from the tableau (explicit RK or IMEX) and the spatial discretization.
+   Standard runs use HyperCloudCore's
+   [`GeneralRKTimeStepper`](@extref HyperCloudCore HyperCloudCore.GeneralRKTimeStepper).
+   Block runs use [`BlockTimeStepper`](@extref HyperCloudCore HyperCloudCore.BlockTimeStepper).
 6. **Apply the initial condition.**
 7. **Integrate** with [`solve_equation`](@ref) up to `tmax`, using either a fixed `dt` or a CFL
    number.
@@ -55,9 +58,9 @@ linear advection run with Upwind1 and RK2, a 1-D BGK run with ARS222 and MUSCL2,
 compiles only what its own equation, scheme and stepper add.
 
 !!! warning "Errors are caught"
-    `run_simulation` (and its aliases) catches every exception, log it with `@error` (including the backtrace), and
-    return `nothing`. Always check the result, e.g. `@assert sim !== nothing`, when calling them
-    directly.
+    When setup or integration throws an exception, `run_simulation` and its aliases log it with
+    a backtrace and return `nothing`. A keyboard interrupt is rethrown. Check the returned value
+    when calling a runner directly, for example with `@assert sim !== nothing`.
 
 ## Running on a GPU
 
@@ -150,8 +153,8 @@ scripts that drive the time loop themselves.
 
 ## Direct simulation
 
-Parameters without a BGK equation and without a `Kinetic` namespace (or named `:run_direct_simulation`) evolve the PDE
-given in the `PDE` namespace.
+The direct runner evolves the equation in the `PDE` namespace for non-BGK configurations
+without `:Kinetic_velocities` or with the solver name `:run_direct_simulation`.
 
 - No source terms are attached.
 - The initial condition is evaluated at every particle.
@@ -180,12 +183,13 @@ linear kinetic system with ``N_K`` variables plus a stiff relaxation term (see
 `:sim_func_name`, so the method dictionaries (which name the solver by the stepper) work unchanged; see
 [`run_bgk_simulation`](@ref).
 
-- **Macroscopic initial data.** The initial condition is built with `M = D + 2` (the Euler variables
-  of the same ``\gamma``) and every particle starts in the discrete Maxwellian of its state.
-- **Collision term.** [`BGKRelaxation`](@ref) (implicit) for an IMEX tableau,
-  [`ExplicitBGKRelaxation`](@ref) for an explicit one, none for `:PDE_tau => Inf`.
-- **Output.** Snapshots hold the moments ``(\rho, \rho\vec u, E)``; `:save_relax => true` keeps the
-  distributions.
+- **Macroscopic initial data.** Use `D + 2` Euler variables for a single gas and `D + 2` number
+  moments per species for a mixture. Each particle starts in the discrete Maxwellian of its initial state.
+- **Collision term.** IMEX tableaus treat collisions implicitly and explicit tableaus treat them
+  explicitly. For a collisionless single gas use `:PDE_tau => Inf`. A mixture is collisionless when
+  all collision constants are zero or both `:PDE_epsilon` and `:PDE_kappa` are infinite.
+- **Output.** Snapshots hold the single gas's Euler moments or the number moments of each species
+  in order. With the standard BGK form, `:save_relax => true` keeps the distributions.
 
 ## API
 

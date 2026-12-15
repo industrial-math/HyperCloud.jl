@@ -1,5 +1,11 @@
 export burgers_kinetic
 
+"""
+    burgers_kinetic() -> SimulationConfig
+
+Compares direct and kinetic relaxation schemes for a Gaussian pulse governed by Burgers' equation.
+The run ends before the pulse breaks, so the exact smooth solution is available.
+"""
 function burgers_kinetic()
     varied_params = create_varied_dict()
     push!(varied_params, :Grid_seed => [10, 100, 1000, 10000]) 

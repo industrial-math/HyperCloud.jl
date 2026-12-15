@@ -24,8 +24,13 @@ largest over the species of a mixture), the same for every particle, block and c
 
 a property of the cloud and the velocity grid alone, recomputed every step. The speed factors out of the
 sum over axes when ``v_{max,d}`` is common to all axes. The standard and the block form use the same bound.
-The cached slot weights and the Taylor fit gave steps within 0.5 % of each other for the tested MUSCL2 lattice
-and jittered clouds.
+On a periodic unit square with exponential weights (``\alpha = 1``, ``R = 2.5\,\Delta x``), the
+Taylor-fit time step was 0.40 % and 0.83 % larger than the step from cached slot weights on
+``24^2`` and ``48^2`` particle clouds, respectively. Both measurements used jitter ``0.2\,\Delta x``
+with seed 42, streamed MUSCL2 with hard Venkatakrishnan limiting, a uniform ``16^2`` velocity grid
+on ``[-4, 4]^2``, and block width 8. The difference varies with cloud size and weight radius. With
+the same settings, a ``32^2`` cloud gave +0.24 %. Increasing the radius to ``R = 3.5\,\Delta x``
+on the ``24^2`` cloud gave −0.31 %.
 
 **What CFL 1 is.** On a lattice with the central 3-point weights (``S_d \Delta x = 1``), CFL ``D`` is the classical
 first-order upwind condition of the corner node, ``\sum_d \lvert v_d\rvert \Delta t / \Delta x \le 1``. The MLS

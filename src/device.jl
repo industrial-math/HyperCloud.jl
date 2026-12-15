@@ -50,9 +50,8 @@ end
 The function that makes device `d` of `:PDE_devices` current before a part of a split block state is built and
 stepped (`set_device_selector!(CUDA.device!)` for CUDA; the ids of `:PDE_devices` are passed to it unchanged: `n` stands
 for the ids `0:n−1`, CUDA's numbering; give the ids explicitly for another package). After a split run the device of the
-last part is the current one. `nothing`, the
-default: a run on the `Array` storage splits the state over host parts whatever the ids (tests), a run on a device
-storage refuses `:PDE_devices`.
+last part is the current one. With the default selector `nothing`, host runs split the state over host parts.
+A GPU run with `:PDE_devices` requires a selector.
 """
 set_device_selector!(f) = (_DEVICE_SELECTOR[] = f; nothing)
 const _DEVICE_SELECTOR = Ref{Any}(nothing)
@@ -194,7 +193,7 @@ function run_metadata(::Type{T}, k_step::Integer, t_final::Real, tmax::Real; fin
         :float_type     => string(T),
         :steps          => Int(k_step),
         :t_final        => Float64(t_final),
-        # the time loop ends within max(1e-12, 4 eps) tmax of tmax when it is not stopped
+        # Allow twice the time loop's minimum-step tolerance when deciding whether the run stopped early.
         :stopped_early  => tmax - t_final > 2 * max(1e-12, 4 * eps(T)) * tmax,
         :finite         => final_state === nothing || all(u -> all(isfinite, u), final_state),
     )

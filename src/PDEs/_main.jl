@@ -1,4 +1,4 @@
-export analytical_solution, prim2cons
+export prim2cons
 
 """
     prim2cons(eq::HyperbolicPDE, V::State) -> State

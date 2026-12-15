@@ -33,7 +33,7 @@ statistics of the run (`solve_equation`). The physics follows from the parameter
   ([`run_kinetic_simulation`](@ref)), unless the run is named `run_direct_simulation` (see below);
 - otherwise the equation itself ([`run_direct_simulation`](@ref)).
 
-Exceptions are caught and logged; the run then returns `nothing`.
+Setup and integration errors are logged and the run returns `nothing`. Keyboard interrupts are rethrown.
 
 # `:sim_func_name`
 
@@ -62,8 +62,8 @@ function _is_bgk(params::ParamDict)
     return name === :bgk || name === :bgk_mixture
 end
 
-# The namespaces of a run's parameters, each read once (`Grid` configures the domain and the particle grid)
-const _NAMESPACES = (:PDE, :Kinetic, :Grid, :Weight, :Flux, :Limiter, :MOOD, :Scheme, :IC, :Time, :Adapt)
+# Shared namespaces. The run form reads the Scheme namespace through `_scheme_conf`.
+const _NAMESPACES = (:PDE, :Kinetic, :Grid, :Weight, :Flux, :Limiter, :MOOD, :IC, :Time, :Adapt)
 _namespaces(params::ParamDict) = NamedTuple{_NAMESPACES}(map(n -> extract_namespace(params, n), _NAMESPACES))
 
 function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Nothing}

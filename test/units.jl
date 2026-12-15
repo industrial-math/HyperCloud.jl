@@ -4,6 +4,12 @@
 # -------------------------------------------------------------------------
 # 2. MACROS & LAUNCHERS
 # -------------------------------------------------------------------------
+module ConfigFileTestCaller
+    # Random is not a test dependency: take it from HyperCloud, which keeps `using Random` for user configuration files
+    using HyperCloud, Dates
+    using HyperCloud.Random
+end
+
 @testset "Macro utilities & simulation launchers" begin
     # Save global state so later testsets (e.g. Examples) are not affected
     old_config = set_config_paths!()
@@ -62,6 +68,27 @@
             @eval Main SIM_INCLUDE_ORDER = Symbol[]
             @eval Main @sim order_plugin
             @test Main.SIM_INCLUDE_ORDER == [:config, :helper, :config]   # (loading it, then the run's sources)
+        end
+
+        @testset "@sim: Random and Dates bindings in configuration sources" begin
+            old_save_path = get_save_path()
+            try
+                set_save_path!(test_dir)
+                for (name, seed) in ((:rng_plugin, "rand(MersenneTwister(42), 1:100)"),
+                                     (:date_plugin, "month(Date(2026, 1, 1))"))
+                    write(joinpath(mock_configs_dir, "$name.jl"), """
+                        let cfg = euler_1d_sod()
+                            cfg.shared[:Grid_seed] = $seed
+                            cfg
+                        end
+                        """)
+                    summary = @eval ConfigFileTestCaller @sim $name dry_run = true
+                    @test summary.dry_run
+                    @test length(summary.tasks) == 4
+                end
+            finally
+                set_save_path!(old_save_path)
+            end
         end
 
         @testset "@sim: a configuration file ends with a configuration or a function without arguments" begin
@@ -166,8 +193,17 @@ end
         @test HC.get_D(lin) == 2
         @test HC.get_M(lin) == 1
 
-        @test_throws ErrorException build_equation(Dict{Symbol, Any}(:D => 1), ctxT)
-        @test_throws ErrorException build_equation(Dict{Symbol, Any}(:name => :navier_stokes), ctxT)
+        for (conf, message) in ((Dict{Symbol, Any}(:D => 1), "set :PDE_name"),
+                                (Dict{Symbol, Any}(:name => :navier_stokes), ":PDE_name => :navier_stokes"))
+            thrown = try
+                build_equation(conf, ctxT)
+                nothing
+            catch err
+                err isa InterruptException && rethrow()
+                err
+            end
+            @test thrown isa ErrorException && occursin(message, thrown.msg)
+        end
 
         # `:PDE_representation` stays accepted (stored parameters): `:conservative` is ignored, any other value refused
         eu_conf = Dict{Symbol, Any}(:name => :euler, :D => 1, :gamma => 1.4)
@@ -183,9 +219,17 @@ end
         @test ic(Space{1, Float64}(0.5))[1] ≈ 2.0
         @test ic(Space{1, Float64}(0.6))[1] ≈ 2.0 * exp(-1.0)
 
-        @test_throws ErrorException build_ic(Dict{Symbol, Any}(:a => (1.0,)), ctx1)
-        # Requires the fixed fallback signature in src/ICs/_main.jl
-        @test_throws ErrorException build_ic(Dict{Symbol, Any}(:name => :does_not_exist), ctx1)
+        for (conf, message) in ((Dict{Symbol, Any}(:a => (1.0,)), "set :IC_name"),
+                                (Dict{Symbol, Any}(:name => :does_not_exist), ":IC_name => :does_not_exist"))
+            thrown = try
+                build_ic(conf, ctx1)
+                nothing
+            catch err
+                err isa InterruptException && rethrow()
+                err
+            end
+            @test thrown isa ErrorException && occursin(message, thrown.msg)
+        end
         # q_riemann needs one state per quadrant (a short tuple gave a BoundsError only when evaluated)
         ctx2 = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)
         @test_throws ArgumentError build_ic(Dict{Symbol, Any}(:name => :q_riemann, :states => ((1.0,), (2.0,)), :p0 => (0.0, 0.0)), ctx2)

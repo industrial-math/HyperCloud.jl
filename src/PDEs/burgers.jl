@@ -97,8 +97,8 @@ end
 # (and swapping uL/uR) describes the same data and must give the same solution.
 # `n` does not need to be normalized.
 #
-# For SRiemann this returns the sharp-interface Riemann solution (the t → 0 limit of the
-# smoothed data is ignored), which is a good reference once the fan/shock is wider than `width`.
+# For SRiemann the closure uses the smoothed data through t = T(1e-12), inclusive.
+# At later times it uses the sharp-interface Riemann solution.
 function analytic_closure(eq::BurgersEquation{D, T}, ic::Union{Riemann, SRiemann}, geom::GeometricDomain) where {D, T}
     p0 = SVector{D, T}(ic.p0)
     n  = SVector{D, T}(ic.n)

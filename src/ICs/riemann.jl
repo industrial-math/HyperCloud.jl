@@ -41,9 +41,7 @@ function build_ic(::Val{:riemann}, conf::Dict, ctx::Dict)
     uR = _ic_vector(conf, :uR, M, T)
     p0 = _ic_vector(conf, :p0, D, T)
     
-    # Default normal points in +X direction if not provided
-    n_tup = get(conf, :n, ntuple(i -> i == 1 ? 1.0 : 0.0, D))
-    n = normalize(_ic_vector(conf, :n, D, T, n_tup))
+    n = _ic_normal(conf, D, T)
     
     return Riemann(uL, uR, p0, n)
 end

@@ -9,7 +9,7 @@ Strictly requires a `:name` Symbol (e.g., `:linear`, `:burgers`, `:euler`) in th
 """
 function build_equation(pde_conf::Dict, context::Dict)
     if !haskey(pde_conf, :name)
-        error("PDE configuration must include a strictly typed :name Symbol (e.g., :linear, :burgers).")
+        error("The PDE namespace needs a :name Symbol (set :PDE_name, for example :linear or :burgers).")
     end
     # (`:PDE_representation` is accepted for the parameters of stored runs; the conservative form is the only one)
     rep = get(pde_conf, :representation, :conservative)
@@ -24,10 +24,11 @@ end
 """
     build_equation(eq_name::Val, pde_conf::Dict, context::Dict)
 
-Constructs the physical equation system based on the provided configuration dictionary.
-Strictly requires a `:name` Symbol (e.g., `:linear`, `:burgers`, `:euler`) in the configuration to dynamically dispatch to the correct specific constructor using `Val`.
+Constructs the equation selected by `eq_name`. Extend this method with a specific name,
+such as `build_equation(::Val{:my_equation}, pde_conf::Dict, context::Dict)`.
 """
-build_equation(eq_name::Val, pde_conf::Dict, context::Dict) = error("PDE '$(typeof(eq_name))' is not implemented.")
+build_equation(::Val{name}, pde_conf::Dict, context::Dict) where {name} =
+    error("Unknown PDE :PDE_name => $(repr(name)).")
 
 function build_equation(::Val{:burgers}, pde_conf::Dict, context::Dict)
     T = context[:T]::DataType
@@ -48,8 +49,7 @@ end
 function build_equation(::Val{:linear}, pde_conf::Dict, context::Dict)
     T = context[:T]::DataType
     
-    # We pass T securely, and the smart constructor utilizes param2vel internally
-    return LinearAdvection(pde_conf[:velocities], T) 
+    return LinearAdvection(pde_conf[:velocities], T)
 end
 
 """
@@ -117,8 +117,8 @@ function build_equation(::Val{:bgk_mixture}, pde_conf::Dict, context::Dict)
     end
     lambda = lam isa AbstractMatrix ? Matrix{Float64}(lam) : [Float64(lam[s][r]) for s in 1:L, r in 1:L]
     size(lambda) == (L, L) || error("BGK mixture: :lambda must be $L × $L for $L species, got $(size(lambda))")
-    per_species(key, default = nothing) = begin
-        v = default === nothing ? pde_conf[key] : get(pde_conf, key, default)
+    function per_species(key)
+        v = pde_conf[key]
         v isa Number ? ntuple(_ -> v, L) : (length(v) == L ? Tuple(v) : error("BGK mixture: $key needs one value or one per species ($L)"))
     end
     Nvs   = per_species(:Nv)

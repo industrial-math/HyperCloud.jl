@@ -14,22 +14,20 @@ const SOD_LEFT  = State{3, Float64}(1.0, 0.0, 2.5)
 const SOD_RIGHT = State{3, Float64}(0.125, 0.0, 0.25)
 
 
-# =========================================================================
-# MAIN SIMULATION SETUP
-# =========================================================================
+# Both Sod examples use a fixed left boundary and outflow at the right boundary.
+_sod_boundaries() = Dict{Int, AbstractBoundaryCondition}(1 => FixedDirichlet(), 2 => OutflowBC())
 
+"""
+    euler_1d_sod() -> SimulationConfig
+
+The one-dimensional Sod shock tube for the Euler equations, with fixed Dirichlet data at the left
+boundary and outflow at the right. Compares Upwind and MUSCL methods with the exact Riemann solution.
+"""
 function euler_1d_sod()
     # Interface normal for 1D
     p0 = (0.0,)
     n  = (1.0,) 
     
-    # Simple boundaries for 1D Sod shock tube
-    bc_map = Dict{Int, AbstractBoundaryCondition}(
-        1 => FixedDirichlet(), # Left Boundary
-        2 => OutflowBC()       # Right Boundary
-    )
-
-    # 1. Flat Namespace Shared Configuration
     shared = Dict{Symbol, Any}(
         :PDE_name => :euler,
         :PDE_D => 1,
@@ -44,12 +42,11 @@ function euler_1d_sod()
         :Grid_maxs => (0.5,),
         :Grid_Ns => (330,),
         :Grid_periodic => false,
-        :Grid_bc_map => bc_map,
+        :Grid_bc_map => _sod_boundaries(),
         :Grid_randomness_factor => (0.2,),
         :Grid_seed => 10,
         :Grid_mover => :none,
         
-        # New Weight Function API mappings
         :Weight_name => :exponential,
         :Weight_alpha => 1.0,
         :Weight_range => 5.5,
@@ -63,7 +60,6 @@ function euler_1d_sod()
         :Time_CFL => 0.2,
     )
 
-    # 2. Modernized Method Configurations
     methods = Dict{Symbol, Dict{Symbol, Any}}(
         :analytical_solution => Dict(),
         # 1st Order Baseline
