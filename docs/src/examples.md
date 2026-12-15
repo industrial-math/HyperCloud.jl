@@ -39,6 +39,10 @@ Because of these keyword arguments the function cannot be passed uncalled to `@s
 
 ### 1D Sod shock tube (`euler_1d_sod`)
 
+```@docs
+euler_1d_sod
+```
+
 The classic Riemann problem for the Euler equations with ``\gamma = 1.4``.
 
 - **Data:** ``(\rho, u, p) = (1, 0, 1)`` for ``x < 0`` and ``(0.125, 0, 0.1)`` for ``x > 0``,
@@ -52,6 +56,10 @@ The classic Riemann problem for the Euler equations with ``\gamma = 1.4``.
 
 ### 1D kinetic Burgers (`burgers_kinetic`)
 
+```@docs
+burgers_kinetic
+```
+
 Compares a direct scheme with the kinetic relaxation formulation for Burgers' equation.
 
 - **Data:** a Gaussian pulse (`a = 1`, `width = 1`) on the periodic domain ``[-5, 5]`` with
@@ -64,7 +72,7 @@ Compares a direct scheme with the kinetic relaxation formulation for Burgers' eq
 
 ### 1D BGK shock tube (`bgk_1d_sod`)
 
-The Sod problem for the discrete-velocity [BGK model](PDEs/bgk.md) with ``\gamma = 1.4``.
+The [`bgk_1d_sod`](@ref) example solves the Sod problem for the discrete-velocity [BGK model](PDEs/bgk.md) with ``\gamma = 1.4``.
 
 - **Model:** 24 uniform velocity nodes on ``[-6, 6]`` and the Chu-reduced pair ``(f, h)``
   (48 equations); the IC gives the Sod states as Euler variables.
@@ -78,6 +86,10 @@ The Sod problem for the discrete-velocity [BGK model](PDEs/bgk.md) with ``\gamma
   increasingly viscous and heat-conducting profiles.
 
 ### 2D linear advection (`advection_2d`)
+
+```@docs
+advection_2d
+```
 
 Transport of a Gaussian pulse along the diagonal.
 

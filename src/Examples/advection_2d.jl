@@ -1,7 +1,13 @@
 export advection_2d
+
+"""
+    advection_2d() -> SimulationConfig
+
+Advects a Gaussian pulse along the diagonal of a periodic square with RK2 and MUSCL2.
+Uses characteristic tracing as the reference and runs one period for four grid seeds.
+"""
 function advection_2d()
     varied_params = create_varied_dict()
-    # Ensure parameter variations use the updated flattened namespace keys
     push!(varied_params, :Grid_seed => [10, 100, 1000, 10000]) 
     
     base_methods = get_master_method_dict()

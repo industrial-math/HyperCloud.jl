@@ -13,11 +13,6 @@ function bgk_1d_sod()
     varied_params = create_varied_dict()
     push!(varied_params, :PDE_tau => [1e-5, 1e-3, 1e-2])
 
-    bc_map = Dict{Int, AbstractBoundaryCondition}(
-        1 => FixedDirichlet(), # Left Boundary
-        2 => OutflowBC()       # Right Boundary
-    )
-
     shared = Dict{Symbol, Any}(
         # Discrete-velocity BGK model; the IC below is macroscopic (Euler conservative variables)
         :PDE_name => :bgk,
@@ -37,7 +32,7 @@ function bgk_1d_sod()
         :Grid_maxs => (0.5,),
         :Grid_Ns => (330,),
         :Grid_periodic => false,
-        :Grid_bc => bc_map,
+        :Grid_bc => _sod_boundaries(),
         :Grid_randomness_factor => (0.2,),
         :Grid_seed => 10,
         :Grid_mover => :none,
