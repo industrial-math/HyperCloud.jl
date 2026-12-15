@@ -49,6 +49,12 @@ function _ic_vector(conf::Dict, key::Symbol, K::Int, ::Type{T}, value = conf[key
     return SVector{K, T}(Tuple(T.(value)))
 end
 
+# Both interface builders use a unit normal, pointing along +x by default.
+function _ic_normal(conf::Dict, D::Int, ::Type{T}) where {T}
+    normal = get(conf, :n, ntuple(i -> i == 1 ? 1.0 : 0.0, D))
+    return normalize(_ic_vector(conf, :n, D, T, normal))
+end
+
 include("box.jl")
 include("gauss.jl")
 include("quadrant_riemann.jl")
