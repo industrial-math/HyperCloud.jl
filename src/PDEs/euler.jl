@@ -255,12 +255,19 @@ function analytic_closure(eq::EulerEquation{1, M, T}, ic::Riemann, geom::Geometr
     S_vac_L = u_L + T(2) * c_L / (gamma - one(T))
     S_vac_R = u_R - T(2) * c_R / (gamma - one(T))
 
-    # Pre-calculate exact p_star and u_star
-    function pressure_func(p_star_guess::T)
-        f_L = p_star_guess > p_L ? (p_star_guess - p_L) * sqrt((T(2.0) / ((gamma + one(T)) * rho_L)) / (p_star_guess + p_L * (gamma - one(T)) / (gamma + one(T)))) : (T(2.0) * c_L / (gamma - one(T))) * ((p_star_guess / p_L)^((gamma - one(T)) / (T(2.0) * gamma)) - one(T))
-        f_R = p_star_guess > p_R ? (p_star_guess - p_R) * sqrt((T(2.0) / ((gamma + one(T)) * rho_R)) / (p_star_guess + p_R * (gamma - one(T)) / (gamma + one(T)))) : (T(2.0) * c_R / (gamma - one(T))) * ((p_star_guess / p_R)^((gamma - one(T)) / (T(2.0) * gamma)) - one(T))
-        return f_L + f_R + (u_R - u_L)
+    # Pressure function of one outer wave, used in the Newton solve and for the star velocity.
+    function wave_pressure(guess, rho, p, c)
+        if guess > p
+            A = T(2.0) / ((gamma + one(T)) * rho)
+            B = p * (gamma - one(T)) / (gamma + one(T))
+            return (guess - p) * sqrt(A / (guess + B))
+        end
+        return (T(2.0) * c / (gamma - one(T))) *
+               ((guess / p)^((gamma - one(T)) / (T(2.0) * gamma)) - one(T))
     end
+
+    pressure_func(guess::T) = wave_pressure(guess, rho_L, p_L, c_L) +
+                              wave_pressure(guess, rho_R, p_R, c_R) + (u_R - u_L)
 
     # Newton iteration for p*. Tolerance and floor are relative to the data (absolute 1e-9 values made the solution
     # scale dependent: wrong star states for pressures ~1e-8, and in Float32 the tolerance was never reached).
@@ -275,8 +282,24 @@ function analytic_closure(eq::EulerEquation{1, M, T}, ic::Riemann, geom::Geometr
         p_star = max(p_floor, p_star - f_p / dfdp)
     end
 
-    f_L_final = p_star > p_L ? (p_star - p_L) * sqrt((T(2.0) / ((gamma + one(T)) * rho_L)) / (p_star + p_L * (gamma - one(T)) / (gamma + one(T)))) : (T(2.0) * c_L / (gamma - one(T))) * ((p_star / p_L)^((gamma - one(T)) / (T(2.0) * gamma)) - one(T))
-    u_star = u_L - f_L_final
+    u_star = u_L - wave_pressure(p_star, rho_L, p_L, c_L)
+
+    # The fan profiles are the same with a star region or a vacuum behind them.
+    function left_fan(s)
+        u = (T(2.0) / (gamma + one(T))) * (c_L + (gamma - one(T)) / T(2.0) * u_L + s)
+        c = c_L - (gamma - one(T)) / T(2.0) * (u - u_L)
+        rho = rho_L * (c / c_L)^(T(2.0) / (gamma - one(T)))
+        p = p_L * (rho / rho_L)^gamma
+        return rho, u, p
+    end
+
+    function right_fan(s)
+        u = (T(2.0) / (gamma + one(T))) * (-c_R + (gamma - one(T)) / T(2.0) * u_R + s)
+        c = c_R + (gamma - one(T)) / T(2.0) * (u - u_R)
+        rho = rho_R * (c / c_R)^(T(2.0) / (gamma - one(T)))
+        p = p_R * (rho / rho_R)^gamma
+        return rho, u, p
+    end
 
     return function exact_euler_riemann(st::SVector)
         t = T(st[end])
@@ -291,17 +314,11 @@ function analytic_closure(eq::EulerEquation{1, M, T}, ic::Riemann, geom::Geometr
             if s_query <= u_L - c_L                                  # left state
                 rho_final, u_final, p_final = rho_L, u_L, p_L
             elseif s_query < S_vac_L                                 # left rarefaction fan
-                u_final = (T(2.0) / (gamma + one(T))) * (c_L + (gamma - one(T)) / T(2.0) * u_L + s_query)
-                c_final = c_L - (gamma - one(T)) / T(2.0) * (u_final - u_L)
-                rho_final = rho_L * (c_final / c_L)^(T(2.0) / (gamma - one(T)))
-                p_final = p_L * (rho_final / rho_L)^gamma
+                rho_final, u_final, p_final = left_fan(s_query)
             elseif s_query <= S_vac_R                                # vacuum: ρ = p = 0 (and zero momentum)
                 rho_final, u_final, p_final = zero(T), zero(T), zero(T)
             elseif s_query < u_R + c_R                               # right rarefaction fan
-                u_final = (T(2.0) / (gamma + one(T))) * (-c_R + (gamma - one(T)) / T(2.0) * u_R + s_query)
-                c_final = c_R + (gamma - one(T)) / T(2.0) * (u_final - u_R)
-                rho_final = rho_R * (c_final / c_R)^(T(2.0) / (gamma - one(T)))
-                p_final = p_R * (rho_final / rho_R)^gamma
+                rho_final, u_final, p_final = right_fan(s_query)
             else                                                     # right state
                 rho_final, u_final, p_final = rho_R, u_R, p_R
             end
@@ -316,10 +333,7 @@ function analytic_closure(eq::EulerEquation{1, M, T}, ic::Riemann, geom::Geometr
                 if s_query <= S_head_L; rho_final, u_final, p_final = rho_L, u_L, p_L
                 elseif s_query >= S_tail_L; rho_final, u_final, p_final = rho_L * (p_star / p_L)^(one(T) / gamma), u_star, p_star
                 else
-                    u_final = (T(2.0) / (gamma + one(T))) * (c_L + (gamma - one(T)) / T(2.0) * u_L + s_query)
-                    c_final = c_L - (gamma - one(T)) / T(2.0) * (u_final - u_L)
-                    rho_final = rho_L * (c_final / c_L)^(T(2.0) / (gamma - one(T)))
-                    p_final = p_L * (rho_final / rho_L)^gamma
+                    rho_final, u_final, p_final = left_fan(s_query)
                 end
             end
         else # Right of contact
@@ -333,10 +347,7 @@ function analytic_closure(eq::EulerEquation{1, M, T}, ic::Riemann, geom::Geometr
                 if s_query >= S_head_R; rho_final, u_final, p_final = rho_R, u_R, p_R
                 elseif s_query <= S_tail_R; rho_final, u_final, p_final = rho_R * (p_star / p_R)^(one(T) / gamma), u_star, p_star
                 else
-                    u_final = (T(2.0) / (gamma + one(T))) * (-c_R + (gamma - one(T)) / T(2.0) * u_R + s_query)
-                    c_final = c_R + (gamma - one(T)) / T(2.0) * (u_final - u_R)
-                    rho_final = rho_R * (c_final / c_R)^(T(2.0) / (gamma - one(T)))
-                    p_final = p_R * (rho_final / rho_R)^gamma
+                    rho_final, u_final, p_final = right_fan(s_query)
                 end
             end
         end
