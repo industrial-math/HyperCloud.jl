@@ -4,6 +4,10 @@
 # -------------------------------------------------------------------------
 # 2. MACROS & LAUNCHERS
 # -------------------------------------------------------------------------
+module ConfigFileTestCaller
+    using HyperCloud, Random, Dates
+end
+
 @testset "Macro utilities & simulation launchers" begin
     # Save global state so later testsets (e.g. Examples) are not affected
     old_config = set_config_paths!()
@@ -62,6 +66,27 @@
             @eval Main SIM_INCLUDE_ORDER = Symbol[]
             @eval Main @sim order_plugin
             @test Main.SIM_INCLUDE_ORDER == [:config, :helper, :config]   # (loading it, then the run's sources)
+        end
+
+        @testset "@sim: Random and Dates bindings in configuration sources" begin
+            old_save_path = get_save_path()
+            try
+                set_save_path!(test_dir)
+                for (name, seed) in ((:rng_plugin, "rand(MersenneTwister(42), 1:100)"),
+                                     (:date_plugin, "month(Date(2026, 1, 1))"))
+                    write(joinpath(mock_configs_dir, "$name.jl"), """
+                        let cfg = euler_1d_sod()
+                            cfg.shared[:Grid_seed] = $seed
+                            cfg
+                        end
+                        """)
+                    summary = @eval ConfigFileTestCaller @sim $name dry_run = true
+                    @test summary.dry_run
+                    @test length(summary.tasks) == 4
+                end
+            finally
+                set_save_path!(old_save_path)
+            end
         end
 
         @testset "@sim: a configuration file ends with a configuration or a function without arguments" begin

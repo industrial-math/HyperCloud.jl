@@ -12,7 +12,9 @@ using Adapt
 using StaticArrays
 using LinearAlgebra
 using ProgressMeter
-import Dates
+# User configuration files also run in HyperCloud and may use these bindings.
+using Random
+using Dates
 import JLD2
 import PrecompileTools
 
