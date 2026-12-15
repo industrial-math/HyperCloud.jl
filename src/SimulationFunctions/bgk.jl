@@ -77,9 +77,9 @@ conservative walls, moving boundary pieces including free bodies, and MOOD diagn
 blocks requires positive density and temperature from the summed moments. Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
 frame on blocks), the kinetic walls (`SlipWall`, `DiffuseWall`) act in two passes (the specular reflection as the exact
-node flip where it applies, the reflection off the node grid otherwise). On one device, moving boundary pieces are
-swept with every block remapped and particle adaptivity acts on every block (host grids). Storage follows the backend as for the
-standard form; the other keys as for the standard form.
+node flip where it applies, the reflection off the node grid otherwise). Without `:PDE_devices`, moving boundary pieces
+are swept with every block remapped and particle adaptivity acts on every block (host grids). Storage and the other keys
+follow the standard form.
 """
 struct _BlockRun{E, B, S}
     eq::E           # the point form (the walls are checked against it)

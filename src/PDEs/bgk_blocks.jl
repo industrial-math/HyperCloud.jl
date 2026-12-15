@@ -13,8 +13,8 @@ reduction) split into `M / W` blocks of `W` consecutive components; block `b` ho
 per-velocity upwind dissipation of `RusanovFlux`, `UpwindFlux`, `AlignedRusanovFlux`), the collision
 ([`BGKBlockRelaxation`](@ref)) couples the blocks through the moments. `W` must divide `M`.
 
-`BGKBlocks` wraps `eq`. The stepper holds one velocity grid, while state kernels operate on blocks of width `W`
-even when `M` is several thousand. HyperCloudCore's
+`BGKBlocks` wraps `eq`. State kernels operate on blocks of width `W` even when `M` is several thousand. An implicit
+stepper holds separate copies of the velocity-grid tables for transport and collision. HyperCloudCore's
 `block_moments(bk, bs, p)` reduces the moments of a particle from a `BlockState` (the sum over the blocks of the
 per-block contribution `block_moments(bk, U, b)`); `set_initial_conditions!(bs, bk, pg, IC)` starts every particle
 in the discrete Maxwellian of the macroscopic initial state.
