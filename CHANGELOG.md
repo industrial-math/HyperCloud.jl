@@ -4,6 +4,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
+
 ### Documentation
 
 - Report the measured 0.4–0.8 % difference between the Taylor fit and cached slot weights for the

@@ -166,8 +166,8 @@ end
         @test HC.get_D(lin) == 2
         @test HC.get_M(lin) == 1
 
-        @test_throws ErrorException build_equation(Dict{Symbol, Any}(:D => 1), ctxT)
-        @test_throws ErrorException build_equation(Dict{Symbol, Any}(:name => :navier_stokes), ctxT)
+        @test_throws r"set :PDE_name" build_equation(Dict{Symbol, Any}(:D => 1), ctxT)
+        @test_throws r":PDE_name => :navier_stokes" build_equation(Dict{Symbol, Any}(:name => :navier_stokes), ctxT)
 
         # `:PDE_representation` stays accepted (stored parameters): `:conservative` is ignored, any other value refused
         eu_conf = Dict{Symbol, Any}(:name => :euler, :D => 1, :gamma => 1.4)
@@ -183,9 +183,8 @@ end
         @test ic(Space{1, Float64}(0.5))[1] ≈ 2.0
         @test ic(Space{1, Float64}(0.6))[1] ≈ 2.0 * exp(-1.0)
 
-        @test_throws ErrorException build_ic(Dict{Symbol, Any}(:a => (1.0,)), ctx1)
-        # Requires the fixed fallback signature in src/ICs/_main.jl
-        @test_throws ErrorException build_ic(Dict{Symbol, Any}(:name => :does_not_exist), ctx1)
+        @test_throws r"set :IC_name" build_ic(Dict{Symbol, Any}(:a => (1.0,)), ctx1)
+        @test_throws r":IC_name => :does_not_exist" build_ic(Dict{Symbol, Any}(:name => :does_not_exist), ctx1)
         # q_riemann needs one state per quadrant (a short tuple gave a BoundsError only when evaluated)
         ctx2 = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)
         @test_throws ArgumentError build_ic(Dict{Symbol, Any}(:name => :q_riemann, :states => ((1.0,), (2.0,)), :p0 => (0.0, 0.0)), ctx2)

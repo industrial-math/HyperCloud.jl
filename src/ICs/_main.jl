@@ -32,7 +32,7 @@ Extend it by defining `build_ic(::Val{:my_ic}, conf::Dict, ctx::Dict)`.
 """
 function build_ic(ic_conf::Dict, context::Dict)
     if !haskey(ic_conf, :name)
-        error("Initial Condition configuration must include a strictly typed :name Symbol (e.g., :gauss, :box).")
+        error("The IC namespace needs a :name Symbol (set :IC_name, for example :gauss or :box).")
     end
 
     ic_name = ic_conf[:name]::Symbol
@@ -40,7 +40,8 @@ function build_ic(ic_conf::Dict, context::Dict)
 end
 
 # Fallback error for missing implementations
-build_ic(name::Val, conf::Dict, ctx::Dict) = error("Unknown initial condition: $(typeof(name))")
+build_ic(::Val{name}, conf::Dict, ctx::Dict) where {name} =
+    error("Unknown initial condition :IC_name => $(repr(name)).")
 
 # The value of the IC key `key` (or `value`) as an `SVector{K, T}`: a state (`K = M`) or a point (`K = D`), given as a tuple
 # or vector of `K` numbers (a number for `K = 1`)

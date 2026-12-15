@@ -5,6 +5,10 @@ full list with measurements and the reasoning; the engine
 [HyperCloudCore.jl](https://github.com/industrial-math/HyperCloudCore.jl) has its own notes. Before 1.0 a minor
 release may break.
 
+## Unreleased
+
+- Diagnostics for missing or unknown equation and initial-condition names point to `:PDE_name` and `:IC_name`.
+
 ## 0.10.0 (2026-12-14)
 
 Needs HyperCloudCore 0.11 (kernel form of wall operators, `_exact_sizes!`; its own notes list what changes there).
