@@ -201,15 +201,15 @@ end
         nodes, weights = velocity_grid(:gauss_hermite, Nv, 5, T)
         gas = HyperCloudCore.kernel_tables(Array, BGKEquation(Val(D), nodes, weights, T(1.4), ConstantRelaxationTime(one(T)); center))
         full = HC._newton_eq(gas)
-        vmax = maximum(nodes)
         accepted = 0
         for k in 1:300
             θ = T(10.0^(-2.2 + 3.0 * unit(k, 1)))
-            u = gas.center + SVector{D, T}(ntuple(d -> T((2 * unit(k, d + 2) - 1) * 0.97 * vmax), D))
+            u = gas.center + SVector{D, T}(ntuple(d -> T((2 * unit(k, d + 2) - 1) * 0.97 * maximum(nodes)), D))
             ρ = T(10.0^(-1.5 + 3 * unit(k, 2)))
             U = SVector{D + 2, T}(ρ, (ρ * u)..., ρ * (sum(abs2, u) + (T(D) + gas.K) * θ) / 2)
             α, ok = HC._block_equilibrium_parameters(gas, U)
-            @test ok || !last(equilibrium_parameters(gas, U))
+            okm = last(equilibrium_parameters(gas, U))
+            okm && @test ok
             if ok
                 accepted += 1
                 ρ_, u_, θ_ = HC._primitives(full, U)
