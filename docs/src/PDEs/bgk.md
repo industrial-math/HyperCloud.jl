@@ -230,7 +230,7 @@ devices), and the collision, the frame velocity and the admissibility finalize t
 `:PDE_blocks_per_launch` controls how many blocks a launch of the scheme's pre-pass or flux pass covers.
 Each block in a launch needs its own scratch space. HyperCloudCore resolves the default `:auto` when it builds the
 block stepper. Core releases with the scratch-based rule start from up to `max(1, 256 ÷ W)` blocks of width `W`.
-For 2-D MUSCL with a linear reconstruction basis and `W = 8`, the rule halves the launch width while it is at least
+For 2-D MUSCL of order 1 or 2 (a linear reconstruction basis) and `W = 8`, the rule halves the launch width while it is at least
 16 blocks and its gradient scratch is larger than the whole kinetic state. For mixtures, that state includes
 the components of every species.
 
