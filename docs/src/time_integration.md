@@ -48,8 +48,12 @@ to `false`.
 - `show_progress = false`: an `@info` line with the percentage and an ETA (HH:MM:SS) every
   `progress_interval` seconds, which is better suited for log files.
 
-The runners take both settings from global switches: `enable_progress_bar!(false)` and
-`set_progress_interval!(seconds)`.
+The runners take both settings from session-wide controls.
+
+```@docs
+enable_progress_bar!
+set_progress_interval!
+```
 
 The loop also logs the execution backend of the parallel loops (see
 [`set_backend!`](@extref HyperCloudCore HyperCloudCore.set_backend!)).

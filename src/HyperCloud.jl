@@ -17,9 +17,20 @@ import JLD2
 import PrecompileTools
 
 const _PROGRESS_BAR = Ref(true)
-const _PROGRESS_INTERVAL= Ref(1.)
+const _PROGRESS_INTERVAL = Ref(1.0)
 
+"""
+    enable_progress_bar!(enabled::Bool)
+
+Use a progress bar (`true`, the default) or periodic log messages (`false`) in subsequent simulation runs.
+"""
 enable_progress_bar!(b::Bool) = (_PROGRESS_BAR[] = b)
+
+"""
+    set_progress_interval!(seconds::Real)
+
+Set the wall-clock interval for progress updates in subsequent simulation runs. The default is one second.
+"""
 set_progress_interval!(t::Real) = (_PROGRESS_INTERVAL[] = Float64(t))
 
 include("device.jl")
