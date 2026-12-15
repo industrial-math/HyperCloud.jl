@@ -153,8 +153,9 @@ _diffuse_params_type(::Union{DiffuseWall, _PartialDiffuse}, L, P, T) = DiffuseBl
 @inline _spec_field(specs::NTuple{L, SpecularParams{P, T}}) where {L, P, T} = SVector{L, SpecularParams{P, T}}(specs)
 @inline _spec_field(::NTuple{L, Nothing}) where {L} = nothing
 
-# The flux balance of species `eq` (its blocks start at `boff`): the incident flux of the mirrored distribution and the
-# emitted flux of the unit-density wall Maxwellian with the parameters α; the returning density is their ratio
+# The flux balance of species `eq` (its blocks start at `boff`) uses the incident flux of the distribution
+# reconstructed at the wall and the emitted flux of the unit-density wall Maxwellian with parameters α.
+# Their ratio gives the returning density.
 @inline function _block_wall_density(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, Y, N::Int, g::Int, boff::Int, w::Space{D, T},
                                      n::Space{D, T}, ::Val{W}) where {D, M, T, NV1, NV, P, W}
     # (the constants of `equilibrium_component`, once instead of a `log` per node: the same values)
