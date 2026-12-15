@@ -2,7 +2,6 @@ using HyperCloud
 using StaticArrays
 using Test
 using LinearAlgebra
-using Dates
 
 const HC = HyperCloud
 
@@ -100,9 +99,13 @@ function l1_error(params; component::Int = 1)
     exact = analytical_solution(params)
     sim = run_once(params)
     sim === nothing && return (NaN, nothing)
+    return (final_error(exact, sim; component), sim)
+end
+
+"Mean absolute error of one component in the last stored snapshot against `exact`."
+function final_error(exact, sim; component::Int = 1)
     xs, us, t = sim.x[end], sim.u[end], sim.t[end]
-    err = sum(i -> abs(exact(spacetime(xs[i], t))[component] - us[i][component]), eachindex(xs))
-    return (err / length(xs), sim)
+    return sum(i -> abs(exact(spacetime(xs[i], t))[component] - us[i][component]), eachindex(xs)) / length(xs)
 end
 
 "Midpoint-rule quadrature (robust to the discontinuities in exact solutions)."

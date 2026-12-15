@@ -14,12 +14,6 @@ const EXAMPLE_CHECKS = [
     (euler_1d_piston, 0.1,  Dict{Symbol, Any}(:Grid_Ns => (150,)),   0.03),   # the shock is smeared over a few particles
 ]
 
-"Mean absolute error of component 1 of the last stored snapshot against `exact`."
-function final_error(exact, sim)
-    xs, us, t = sim.x[end], sim.u[end], sim.t[end]
-    return sum(i -> abs(exact(spacetime(xs[i], t))[1] - us[i][1]), eachindex(xs)) / length(xs)
-end
-
 set_save_path!(mktempdir())    # not restored: the plotter below may still be running from it
 enable_progress_bar!(false)
 
@@ -38,8 +32,9 @@ enable_progress_bar!(false)
 
         reference = conf.reference === nothing ? nothing : getfield(HyperCloud, conf.reference)
         for p in tasks
-            @test does_sim_data_exist(p)
-            does_sim_data_exist(p) || continue
+            exists = does_sim_data_exist(p)
+            @test exists
+            exists || continue
             sim = load_sim_data(p, Val(:lagrangian))
             @test sim.t[end] ≈ tmax
             if reference !== nothing
