@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- HyperCloudCore's narrower default launch width for 2-D block runs with small velocity grids saves memory.
+  Median steps were as fast or faster in the measured wave and lid cavity. Set `:PDE_blocks_per_launch => 32`
+  for the previous width with eight components per block when using a Core release with this rule.
 - Diagnostics for missing or unknown equation and initial-condition names point to `:PDE_name` and `:IC_name`.
 - The kinetic time-step page reports measured Taylor-fit steps 0.40 % and 0.83 % larger than cached-weight
   steps on periodic 24² and 48² BGK clouds at R = 2.5 Δx. Other cloud sizes and radii give different results.

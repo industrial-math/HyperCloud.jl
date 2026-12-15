@@ -204,11 +204,10 @@ U = block_moments(bk, bs, i)                                                   #
 
 From a configuration, `:PDE_block_width => W` runs the block form (see [`run_bgk_simulation`](@ref); also for a
 mixture, [`MixtureBlocks`](@ref) with [`MixtureBlockRelaxation`](@ref): `W` must divide every species' state
-length; `:PDE_blocks_per_launch` sets how many blocks one launch of the scheme's pre-pass and flux pass covers,
-HyperCloudCore's `blocks_per_launch`, the scratch of those passes being replicated that many times; MUSCL streams its
-divergence there unless `:Scheme_streamed => false`, see [Configuration](../configuration.md)); the snapshots
-hold the macroscopic moments. `:PDE_devices` splits the blocks over the GPUs of one node, each holding the whole cloud
-and a range of blocks. The devices exchange block moments and ghost rows per stage. See HyperCloudCore's `BlockDevices`.
+length). MUSCL streams its divergence unless `:Scheme_streamed => false`, see [Configuration](../configuration.md).
+The snapshots hold the macroscopic moments. `:PDE_devices` splits the blocks over the GPUs of one node, each
+holding the whole cloud and a range of blocks. The devices exchange block moments and ghost rows per stage.
+See HyperCloudCore's `BlockDevices`.
 A split run excludes adaptivity, a memory limit, conservative walls, moving boundary pieces including free bodies,
 and MOOD diagnostics.
 
@@ -225,6 +224,19 @@ target. The block forms give their moments per block (`block_moments(bk, U, b)`,
 of the components a block holds, an `h` value of the Chu reduction included whatever block its `f` value lies in);
 HyperCloudCore sums them over the blocks of a particle (on a split state over every device's blocks, then over the
 devices), and the collision, the frame velocity and the admissibility finalize the sums.
+
+### Launch width
+
+`:PDE_blocks_per_launch` controls how many blocks a launch of the scheme's pre-pass or flux pass covers.
+Each block in a launch needs its own scratch space. HyperCloudCore resolves the default `:auto` when it builds the
+block stepper. Core releases with the scratch-based rule start from up to `max(1, 256 ÷ W)` blocks of width `W`.
+For 2-D MUSCL with a linear reconstruction basis and `W = 8`, the rule halves the launch width while it is at least
+16 blocks and its gradient scratch is larger than the whole kinetic state. For mixtures, that state includes
+the components of every species.
+
+With eight components per block, set `:PDE_blocks_per_launch => 32` to request the previous width.
+`:PDE_blocks_per_launch => 0` launches all available blocks at once. The resolved automatic width is computed
+at run time, so omitting the key preserves the parameter hash.
 
 ## Gas mixtures
 
