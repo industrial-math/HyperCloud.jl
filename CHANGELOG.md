@@ -10,8 +10,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Documentation
 
-- Report the measured 0.4–0.8 % difference between the Taylor fit and cached slot weights for the
-  tested jittered 2-D BGK clouds.
+- Document measured BGK time steps from the Taylor fit and cached slot weights on a periodic unit square.
+  With exponential weights (α = 1, R = 2.5 Δx), jitter 0.2 Δx (seed 42), streamed MUSCL2 with hard
+  Venkatakrishnan limiting, a 16² velocity grid on [−4, 4]², and block width 8, the Taylor fit gave steps
+  0.40 % and 0.83 % larger on the 24² and 48² clouds, respectively. The 32² cloud gave +0.24 %, and the
+  24² cloud at R = 3.5 Δx gave −0.31 %.
 
 ## [0.10.0] - 2026-12-14
 

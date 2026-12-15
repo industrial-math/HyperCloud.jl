@@ -8,6 +8,8 @@ release may break.
 ## Unreleased
 
 - Diagnostics for missing or unknown equation and initial-condition names point to `:PDE_name` and `:IC_name`.
+- The kinetic time-step page reports measured Taylor-fit steps 0.40 % and 0.83 % larger than cached-weight
+  steps on periodic 24² and 48² BGK clouds at R = 2.5 Δx. Other cloud sizes and radii give different results.
 
 ## 0.10.0 (2026-12-14)
 
