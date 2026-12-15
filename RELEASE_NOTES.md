@@ -5,10 +5,9 @@ full list with measurements and the reasoning; the engine
 [HyperCloudCore.jl](https://github.com/industrial-math/HyperCloudCore.jl) has its own notes. Before 1.0 a minor
 release may break.
 
-## Unreleased (planned 0.10.0, with HyperCloudCore 0.11)
+## 0.10.0 (2026-12-14)
 
-Needs the HyperCloudCore release that follows 0.10.1 (kernel form of wall operators; its own notes list what changes
-there).
+Needs HyperCloudCore 0.11 (kernel form of wall operators, `_exact_sizes!`; its own notes list what changes there).
 
 **Check before upgrading**
 
@@ -24,12 +23,18 @@ there).
   (an explicit evaluation lost 9.8 % of the mass on a hot three-node state). All BGK runs change at round-off
   (at most 5e-14): the Maxwellian exponent is summed in a fixed order, so free-body mixture runs no longer depend on
   the thread count.
+- **Collision decisions:** the Newton fit of the single-gas BGK block collision is factored over the velocity grid in 2-D and 3-D. Every fit the full iteration accepts is still accepted, but in about 0.2–0.3 % of cold, drifting states on shifted grids it also accepts a fit where the old iteration stopped short and refused, so such a run takes a different collision decision there. An accepted collision conserves mass, momentum and energy to about 100 eps (the 64 eps is an acceptance test). Mixtures, wall fits and the standard pipeline use the full fit. (#90)
 - **Hashes:** the example `bgk_1d_sod` runs at `:Time_CFL => 1.0` (was 0.2), so the hashes of its tasks change.
 
 **New**
 
 - Docs page "Time Step of Kinetic Runs": what `:Time_CFL` means for BGK, the measured stability limits (3.2–3.4 in
   2-D, 5.7 in 3-D, 1.5 in 1-D) and recommended numbers (2.5, 4, 1). The meaning of the key is unchanged.
+
+**Faster and smaller (kinetic block runs)**
+
+- The collision reduction of single-gas BGK takes 12.4 → 0.79 ms per call on a 3-D cube of 24³ particles with 16³ velocities (B200, Float64), and 1.59 → 0.63 ms on a 2-D wave of 512² particles. (#90)
+- The block runner sizes the buffers of a static run without adaptivity exactly and builds block initial conditions in tiles of whole blocks; with HyperCloudCore's storage plan a 3-D cube of 64³ particles with 16³ velocities runs in 65 GiB on a B200. Results bit for bit unchanged. (#91)
 
 **Fixed**
 

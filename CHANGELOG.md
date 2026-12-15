@@ -4,7 +4,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
-Needs the HyperCloudCore release with the kernel form of wall operators and `_exact_sizes!`.
+## [0.10.0] - 2026-12-14
+
+Needs HyperCloudCore 0.11 (the kernel form of wall operators and `_exact_sizes!`).
 
 ### Added
 
