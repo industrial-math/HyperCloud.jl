@@ -48,8 +48,7 @@ end
 function build_equation(::Val{:linear}, pde_conf::Dict, context::Dict)
     T = context[:T]::DataType
     
-    # We pass T securely, and the smart constructor utilizes param2vel internally
-    return LinearAdvection(pde_conf[:velocities], T) 
+    return LinearAdvection(pde_conf[:velocities], T)
 end
 
 """
@@ -117,8 +116,8 @@ function build_equation(::Val{:bgk_mixture}, pde_conf::Dict, context::Dict)
     end
     lambda = lam isa AbstractMatrix ? Matrix{Float64}(lam) : [Float64(lam[s][r]) for s in 1:L, r in 1:L]
     size(lambda) == (L, L) || error("BGK mixture: :lambda must be $L × $L for $L species, got $(size(lambda))")
-    per_species(key, default = nothing) = begin
-        v = default === nothing ? pde_conf[key] : get(pde_conf, key, default)
+    function per_species(key)
+        v = pde_conf[key]
         v isa Number ? ntuple(_ -> v, L) : (length(v) == L ? Tuple(v) : error("BGK mixture: $key needs one value or one per species ($L)"))
     end
     Nvs   = per_species(:Nv)
