@@ -10,6 +10,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Documentation
 
+- Document HyperCloudCore's narrower automatic launch width for 2-D MUSCL (order 1 or 2) block runs whose gradient
+  scratch exceeds one kinetic state (measured: the 256-component wave and lid cavity).
+  At 16 blocks per launch, the measured wave and conservative lid cavity used 3.50 and 3.39 GiB, down from
+  4.00 and 3.81 GiB at 32 blocks. The measured median step times were as fast or faster. Set
+  `:PDE_blocks_per_launch => 32` to recover the previous width with eight components per block.
 - Document measured BGK time steps from the Taylor fit and cached slot weights on a periodic unit square.
   With exponential weights (α = 1, R = 2.5 Δx), jitter 0.2 Δx (seed 42), streamed MUSCL2 with hard
   Venkatakrishnan limiting, a 16² velocity grid on [−4, 4]², and block width 8, the Taylor fit gave steps

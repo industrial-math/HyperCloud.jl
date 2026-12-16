@@ -188,7 +188,7 @@ function _block_scheme_conf(params::ParamDict)
 end
 
 # `:PDE_blocks_per_launch`: the blocks one launch of the passes with per-particle scratch covers (HyperCloudCore's
-# `blocks_per_launch`; `:auto`, the default: 256 ÷ W; 0: all blocks at once)
+# `blocks_per_launch`; HyperCloudCore resolves `:auto`; 0 runs all blocks at once)
 function _blocks_per_launch(pde_conf::Dict)
     n = get(pde_conf, :blocks_per_launch, :auto)
     n === :auto && return :auto
