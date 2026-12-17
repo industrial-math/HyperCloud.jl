@@ -13,6 +13,15 @@ end
 wave_state(x) = SVector(1.0 + 0.2 * sinpi(2x), 0.1 + 0.1 * sinpi(2x), 1.2 + 0.1 * sinpi(2x))
 sod_state(x)  = x < 0.5 ? SVector(1.0, 0.0, 2.5) : SVector(0.125, 0.0, 0.25)
 
+struct CountBlockIC{I} <: HC.InitialCondition
+    ic::I
+    calls::Base.RefValue{Int}
+end
+function (ic::CountBlockIC)(x)
+    ic.calls[] += 1
+    return ic.ic(x)
+end
+
 "Both pipelines from the same initial data to `tend`; returns the largest difference of the moments and both grids."
 function bgk_block_runs(eq, W, state, tableau; N = 60, tend = 0.1, cfl = 0.3, periodic = true, limiter = MinmodLimiter(:hard),
                         explicit = false)
@@ -285,6 +294,97 @@ end
             end
         finally
             set_memory_limit!(nothing)
+        end
+    end
+
+    @testset "Split BGK options are checked before initializing any part" begin
+        moving_piece = "Moving(Tagged(HalfSpace((T(1),), (T(1),)), 2), translating((-T(0.5),)))"
+        free_piece = "free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,))"
+        moving_error = ArgumentError("BlockDevices: moving boundary pieces are not supported on a split state")
+        cases = (
+            :adaptivity => ErrorException("the particle adaptivity is not available on a state split over devices"),
+            :conservative => ErrorException("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet"),
+            :memory => ErrorException("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))"),
+            :moving => moving_error,
+            :free => moving_error,   # A free body is also a moving piece and receives the same first error.
+            :recording => ArgumentError("BlockDevices: the MOOD diagnostics are not available on a split state (build the steppers without `diagnostics`)"),
+            :mood_off => nothing,
+        )
+        for (option, err) in cases
+            p = bgk_sod_params(40)
+            p[:PDE_block_width] = 8
+            p[:PDE_devices] = 2
+            p[:Weight_range] = 2.5
+            wall = diffuse_wall(1.0; conservative = option == :conservative)
+            p[:Grid_bc] = Dict{Int, AbstractBoundaryCondition}(1 => wall, 2 => wall)
+            if option in (:moving, :free)
+                right = option == :moving ? moving_piece : free_piece
+                p[:Grid_domain] = :shape
+                p[:Grid_mins] = (0.0,)
+                p[:Grid_maxs] = (1.5,)
+                p[:Grid_shape] = "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), $right)"
+            elseif option == :adaptivity
+                p[:Grid_mover] = :lagrangian
+                p[:Adapt_enabled] = true
+            elseif option in (:recording, :mood_off)
+                p[:MOOD_diagnostics] = true
+                if option == :recording
+                    p[:MOOD_strategy] = :EPD1
+                    p[:MOOD_criterion] = :U1
+                    p[:MOOD_delta_relax] = 1e-3
+                end
+            end
+
+            ctx = Dict{Symbol, Any}(:T => Float64, :Storage => Array)
+            option == :memory && (ctx[:MemoryLimit] = 10^7)
+            conf = HC._namespaces(p)
+            equation = HC.build_equation(conf.PDE, ctx)
+            ctx[:D] = HC.get_D(equation)
+            ctx[:Tableau] = HC.build_tableau(conf.Time, ctx)
+            run, ic = HC._setup!(ctx, HC._BGK(), equation, conf, p)
+            ctx[:Domain] = HC.build_domain(conf.Grid, ctx)
+            ctx[:WeightConf] = conf.Weight
+            pg = HC._build_grid(run, conf.Grid, ctx)
+            adaptivity = HC.build_adaptivity(conf.Adapt, ctx)
+            ctx[:Flux] = HC._run_flux(conf.Flux, ctx)
+            ctx[:Limiter] = HC.build_limiter(conf.Limiter, ctx)
+            ctx[:MOOD] = HC.build_mood(conf.MOOD, ctx)
+
+            calls = Ref(0)
+            build() = Base.inferencebarrier(HC._build_stepper!)(ctx, run, conf, p, pg, CountBlockIC(ic, calls), adaptivity)
+            if err === nothing
+                devs = build()
+                @test length(devs.parts) == 2
+                @test calls[] == 2 * pg.meta.N
+                @test all(pt -> isnothing(HyperCloudCore.mood_diagnostics(pt.ts)), devs.parts)
+
+                @testset "Fully diffuse wall on two host parts" begin
+                    p[:tmax] = 0.01
+                    whole = run_bgk_simulation(filter(kv -> first(kv) != :PDE_devices, p))
+                    split = Base.inferencebarrier(HC._solve)(run, devs, pg, adaptivity, p[:tmax], conf.Time[:CFL];
+                        is_cfl = true, snapshots = p[:snapshots], params = p, show_progress = false, remove_ghosts = true,
+                        xmins = pg.geometry.mins, xmaxs = pg.geometry.maxs)
+                    @test whole !== nothing
+                    if whole !== nothing
+                        @test split.t[end] == p[:tmax]
+                        @test split.x == whole.x
+                        @test split.t ≈ whole.t atol = 2e-14 rtol = 0
+                        # The split groups the collision and snapshot sums by part.
+                        @test maximum(norm(ud - uw, Inf) for (sd, sw) in zip(split.u, whole.u)
+                                                         for (ud, uw) in zip(sd, sw)) <= 256 * eps(Float64)
+                    end
+                    # Core passes nothing to wall apply on the path that gathers only each part's share.
+                    @test !isempty(devs.ghosts)
+                    for part in devs.parts, (tag, (ghosts, _)) in devs.ghosts
+                        @test !isempty(ghosts)
+                        @test isempty(parent(part.rows[tag][1]))
+                        @test isempty(parent(part.rows[tag][4]))
+                    end
+                end
+            else
+                @test_throws err build()
+                @test calls[] == 0
+            end
         end
     end
 

@@ -239,6 +239,10 @@ end
     return α, ρw, ok, spec
 end
 
+# A fully diffuse apply uses its own mirrored block. On a split state, each part gathers the rows
+# needed to reduce its share of the ghosts and receives nothing for Y during apply.
+HyperCloudCore.wall_apply_reads_blocks(::_FullDiffuse, eq) = false
+
 HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} = _diffuse_params_type(wd, 1, D + 2, T)
 @inline function HyperCloudCore.block_wall_reduce(wd::_AnyDiffuse, bk::BGKBlocks{D, W, T}, Y, N, nb, g, wall, Yw) where {D, W, T}
     eq = bk.eq

@@ -73,7 +73,7 @@ discrete Maxwellian of the `IC` state, and the snapshots hold the macroscopic mo
 the full distribution is never assembled). `:PDE_devices => n` (or a vector of device ids) splits the blocks over the
 devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; register the backend's device selector first
 with `set_device_selector!`; `Array` storage uses host parts). Split runs exclude particle adaptivity, memory limits,
-conservative walls, moving boundary pieces including free bodies, and MOOD diagnostics. The admissibility check across
+conservative walls, moving boundary pieces including free bodies, and active MOOD diagnostics. The admissibility check across
 blocks requires positive density and temperature from the summed moments. Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
 frame on blocks), the kinetic walls (`SlipWall`, `DiffuseWall`) act in two passes (the specular reflection as the exact
@@ -146,6 +146,9 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
     ranges = _device_ranges(nb, length(devices))
     bpl = _blocks_per_launch(conf.PDE)
     scheme_conf = _scheme_conf(run, params)
+    geom = pg_host.geometry
+    HyperCloudCore._validate_split_options(context[:MOOD]; wall_faces = false,
+        moving_pieces = has_moving_pieces(geom), free_bodies = has_free_bodies(geom))
     context[:Storage] = storage
     parts = map(zip(devices, ranges)) do (dev, r)
         activate = _device_activator(dev, storage)
