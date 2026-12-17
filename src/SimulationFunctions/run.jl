@@ -91,10 +91,15 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         adaptivity = build_adaptivity(conf.Adapt, context)
 
         # 3. Spatial Schemes
+        scheme_conf = _scheme_conf(run, params)
+        shared = get(conf.Flux, :shared_wall_tags, ())
+        if shared isa Tuple && !isempty(shared) && get(scheme_conf, :name, nothing) !== :MUSCL
+            throw(ArgumentError(":Flux_shared_wall_tags requires :Scheme_name => :MUSCL. Use MUSCL or remove the selection"))
+        end
         context[:Flux]    = _run_flux(conf.Flux, context)
         context[:Limiter] = build_limiter(conf.Limiter, context)
         context[:MOOD]    = build_mood(conf.MOOD, context)
-        context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
+        context[:Scheme]  = build_scheme(scheme_conf, context)
 
         # 4. Time Stepper and initial state
         # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so

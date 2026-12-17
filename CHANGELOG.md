@@ -6,7 +6,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
-- Experimental `:Flux_shared_wall_tags` selects fixed conservative diffuse faces that share a normal emission density per particle and species.
+- Experimental `:Flux_shared_wall_tags` selects fixed conservative diffuse faces that share a normal emission density per particle and species. The runner requires `:Scheme_name => :MUSCL` for this selection.
 
 ### Fixed
 

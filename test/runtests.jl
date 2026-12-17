@@ -274,6 +274,10 @@ const TEST_GROUPS = [
     "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl", "bugs_decisions.jl", "bugs_bgk_threading.jl"],
 ]
 const TEST_GROUP = get(ENV, "HYPERCLOUD_TEST_GROUP", "")
+# Run this group explicitly. The standard and block 2-D mixture steppers exceed a minute of cold compilation.
+if TEST_GROUP == "walls-shared-mixture"
+    push!(TEST_GROUPS, TEST_GROUP => ["walls_shared_mixture.jl"])
+end
 TEST_GROUP == "" || TEST_GROUP in first.(TEST_GROUPS) ||
     error("HYPERCLOUD_TEST_GROUP=$(TEST_GROUP) is not a test group ($(join(first.(TEST_GROUPS), ", ")))")
 

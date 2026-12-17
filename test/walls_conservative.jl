@@ -376,6 +376,17 @@ end
     selected = merge(params, Dict(:Flux_shared_wall_tags => (3, 4)))
     @test !haskey(params, :Flux_shared_wall_tags)
     @test HyperCloud.PDEStudioCore.calculate_hash(params) != HyperCloud.PDEStudioCore.calculate_hash(selected)
+    @testset "Shared wall selection requires MUSCL" begin
+        for scheme in (:Central, :Upwind, :WENO)
+            logger = Test.TestLogger(min_level = Base.CoreLogging.Error)
+            rejected = Base.CoreLogging.with_logger(logger) do
+                run_bgk_simulation(merge(selected, Dict(:Scheme_name => scheme)))
+            end
+            @test rejected === nothing
+            err, _ = only(logger.logs).kwargs[:exception]
+            @test err isa ArgumentError && occursin(":Flux_shared_wall_tags requires :Scheme_name => :MUSCL", sprint(showerror, err))
+        end
+    end
     sim = run_bgk_simulation(selected)
     @test sim !== nothing
     @test maximum(u -> maximum(abs, u - SVector{4}(U)), sim.u[end]) < 1e-11

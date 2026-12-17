@@ -38,14 +38,15 @@ state on both sides, and its raw mass flux enters the local band correction. Use
 linear flux such as `:AlignedRusanov` with MUSCL2. Compare with pairwise and ghost walls on the same
 cloud when measuring slip and mass drift.
 
-This option supports fixed 2-D and 3-D boxes on a single device. Runs with grid movers, moving pieces,
-free bodies, gas-temperature local closing walls, or active first-order moment correction must omit the
-selection. On a coarse jittered Couette cloud the fitted lid speed overshot the ghost-wall result by
-about 1.5%, and mass drift was of the order of the pairwise closure with seed-dependent sign. Local
-hand-back can perturb a matching state on jittered clouds. Diagonal corner slots belong to their
-ghost's stored face tag, so corner impermeability is not guaranteed.
+This option requires MUSCL and supports fixed 2-D and 3-D boxes on a single device. Runs with grid
+movers, moving pieces, free bodies, gas-temperature local closing walls, or active first-order moment
+correction must omit the selection. On a coarse jittered Couette cloud, the shared closure reduced the
+slip of the pairwise closure and gave a higher fitted lid speed than ghost walls. Mass drift was of the
+order of the pairwise closure with seed-dependent sign. Local hand-back can perturb a matching state
+on jittered clouds. Diagonal corner slots belong to their ghost's stored face tag, so corner
+impermeability is not guaranteed.
 
-**Moving walls and free bodies.** The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
+**Moving walls and free bodies.** The ordinary pairwise conservative closure works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
 
 In 1-D what is left at a moving wall is first order and bounded. In the lid-driven cavity with a free body the gain of the ghost states (3.7 % by $t = 5$) becomes a loss of about 0.15 % per unit time once the body travels, and the body's path changes: with the option it is slower. The numbers are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page and on [Verification](@ref "Walls and moving boundaries: measurements"). Not yet: an accommodation below 1, a state split over devices (`:PDE_devices`).
 

@@ -7,7 +7,7 @@ release may break.
 
 ## Unreleased
 
-- Select shared wall emission density in a fixed box with `:Flux_shared_wall_tags`.
+- Select shared wall emission density in a fixed box with `:Flux_shared_wall_tags` and `:Scheme_name => :MUSCL`.
 - HyperCloudCore's narrower default launch width for 2-D block runs with MUSCL order 1 or 2 and few velocity
   components saves memory (measured: the 256-component wave and lid cavity; larger states keep the former width).
   Median steps were as fast or faster in the measured wave and lid cavity. Set `:PDE_blocks_per_launch => 32`
