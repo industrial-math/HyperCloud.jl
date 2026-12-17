@@ -323,3 +323,60 @@
         @test !any(f -> any(c -> occursin(r"^(#\d+|\S*##\d+) ", c), f.calls), found)
     end
 end
+
+@testset "Shared density on fixed diffuse channel walls" begin
+    HCC = HyperCloudCore
+    wall = diffuse_wall(1.0; velocity = (0.1, 0.0), conservative = true)
+    nodes, wq = velocity_grid(:gauss_hermite, 8, 4.1445)
+    eq = BGKEquation(Val(2), nodes, wq, 2.0, ConstantRelaxationTime(1e-2))
+    E = HCC.wall_emission(HCC.wall_face(wall.op, eq), eq, nothing)
+    face = HCC.wall_face(wall.op, eq)
+    f = AlignedRusanovFlux()
+    c1, c2 = SVector(1.0, 1.0), SVector(-1.0, 1.0)
+    @test HCC._wall_pair_ghost(f, eq, face, E, c1, c1)[2][1] > 1
+    @test HCC._wall_pair_ghost(f, eq, face, E, c2, c2)[2][1] < 1
+
+    function wall_context(eq::HyperbolicPDE{D, M}, bc) where {D, M}
+        geom = get_rectangular_domain(Float64, (0.0, 0.0), (1.0, 1.0); bc_map = bc, is_periodic = (true, false))
+        pg = ParticleGrid(geom, (0.125, 0.125), ExponentialWeightFunction(1.0, 2.5 / 8), M)
+        return Dict{Symbol, Any}(:Equation => eq, :Grid => pg, :Storage => Array)
+    end
+    ctx = wall_context(eq, BCD(3 => wall, 4 => wall))
+    conf = Dict{Symbol, Any}(:name => :AlignedRusanov)
+    off = HyperCloud._run_flux(conf, ctx)
+    empty = HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => ())), ctx)
+    @test typeof(off) === typeof(empty) && off.ehalf == empty.ehalf
+    on = HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => (3, 4))), ctx)
+    @test HCC._shared_wall_tag(on, 3) && HCC._shared_wall_tag(on, 4) && !HCC._shared_wall_tag(on, 2)
+    @test_throws ArgumentError HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => (1,))), ctx)
+    normal = diffuse_wall(1.0; velocity = (0.1, 0.01), conservative = true)
+    badctx = wall_context(eq, BCD(3 => wall, 4 => normal))
+    @test_throws ArgumentError HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => (4,))), badctx)
+
+    # A mixture reduces the half fluxes across all its blocks before making the shared ratio per species.
+    mix = BGKMixture(Val(2), (1.0, 4.0), [19.96 1.153; 1.153 17.52], ((nodes, wq), (nodes ./ 2, wq ./ 2)); epsilon = 1e-2)
+    mb = MixtureBlocks(mix, Val(8))
+    bc = BCD(3 => wall, 4 => wall)
+    mixed = HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => (4,))), wall_context(mix, bc))
+    blocked = HyperCloud._run_flux(merge(conf, Dict(:shared_wall_tags => (4,))), wall_context(mb, bc))
+    @test mixed.ehalf[4] ≈ blocked.ehalf[4]
+    function ratio(h, density)
+        hp = SVector{8}(ntuple(k -> h[k] * density[cld(k, 4)], 8))
+        a, b = HCC._normal_halves(hp, h, HCC._project_wall_normal(c1, 4), c1, Val(2))
+        return map(HCC._shared_wall_ratio, a, b, abs.(a), abs.(b))
+    end
+    @test ratio(mixed.ehalf[4], (1.2, 0.4)) ≈ ratio(blocked.ehalf[4], (1.2, 0.4)) ≈ SVector(1.2, 0.4)
+
+    U = (1.0, 0.1, 0.0, 1.005)
+    params = merge(bgk_wall_base(; tmax = 0.01), Dict{Symbol, Any}(
+        :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => 8, :PDE_vmax => 4.1445, :PDE_velocity_grid => :gauss_hermite,
+        :Grid_mins => (0.0, 0.0), :Grid_maxs => (1.0, 1.0), :Grid_Ns => (8, 8), :Grid_periodic => (true, false),
+        :Grid_randomness_factor => (0.0, 0.0), :Grid_bc => bc, :Grid_volumes => :mls, :Flux_name => :AlignedRusanov,
+        :IC_uL => U, :IC_uR => U, :IC_p0 => (0.5, 0.5), :IC_n => (1.0, 0.0)))
+    selected = merge(params, Dict(:Flux_shared_wall_tags => (3, 4)))
+    @test !haskey(params, :Flux_shared_wall_tags)
+    @test HyperCloud.PDEStudioCore.calculate_hash(params) != HyperCloud.PDEStudioCore.calculate_hash(selected)
+    sim = run_bgk_simulation(selected)
+    @test sim !== nothing
+    @test maximum(u -> maximum(abs, u - SVector{4}(U)), sim.u[end]) < 1e-11
+end

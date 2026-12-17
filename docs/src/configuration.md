@@ -119,6 +119,7 @@ The schemes are described in HyperCloudCore: [MUSCL](@extref HyperCloudCore MUSC
 | Key | Default | Meaning |
 |:----|:--------|:--------|
 | `:Flux_name` | — | `:Rusanov`, `:AlignedRusanov` (the dissipation oriented by the signs of the divergence weights, see HyperCloudCore's [MUSCL](@extref HyperCloudCore MUSCL-Reconstruction-and-Limiting)) or `:Upwind`. Required. |
+| `:Flux_shared_wall_tags` | `()` | Experimental tuple of conservative diffuse-wall face tags of a fixed 2-D or 3-D box, e.g. `(3, 4)` for the walls of a periodic channel. See [Experimental shared emission density](@ref). |
 | `:Limiter_name` | `:none` | `:none`, `:minmod`, `:superbee`, `:VK` (Venkatakrishnan), `:BJ` (Barth–Jespersen). |
 | `:Limiter_mode` | — | Required by every active limiter, e.g. `:hard`. |
 | `:MOOD_criterion` | `:none` | `:none`, `:only`, `:PAD` (admissibility only), `:U1`, `:U2`, `:U3` (the maximum principle up to the non-advective terms of the equation: keeps smooth Euler flow such as vortices and shear layers at full order), `:K` (for the kinetic models, see [MOOD for a kinetic model](@ref)). For comparisons, the criteria of other a posteriori limiters (HyperCloudCore's "MOOD criteria from the literature"): `:NAD` (the range-relaxed maximum principle), `:SMIN` (the minimum principle of the specific entropy) and `:SPROD` (the entropy-production indicator of eMOOD); the entropy criteria need an equation with an entropy (Euler, BGK in the standard form). |

@@ -4,6 +4,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `:Flux_shared_wall_tags` selects fixed conservative diffuse faces that share a normal emission density per particle and species.
+
 ### Fixed
 
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.

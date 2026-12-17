@@ -23,6 +23,28 @@ uses the wall-point rows and accepts `Y = nothing` for the mirror rows.
 
 With the option the vessel of the orifice keeps its content to about $10^{-4}$ where the ghost states alone lose or gain percents (+4 % of helium without a limiter), the mass error of the hot-wall tube becomes second order instead of first, and the temperature at the hot wall is closer to its limit at every resolution. The block form gives the standard run. The measurements are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page (linked from its "Results" section), the cost on [Benchmarks](@ref).
 
+### Experimental shared emission density
+
+For a fixed 2-D channel periodic in x, select both conservative diffuse walls with
+`:Flux_shared_wall_tags => (3, 4)`. Use `(4,)` for just the top lid. For example, set the upper wall in
+`:Grid_bc` to `4 => diffuse_wall(1.0; velocity = (0.1, 0.0), conservative = true)`.
+Tags `2d - 1` and `2d` identify the lower and upper faces of axis `d`. Each selected wall must have full
+accommodation and a prescribed velocity tangential to its face. Omit the key or use `()` for the
+pairwise closure. An explicit key is part of the run hash.
+
+Each particle and species shares a density across its slots on the same selected face. The signed
+normal mass flux closes for accepted groups before hand-back. Tangential transport uses the particle
+state on both sides, and its raw mass flux enters the local band correction. Use MLS volumes and a
+linear flux such as `:AlignedRusanov` with MUSCL2. Compare with pairwise and ghost walls on the same
+cloud when measuring slip and mass drift.
+
+This option supports fixed 2-D and 3-D boxes on a single device. Runs with grid movers, moving pieces,
+free bodies, gas-temperature local closing walls, or active first-order moment correction must omit the
+selection. On a coarse jittered Couette cloud the fitted lid speed overshot the ghost-wall result by
+about 1.5%, and mass drift was of the order of the pairwise closure with seed-dependent sign. Local
+hand-back can perturb a matching state on jittered clouds. Diagonal corner slots belong to their
+ghost's stored face tag, so corner impermeability is not guaranteed.
+
 **Moving walls and free bodies.** The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
 
 In 1-D what is left at a moving wall is first order and bounded. In the lid-driven cavity with a free body the gain of the ghost states (3.7 % by $t = 5$) becomes a loss of about 0.15 % per unit time once the body travels, and the body's path changes: with the option it is slower. The numbers are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page and on [Verification](@ref "Walls and moving boundaries: measurements"). Not yet: an accommodation below 1, a state split over devices (`:PDE_devices`).
