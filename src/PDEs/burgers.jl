@@ -114,7 +114,9 @@ function analytic_closure(eq::BurgersEquation{D, T}, ic::Union{Riemann, SRiemann
 
         if t <= T(1e-12); return SVector{1, T}(ic(pos)); end
 
-        ξ = dot(pos - p0, n)
+        # the signed distance of the sharp initial condition (no `dot`, whose fused multiply-add put points on
+        # the plane on the other side), so the reference keeps its side of the plane for t > 0
+        ξ = _plane_distance(p0, n, pos)
         if aL > aR                         # converging characteristics ⇒ shock
             return SVector{1, T}(ξ < s * t ? uL : uR)
         elseif ξ < aL * t                  # left of the fan

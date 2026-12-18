@@ -77,6 +77,29 @@ end
     end
 end
 
+@testset "The planar Burgers reference keeps the side of the plane of its initial condition" begin
+    # A stationary oblique shock (uL = 1, uR = -1) is an exact solution: the reference equals the sharp initial
+    # condition for every t, also at points on the plane and a few ulps off it (`dot` with its fused multiply-add
+    # gave the left state to points the initial condition puts on the plane, i.e. on the right).
+    for T in (Float32, Float64), D in (2, 3)
+        n = D == 2 ? Space{D, T}(0.6, 0.8) : Space{D, T}(0.3, 0.5, 0.7)
+        p0 = D == 2 ? Space{D, T}(0.31, 0.47) : Space{D, T}(0.31, 0.47, 0.13)
+        ic = Riemann(State{1, T}(1), State{1, T}(-1), p0, n)
+        exact = analytic_closure(BurgersEquation{D, T}(), ic, test_domain(ntuple(_ -> 0.0, D), ntuple(_ -> 1.0, D), true))
+        on_plane = mismatches = 0
+        for i in 1:200
+            x = ntuple(d -> T(mod(0.6180339887 * i * d, 1)), D - 1)
+            y = p0[D] - sum(ntuple(d -> (x[d] - p0[d]) * n[d], D - 1)) / n[D]
+            for k in -3:3
+                pos = Space{D, T}(x..., k < 0 ? prevfloat(y, -k) : nextfloat(y, k))
+                on_plane += iszero(HC._plane_distance(ic, pos))
+                mismatches += count(t -> exact(SVector{D + 1, T}(pos..., t)) != ic(pos), (zero(T), T(0.25), one(T)))
+            end
+        end
+        @test on_plane > 0 && mismatches == 0
+    end
+end
+
 @testset "Gas-temperature diffuse walls can transfer heat" begin
     nodes, weights = velocity_grid(:uniform, 40, 8.0)
     eq = BGKEquation(Val(1), nodes, weights, 5 / 3, ConstantRelaxationTime(1.0))

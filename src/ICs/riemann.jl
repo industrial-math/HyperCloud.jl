@@ -30,8 +30,11 @@ end
 # hyperplane got different states from the runner and from the analytic reference.
 # (an internal name: `signed_distance` is HyperCloudCore's exported function of the shapes, which a function of that
 # name in this module hid, so `signed_distance(Ball(…), x)` failed after `using HyperCloud`)
-@inline _plane_distance(ic::Riemann{D}, pos::Space{D}) where {D} =
-    sum(ntuple(d -> (pos[d] - ic.p0[d]) * ic.n[d], Val(D)))
+# The planar Burgers reference (`src/PDEs/burgers.jl`) uses the same function, so it agrees with this initial
+# condition on which side of the plane a point lies.
+@inline _plane_distance(p0::Space{D}, n::Space{D}, pos::Space{D}) where {D} =
+    sum(ntuple(d -> (pos[d] - p0[d]) * n[d], Val(D)))
+@inline _plane_distance(ic::Riemann{D}, pos::Space{D}) where {D} = _plane_distance(ic.p0, ic.n, pos)
 (ic::Riemann{D})(pos::Space{D}) where {D} = _plane_distance(ic, pos) < 0 ? ic.uL : ic.uR
 
 function build_ic(::Val{:riemann}, conf::Dict, ctx::Dict)
