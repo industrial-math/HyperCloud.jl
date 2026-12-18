@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- Split BGK runs exchange fewer rows for fully diffuse walls and reject unsupported options before initializing the parts.
+  Needs HyperCloudCore >= 0.11.1.
 - HyperCloudCore's narrower default launch width for 2-D block runs with MUSCL order 1 or 2 and few velocity
   components saves memory (measured: the 256-component wave and lid cavity; larger states keep the former width).
   Median steps were as fast or faster in the measured wave and lid cavity. Set `:PDE_blocks_per_launch => 32`
