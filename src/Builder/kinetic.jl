@@ -5,7 +5,7 @@ export build_kinetic_system
 
 Constructs the kinetic equation and relaxation source term for kinetic simulations.
 Requires a `:velocities` key in the kinetic configuration dictionary. The velocities must let the
-kinetic Maxwellian reproduce the conserved state and macroscopic flux for each component. Extracts the relaxation parameter (`epsilon`), edge indices (`indices`), and `interior_factor` to build a `Kin2Macro` mapping, a `LinearAdvection` kinetic equation, and a `RelaxationSourceTerm`. Returns the tuple `(eq_kin, source_term)`.
+kinetic Maxwellian reproduce the conserved state and macroscopic flux for each component. Extracts the relaxation parameter (`epsilon`; `0` is the stiff limit, `Inf` no relaxation, a negative value, NaN or a positive value that underflows to zero in `T` raise an `ArgumentError`), edge indices (`indices`), and `interior_factor` to build a `Kin2Macro` mapping, a `LinearAdvection` kinetic equation, and a `RelaxationSourceTerm`. Returns the tuple `(eq_kin, source_term)`.
 """
 function build_kinetic_system(kin_conf::Dict, context::Dict)
     T = context[:T]::DataType
@@ -18,7 +18,7 @@ function build_kinetic_system(kin_conf::Dict, context::Dict)
     end
     
     relax_config = kin_conf[:velocities]::Tuple
-    relax_eps = T(kin_conf[:epsilon])
+    relax_eps = _relaxation_time(kin_conf[:epsilon], T)
     relax_indices = collect(Int, kin_conf[:indices])      # a Vector or a tuple, as for every other key
     eq_kin = LinearAdvection(relax_config, T)
     NK = get_M(eq_kin)
@@ -38,6 +38,20 @@ function build_kinetic_system(kin_conf::Dict, context::Dict)
         
     _check_kinetic_velocities(source_term, eq_kin, eq_macro)
     return eq_kin, source_term
+end
+
+# `:Kinetic_epsilon` in the precision of the run, checked after the conversion (so an underflow in `Float32` follows the
+# same rule as the value itself): `0` is the stiff limit and `Inf` the collisionless one (no relaxation), both valid; a
+# negative value (anti-relaxation) and NaN are refused, and so is a positive value that becomes `0` in `T`, which would
+# otherwise silently be the stiff limit.
+function _relaxation_time(value::Real, ::Type{T}) where {T}
+    eps = T(value)
+    (isnan(eps) || eps < 0 || (iszero(eps) && value < 0)) &&
+        throw(ArgumentError(":Kinetic_epsilon must be a relaxation time >= 0 (0: the stiff limit, Inf: no relaxation); got $value"))
+    (iszero(eps) && value > 0) &&
+        throw(ArgumentError(":Kinetic_epsilon = $value is positive but underflows to zero in $T, which would be the stiff " *
+                            "limit; pass 0 for the stiff limit or a value representable in $T"))
+    return iszero(eps) ? zero(T) : eps      # (-0.0 would give a reciprocal of -Inf)
 end
 
 # Check the coefficients of the moment identities on the host. The equilibrium is linear in

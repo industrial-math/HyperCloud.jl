@@ -116,12 +116,7 @@ function euler_1d_piston(; speed::Real = PISTON_SPEED, face::Real = PISTON_FACE)
 
     methods = Dict{Symbol, Dict{Symbol, Any}}(
         :exact_piston => Dict(),
-        :RK2MUSCL2_VK => Dict(
-            :Time_stepper => :RK2,
-            :Scheme_name => :MUSCL, :Scheme_order => 2, :Scheme_MLS_order => 0,
-            :Flux_name => :Rusanov, :Limiter_name => :VK, :Limiter_mode => :hard,
-            :MOOD_criterion => :none
-        ),
+        :RK2MUSCL2_VK => _rk2muscl2_vk(),
         :RK3MUSCL3_U2_EPD1 => Dict(
             :Time_stepper => :RK3,
             :Scheme_name => :MUSCL, :Scheme_order => 3, :Scheme_MLS_order => 0,

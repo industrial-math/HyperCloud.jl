@@ -17,6 +17,17 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
+- `:Kinetic_epsilon` is checked after its conversion to `:T`: a negative value (anti-relaxation), NaN, and a positive
+  value that underflows to zero in `:T` (e.g. `1e-50` in `Float32`, which became the stiff limit without notice) raise
+  an `ArgumentError` naming the key and the value. `0` (the stiff limit, also given as `-0.0`, which had a reciprocal
+  of `-Inf`) and `Inf` (no relaxation; the source is zero and the implicit solve returns its input) stay valid.
+  Default parameters and their hashes are unchanged.
+- The planar Burgers reference (`Riemann`/`SRiemann` data, t > 0) computes the signed distance to the plane like the
+  sharp `Riemann` initial condition (summed without `dot`, whose fused multiply-add rounds differently). Before, on an
+  oblique stationary shock (`uL = 1`, `uR = -1`, n = (0.6, 0.8) and (0.3, 0.5, 0.7)), where the reference equals the
+  initial condition for all t, 11–14 % of the sampled points on the plane and up to 3 ulps off it got the other state
+  (e.g. the left state at points the initial condition puts on the plane, i.e. on the right), in Float32 and Float64;
+  now none. Reference values change only at points within round-off of the interface (or of a fan edge).
 
 ### Documentation
 
