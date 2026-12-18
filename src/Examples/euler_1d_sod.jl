@@ -17,6 +17,15 @@ const SOD_RIGHT = State{3, Float64}(0.125, 0.0, 0.25)
 # Both Sod examples use a fixed left boundary and outflow at the right boundary.
 _sod_boundaries() = Dict{Int, AbstractBoundaryCondition}(1 => FixedDirichlet(), 2 => OutflowBC())
 
+# MUSCL2 with hard Venkatakrishnan limiting, the a priori limited method of both Euler examples (`euler_1d_sod`,
+# `euler_1d_piston`). A new dictionary per call, so editing one example's methods leaves the other's alone.
+_rk2muscl2_vk() = Dict{Symbol, Any}(
+    :Time_stepper => :RK2,
+    :Scheme_name => :MUSCL, :Scheme_order => 2, :Scheme_MLS_order => 0,
+    :Flux_name => :Rusanov, :Limiter_name => :VK, :Limiter_mode => :hard,
+    :MOOD_criterion => :none,
+)
+
 """
     euler_1d_sod() -> SimulationConfig
 
@@ -71,12 +80,7 @@ function euler_1d_sod()
         ),
         
         # A Priori Limiter
-        :RK2MUSCL2_VK => Dict(
-            :Time_stepper => :RK2, 
-            :Scheme_name => :MUSCL, :Scheme_order => 2, :Scheme_MLS_order => 0, 
-            :Flux_name => :Rusanov, :Limiter_name => :VK, :Limiter_mode => :hard,
-            :MOOD_criterion => :none
-        ),
+        :RK2MUSCL2_VK => _rk2muscl2_vk(),
         
         # U2 MOOD Variations (with various EPD Halo Strategies)
         :RK2MUSCL2_U2_EPD1 => Dict(

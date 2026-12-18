@@ -100,6 +100,16 @@ end
     end
 end
 
+@testset "The Euler examples get their own RK2MUSCL2_VK dictionaries" begin
+    sod, piston, sod2 = euler_1d_sod(), euler_1d_piston(), euler_1d_sod()
+    @test sod.methods[:RK2MUSCL2_VK] == piston.methods[:RK2MUSCL2_VK] == sod2.methods[:RK2MUSCL2_VK]
+    sod.methods[:RK2MUSCL2_VK][:Limiter_mode] = :soft
+    piston.methods[:RK2MUSCL2_VK][:Scheme_order] = 3
+    @test sod2.methods[:RK2MUSCL2_VK][:Limiter_mode] == :hard && sod2.methods[:RK2MUSCL2_VK][:Scheme_order] == 2
+    @test piston.methods[:RK2MUSCL2_VK][:Limiter_mode] == :hard && sod.methods[:RK2MUSCL2_VK][:Scheme_order] == 2
+    @test euler_1d_piston().methods[:RK2MUSCL2_VK] == euler_1d_sod().methods[:RK2MUSCL2_VK] == sod2.methods[:RK2MUSCL2_VK]
+end
+
 @testset "Gas-temperature diffuse walls can transfer heat" begin
     nodes, weights = velocity_grid(:uniform, 40, 8.0)
     eq = BGKEquation(Val(1), nodes, weights, 5 / 3, ConstantRelaxationTime(1.0))
