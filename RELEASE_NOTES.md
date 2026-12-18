@@ -7,8 +7,9 @@ release may break.
 
 ## Unreleased
 
-- Split BGK runs exchange fewer rows for fully diffuse walls and reject unsupported options before initializing the parts.
-  Moving pieces and free bodies on split BGK states need HyperCloudCore >= 0.11.2.
+- Split BGK runs exchange compact per-ghost sums for fully diffuse walls at prescribed temperatures with
+  bits-type precisions. Gas-temperature walls keep the row exchange to preserve cold-fit decisions.
+  Split runs also support moving pieces and free bodies. Needs HyperCloudCore >= 0.11.2.
 - HyperCloudCore's narrower default launch width for 2-D block runs with MUSCL order 1 or 2 and few velocity
   components saves memory (measured: the 256-component wave and lid cavity; larger states keep the former width).
   Median steps were as fast or faster in the measured wave and lid cavity. Set `:PDE_blocks_per_launch => 32`

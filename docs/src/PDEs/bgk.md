@@ -206,7 +206,9 @@ From a configuration, `:PDE_block_width => W` runs the block form (see [`run_bgk
 mixture, [`MixtureBlocks`](@ref) with [`MixtureBlockRelaxation`](@ref): `W` must divide every species' state
 length). MUSCL streams its divergence unless `:Scheme_streamed => false`, see [Configuration](../configuration.md).
 The snapshots hold the macroscopic moments. `:PDE_devices` splits the blocks over the GPUs of one node, each
-holding the whole cloud and a range of blocks. The devices exchange block moments and ghost rows per stage.
+holding the whole cloud and a range of blocks. The devices exchange block moments per stage and exchange ghost
+rows for walls with a specular component and for gas-temperature walls. Fully diffuse walls at prescribed
+temperatures can exchange compact per-ghost sums. See [Fully diffuse walls on split BGK states](@ref).
 See HyperCloudCore's `BlockDevices`.
 A split run supports moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later.
 It excludes adaptivity, a memory limit, conservative walls and active MOOD diagnostics.

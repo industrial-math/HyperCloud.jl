@@ -19,10 +19,9 @@ to balance emission, and the temperature for a `:gas` wall, come from the interi
 point. In the block wall's reduction pass, only the specular share can need mirror rows. A fully diffuse reduction
 uses the wall-point rows and accepts `Y = nothing` for the mirror rows.
 
-On a state split over devices, each part gathers the cross-block rows for its share of the ghosts of a
-fully diffuse wall. After the parts exchange the reduced wall parameters, the apply pass uses each part's
-own mirrored blocks. Specular walls and walls with partial accommodation still gather all ghost rows of
-the wall on each part.
+On a state split over devices, fully diffuse walls exchange [sums or wall-point rows](@ref "Fully diffuse walls on split BGK states").
+After the parts exchange the reduced wall parameters, the apply pass uses each part's own mirrored blocks.
+Specular walls and walls with partial accommodation gather all ghost rows of the wall on each part.
 
 **Conservative walls.** `diffuse_wall(θ_w; conservative = true)` makes every pair of an interior particle with a ghost of the wall a wall face of its own (HyperCloudCore's page "Wall Faces"): the ghost's side of the pair is the wall's Maxwellian with the density that returns what the particle sends through *this* pair (HyperCloudCore computes it from the run's numerical flux, the exact upwind flux of every velocity; HyperCloud supplies the Maxwellian, `wall_emission`, the number density of every species, `wall_mass`, and for a mixture the scaling species by species), and the pair defects of the interior pairs next to the wall are handed back through the wall's emission. A closed vessel then keeps its content. With the ghost states alone it does not: a ghost carries one state, the mirror image across its face with an emission balanced along that face's normal, while the flux through a pair has the pair's own direction and weight, and next to a corner a ghost is also the neighbour of particles on the other face's side, where its state means nothing (on the orifice of the mixture model 86 % of the scheme's mass rate went through the 4 % of the ghost pairs whose connecting line crosses another face than the ghost's). Use the option with `:Grid_volumes => :mls`: the content it conserves is that of the cloud's volumes, and the default Shepard volumes are no quadrature at a wall.
 
@@ -94,6 +93,18 @@ With these walls the gas of the closed cavity gains mass (1 % by `t = 2` and 3.7
 Give the shape as a string, as for a `Moving` piece: the body's parameters are then part of the parameter hash. The run stores the body's state at every snapshot as statistics ([`HyperCloud.BODY_STATISTICS`](@ref): `:body_x`, `:body_y`, `:body_angle`, `:body_vx`, …, `:body_force`, `:body_torque`, `:body_contact`; a second body's as `:body2_x`, …) and the trajectory of every time step in the metadata (`sim.metadata[:bodies]`: `:time`, `:center`, `:angle`, `:velocity`, `:angular_velocity`, `:force`, `:torque`, `:contact_force` per step, with the body's `:mass`, `:inertia` and `:center_of_mass`). A checkpoint holds the trajectory, so a resumed run continues it.
 
 The body is advanced once per step with the load of the step's start (the semi-implicit Euler method, as the first-order scheme of Tiwari, Klar and Russo); `clearance` and the contact model `PointRepulsion(C_r, l_r; range)` keep it off the other walls, which the gas of an Eulerian cloud does not. Moving pieces and free bodies also work with split BGK states (`:PDE_devices`) with HyperCloudCore 0.11.2 or later. Each part sweeps the same cloud, and the body loads are summed over the parts.
+
+## Fully diffuse walls on split BGK states
+
+With HyperCloudCore 0.11.2 or later, a fully diffuse wall at a prescribed temperature exchanges one sum
+per ghost on a BGK state split over two or more devices with a bits-type precision. Each device contributes
+the incident mass flux of its blocks for each species. The wall uses the total flux to set the density of the
+emitted Maxwellian. Changing the partition can change the flux sum at round-off scale.
+
+For `:gas` walls and non-bits precisions, each device gathers the wall-point rows for its share of the
+ghosts. This preserves the order of the gas-moment reduction. At low gas temperatures, even a small change
+in those moments can change whether the Maxwellian fit is accepted or the mirrored distribution is used.
+Conservative walls require a whole state.
 
 ## Measurements
 

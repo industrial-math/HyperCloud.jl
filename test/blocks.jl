@@ -1,6 +1,8 @@
 # Group `sims-bgk`: the BGK model on HyperCloudCore's block pipeline (BGKBlocks + BGKBlockRelaxation) against the
 # SVector pipeline (BGKEquation + BGKRelaxation) with the same scheme and tableau, through the Core API.
 
+include("wall_partials.jl")
+
 "Periodic 1-D grid on [0, 1) with `M` components per particle."
 function bgk_block_grid(N, M; range = 2.5, periodic = true)
     dx   = 1.0 / N
@@ -377,12 +379,14 @@ end
                         @test maximum(norm(ud - uw, Inf) for (sd, sw) in zip(split.u, whole.u)
                                                          for (ud, uw) in zip(sd, sw)) <= 256 * eps(Float64)
                     end
-                    # Core passes nothing to wall apply on the path that gathers only each part's share.
+                    # The wall exchanges sums and applies from local blocks.
                     @test !isempty(devs.ghosts)
                     for part in devs.parts, (tag, (ghosts, _)) in devs.ghosts
                         @test !isempty(ghosts)
                         @test isempty(parent(part.rows[tag][1]))
                         @test isempty(parent(part.rows[tag][4]))
+                        @test !haskey(part.rows, (:share, tag))
+                        @test !isempty(parent(part.rows[(:sums, SVector{4, Float64})]))
                     end
                 end
             else

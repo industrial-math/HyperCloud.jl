@@ -239,8 +239,7 @@ end
     return α, ρw, ok, spec
 end
 
-# A fully diffuse apply uses its own mirrored block. On a split state, each part gathers the rows
-# needed to reduce its share of the ghosts and receives nothing for Y during apply.
+# A fully diffuse apply uses its own mirrored block and receives nothing for Y on a split state.
 HyperCloudCore.wall_apply_reads_blocks(::_FullDiffuse, eq) = false
 
 HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} = _diffuse_params_type(wd, 1, D + 2, T)
@@ -304,4 +303,85 @@ end
         @inbounds _diffuse_block(mb.mix.species[i], U, (bl - 1) * W, prm.alpha[i], prm.rho_w[i], T(wd.accommodation),
                                  _species_spec(prm, i), _specular_blocks(wd, Y), N, g, boff, w, wall.normal)
     end
+end
+
+# Keep the row reduction order for gas-temperature walls. Regrouping the
+# wall-point moments can move a cold fit across the Newton acceptance boundary
+# and switch the ghost between Maxwellian emission and mirroring.
+# Core's sum exchange also requires a bits type.
+HyperCloudCore.wall_partial_type(wd::_FullDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} =
+    !_gas_wall(wd) && isbitstype(T) ? SVector{D + 3, T} : nothing
+HyperCloudCore.wall_partial_type(wd::_FullDiffuse, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} =
+    !_gas_wall(wd) && isbitstype(T) ? SVector{L * (D + 3), T} : nothing
+
+# The incident part of the flux balance (`_flux_balance`) of the components of one block (`off` components before it)
+@inline function _block_incident_flux(eq::BGKEquation{D, M, T, NV1, NV}, Uw::State{W, T}, off::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, W}
+    return _unrolled_fold(zero(T), Val(W)) do acc, j
+        @inline
+        k = off + j
+        if k <= NV
+            v, wk = velocity_node(eq, k)
+            c = sum((v - w) .* n)
+            c > zero(T) ? acc + wk * c * (@inbounds Uw[j]) : acc
+        else
+            acc
+        end
+    end
+end
+# Use the same order as `_flux_balance` for the unit-density wall Maxwellian.
+@inline function _emitted_flux(eq::BGKEquation{D, M, T, NV1, NV}, α::SVector{P, T}, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, P}
+    θh = -one(T) / α[P]
+    ch = T(0.5) * eq.K
+    lognorm = ch * log(T(2π) * θh)
+    Φout = zero(T)
+    @inbounds for k in 1:NV
+        v, wk = velocity_node(eq, k)
+        c = sum((v - w) .* n)
+        c > zero(T) || (Φout += wk * c * _equilibrium_value(eq, α, k, θh, ch, lognorm))
+    end
+    return Φout
+end
+@inline function _species_wall_partial(wd::_FullDiffuse, sp::BGKEquation{D, M, T}, Uw::State{W, T}, off::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, W}
+    Φ = _block_incident_flux(sp, Uw, off, w, n)
+    m = _gas_wall(wd) ? _species_block_moments(sp, Uw, off) : zero(SVector{D + 2, T})
+    return SVector{D + 3, T}(Φ, m...)
+end
+@inline function HyperCloudCore.block_wall_partial(wd::_FullDiffuse, bk::BGKBlocks{D, W, T}, ::State{W, T}, b::Int, wall, Uw::State{W, T}) where {D, W, T}
+    return _species_wall_partial(wd, bk.eq, Uw, (b - 1) * W, wall.velocity + _slip_velocity(wd, Val(D), T), wall.normal)
+end
+@inline function HyperCloudCore.block_wall_partial(wd::_FullDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, ::State{W, T}, b::Int, wall, Uw::State{W, T}) where {D, W, T, NB, L}
+    s, bl = species_of_block(mb, b)
+    w = wall.velocity + _slip_velocity(wd, Val(D), T)
+    m = _select(@inline(sp -> _species_wall_partial(wd, sp, Uw, (bl - 1) * W, w, wall.normal)), mb.mix.species, s)
+    # The global block belongs to one species. Its moment and flux slots are the only nonzero ones.
+    return SVector{L * (D + 3), T}(ntuple(Val(L * (D + 3))) do i
+        @inline
+        species, slot = divrem(i - 1, D + 3)
+        ifelse(species + 1 == s, (@inbounds m[slot + 1]), zero(T))
+    end)
+end
+@inline _partial_moments(v::SVector{Q, T}, s::Int, ::Val{D}) where {Q, T, D} =
+    SVector{D + 2, T}(ntuple(@inline(i -> (@inbounds v[(s - 1) * (D + 3) + 1 + i])), Val(D + 2)))
+@inline function _species_wall_final(sp::BGKEquation{D, M, T}, θw::T, Φin::T, w::Space{D, T}, n::Space{D, T}) where {D, M, T}
+    α, ok = _wall_parameters(sp, w, θw)
+    ρw = ok ? _returning((Φin, _emitted_flux(sp, α, w, n)), zero(T)) : zero(T)
+    return α, ρw, ok
+end
+@inline function HyperCloudCore.block_wall_finalize(wd::_FullDiffuse, bk::BGKBlocks{D, W, T}, v::SVector, wall) where {D, W, T}
+    w  = wall.velocity + _slip_velocity(wd, Val(D), T)
+    θw = _gas_wall(wd) ? _gas_theta(bk.eq, _partial_moments(v, 1, Val(D))) : T(wd.temperature)
+    α, ρw, ok = _species_wall_final(bk.eq, θw, (@inbounds v[1]), w, wall.normal)
+    return DiffuseBlockParams(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), nothing)
+end
+@inline function HyperCloudCore.block_wall_finalize(wd::_FullDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, v::SVector, wall) where {D, W, T, NB, L}
+    mix = mb.mix
+    w   = wall.velocity + _slip_velocity(wd, Val(D), T)
+    Tw  = _gas_wall(wd) ? _mixture_temperature(mix, ntuple(@inline(s -> _partial_moments(v, s, Val(D))), Val(L))) : T(wd.temperature)
+    res = ntuple(Val(L)) do s
+        @inline
+        θw = mix.kB * Tw / (@inbounds mix.masses[s])
+        Φin = @inbounds v[(s - 1) * (D + 3) + 1]
+        _select(@inline(sp -> _species_wall_final(sp, θw, Φin, w, wall.normal)), mix.species, s)
+    end
+    return DiffuseBlockParams(SVector{L}(map(first, res)), SVector{L}(map(@inline(r -> r[2]), res)), SVector{L, Bool}(map(last, res)), nothing)
 end
