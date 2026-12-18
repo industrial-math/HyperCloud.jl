@@ -15,6 +15,8 @@ release may break.
   Median steps were as fast or faster in the measured wave and lid cavity. Set `:PDE_blocks_per_launch => 32`
   for the previous width with eight components per block when using a Core release with this rule.
 - Diagnostics for missing or unknown equation and initial-condition names point to `:PDE_name` and `:IC_name`.
+- **Stricter input:** `:Kinetic_epsilon` must be `>= 0` in the run's precision; a negative value, NaN or a positive
+  value that is zero in `:T` raises an error. `0` (stiff limit) and `Inf` (no relaxation) remain valid.
 - The kinetic time-step page reports measured Taylor-fit steps 0.40 % and 0.83 % larger than cached-weight
   steps on periodic 24² and 48² BGK clouds at R = 2.5 Δx. Other cloud sizes and radii give different results.
 

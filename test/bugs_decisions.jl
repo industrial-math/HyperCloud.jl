@@ -47,6 +47,36 @@ end
     @test st.km(SVector(0.625, 0.375)) == SVector(1.0)
 end
 
+@testset "Kinetic relaxation times are checked in the precision of the run" begin
+    pg, _ = test_grid((0.0,), (1.0,), (10,))
+    for T in (Float32, Float64)
+        ctx = Dict{Symbol, Any}(:T => T, :D => 1, :M => 1, :Equation => BurgersEquation{1, T}())
+        build(e) = build_kinetic_system(Dict{Symbol, Any}(:indices => (1, 3), :epsilon => e, :velocities => ((2.0, -2.0),)), ctx)[2]
+        for e in (-1.0, -1e-50, -Inf, NaN, NaN32)
+            @test_throws ArgumentError(":Kinetic_epsilon must be a relaxation time >= 0 (0: the stiff limit, Inf: no relaxation); got $e") build(e)
+        end
+        # a positive value that is zero in `T` would silently be the stiff limit
+        tiny = T == Float32 ? 1e-50 : big"1e-400"
+        @test_throws ArgumentError(":Kinetic_epsilon = $tiny is positive but underflows to zero in $T, which would be the stiff " *
+                                   "limit; pass 0 for the stiff limit or a value representable in $T") build(tiny)
+        @test build(1e-6).epsilon === T(1e-6) && build(nextfloat(zero(T))).epsilon === nextfloat(zero(T))
+        f = SVector{2, T}(0.7, 0.1)
+        M = SVector{2, T}(0.48, 0.32)          # the Maxwellian of u = 0.8 with these speeds
+        # 0 (also -0.0) is the stiff limit: the implicit solve returns the Maxwellian
+        for e in (0, 0.0, -0.0)
+            st = build(e)
+            @test st.epsilon === zero(T) && st.inv_epsilon === T(Inf)
+            @test implicit_solve(st, f, 0.01, 1, pg, 0.0) ≈ M rtol = 4eps(T)
+        end
+        # Inf is the collisionless limit: no relaxation, and no NaN from the reciprocal 0
+        st = build(Inf)
+        @test st.epsilon === T(Inf) && iszero(st.inv_epsilon)
+        @test iszero(evaluate_source(st, f, 1, pg, 0.0))
+        @test implicit_solve(st, f, 0.01, 1, pg, 0.0) === f
+        @test implicit_solve(st, f, 1e30, 1, pg, 0.0) === f
+    end
+end
+
 @testset "Gas-temperature diffuse walls can transfer heat" begin
     nodes, weights = velocity_grid(:uniform, 40, 8.0)
     eq = BGKEquation(Val(1), nodes, weights, 5 / 3, ConstantRelaxationTime(1.0))

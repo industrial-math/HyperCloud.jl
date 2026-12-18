@@ -17,6 +17,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
+- `:Kinetic_epsilon` is checked after its conversion to `:T`: a negative value (anti-relaxation), NaN, and a positive
+  value that underflows to zero in `:T` (e.g. `1e-50` in `Float32`, which became the stiff limit without notice) raise
+  an `ArgumentError` naming the key and the value. `0` (the stiff limit, also given as `-0.0`, which had a reciprocal
+  of `-Inf`) and `Inf` (no relaxation; the source is zero and the implicit solve returns its input) stay valid.
+  Default parameters and their hashes are unchanged.
 
 ### Documentation
 

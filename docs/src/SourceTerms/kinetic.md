@@ -81,6 +81,13 @@ Y_k = \frac{Y^*_k + \frac{a_{ii}\Delta t}{\epsilon}\,\mathcal{M}_k(u(Y^*))}{1 + 
 
 This holds for any ``\epsilon > 0``, including the stiff limit.
 
+`:Kinetic_epsilon` is checked after the conversion to the run's precision `:T`. ``\epsilon = 0`` is allowed
+and is the stiff limit: the implicit solve returns ``\mathcal{M}(u(Y^*))`` (an explicit tableau, which
+evaluates ``(\mathcal{M}_k - f_k)/\epsilon``, can't use it). ``\epsilon = \infty`` is the collisionless
+limit: ``1/\epsilon = 0``, the source is zero and the solve returns ``Y^*``. A negative value
+(anti-relaxation), NaN, and a positive value that underflows to zero in `:T` (e.g. `1e-50` in `Float32`),
+which would otherwise silently become the stiff limit, raise an `ArgumentError`.
+
 ## Initialization
 
 [`set_initial_conditions!`](@ref) has a kinetic method. It takes the macroscopic initial
