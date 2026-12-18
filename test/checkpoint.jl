@@ -75,6 +75,19 @@ stat(sim, name) = sim.stats[name][1]
             pd = merge(p, Dict{Symbol, Any}(:PDE_devices => 2))
             straight, resumed, _ = killed_and_resumed(pd, dir; kills = (15,))
             @test same_result(straight, resumed)
+            # with a moving piece (a piston driven into the gas: the swept cloud, the pieces' times) and with a free body (its
+            # record) on a split state
+            for piece in ("Moving(Tagged(HalfSpace((T(1),), (T(1),)), 2), translating((-0.5,)))",
+                          "free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,))")
+                pm = merge(bgk_wall_base(; Ns = 60, tmax = 0.1), Dict{Symbol, Any}(:PDE_block_width => 8, :PDE_devices => 2, :snapshots => 3,
+                           :Grid_domain => :shape, :Grid_shape => "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), $piece)",
+                           :Grid_mins => (0.0,), :Grid_maxs => (1.5,), :Grid_bc => BCD(1 => diffuse_wall(1.0), 2 => diffuse_wall(1.0))))
+                straight, resumed, attempts = killed_and_resumed(pm, dir; kills = (15,))
+                @test all(isnothing, attempts)
+                @test same_result(straight, resumed) && resumed.metadata[:restarts] == 1
+                occursin("free_body", piece) ? (@test straight.metadata[:bodies] == resumed.metadata[:bodies]) :
+                                               (@test length(straight.x[end]) < length(straight.x[1]))
+            end
         end
 
         @testset "The file: complete, of this run, set aside when unreadable" begin
