@@ -300,13 +300,12 @@ end
     @testset "Split BGK options are checked before initializing any part" begin
         moving_piece = "Moving(Tagged(HalfSpace((T(1),), (T(1),)), 2), translating((-T(0.5),)))"
         free_piece = "free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,))"
-        moving_error = ArgumentError("BlockDevices: moving boundary pieces are not supported on a split state")
         cases = (
             :adaptivity => ErrorException("the particle adaptivity is not available on a state split over devices"),
             :conservative => ErrorException("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet"),
             :memory => ErrorException("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))"),
-            :moving => moving_error,
-            :free => moving_error,   # A free body is also a moving piece and receives the same first error.
+            :moving => nothing,
+            :free => nothing,
             :recording => ArgumentError("BlockDevices: the MOOD diagnostics are not available on a split state (build the steppers without `diagnostics`)"),
             :mood_off => nothing,
         )
@@ -367,7 +366,12 @@ end
                     @test whole !== nothing
                     if whole !== nothing
                         @test split.t[end] == p[:tmax]
-                        @test split.x == whole.x
+                        if option in (:moving, :free)
+                            @test length.(split.x) == length.(whole.x)
+                            @test all(isapprox.(split.x, whole.x; atol = 2e-14, rtol = 0))
+                        else
+                            @test split.x == whole.x
+                        end
                         @test split.t ≈ whole.t atol = 2e-14 rtol = 0
                         # The split groups the collision and snapshot sums by part.
                         @test maximum(norm(ud - uw, Inf) for (sd, sw) in zip(split.u, whole.u)

@@ -9,10 +9,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 - Split BGK runs with fully diffuse walls gather cross-block rows only for each part's share of the ghosts.
   Wall application uses each part's own mirrored blocks. Requires HyperCloudCore 0.11.1 or later.
 
+- Split BGK runs support moving boundary pieces and free bodies. Requires HyperCloudCore 0.11.2 or later.
+
 ### Fixed
 
-- Split BGK runs reject moving boundary pieces, free bodies and active MOOD diagnostics before building device parts
-  or fitting their initial conditions.
+- Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
 
 ### Documentation

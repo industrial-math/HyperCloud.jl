@@ -208,16 +208,15 @@ length). MUSCL streams its divergence unless `:Scheme_streamed => false`, see [C
 The snapshots hold the macroscopic moments. `:PDE_devices` splits the blocks over the GPUs of one node, each
 holding the whole cloud and a range of blocks. The devices exchange block moments and ghost rows per stage.
 See HyperCloudCore's `BlockDevices`.
-A split run excludes adaptivity, a memory limit, conservative walls, moving boundary pieces including free bodies,
-and MOOD diagnostics.
+A split run supports moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later.
+It excludes adaptivity, a memory limit, conservative walls and active MOOD diagnostics.
 
 The block form refuses `:save_relax`. Its admissibility check uses the summed moments. The entropy criteria,
 `:MOOD_shock_only` and `:MOOD_components` require the standard form. With a Lagrangian mover the moving grid runs in
 the ALE frame using the mean velocity of the summed moments. Kinetic walls act in two passes
 (the zero-flux density of a diffuse wall from all velocities; the specular reflection as the exact node flip where
-it applies and as the reflection off the node grid otherwise, as on the single state). Moving boundary pieces (a
-piston) and particle adaptivity work on every block without `:PDE_devices`. Storage follows the backend, including the
-collision parameters. `set_memory_limit!` reserves the block stepper and block state, whose state arrays use
+it applies and as the reflection off the node grid otherwise, as on the single state). Particle adaptivity works
+on every block of a whole state. Storage follows the backend, including the collision parameters. `set_memory_limit!` reserves the block stepper and block state, whose state arrays use
 `nb` elements per particle. A static grid without adaptivity uses exact buffer sizes from the first CFL calculation.
 Initialization copies whole blocks from a host buffer of up to 256 MiB or the size of one block when it exceeds that
 target. The block forms give their moments per block (`block_moments(bk, U, b)`, the contribution
