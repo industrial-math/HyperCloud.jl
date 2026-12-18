@@ -305,13 +305,14 @@ end
     end
 end
 
-# Each species contributes its incoming mass flux and, for a gas-temperature wall,
-# the moments of the interior fit at the wall point.
-# Core's sum exchange requires a bits type. Other precisions use the row exchange.
-HyperCloudCore.wall_partial_type(::_FullDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} =
-    isbitstype(T) ? SVector{D + 3, T} : nothing
-HyperCloudCore.wall_partial_type(::_FullDiffuse, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} =
-    isbitstype(T) ? SVector{L * (D + 3), T} : nothing
+# Keep the row reduction order for gas-temperature walls. Regrouping the
+# wall-point moments can move a cold fit across the Newton acceptance boundary
+# and switch the ghost between Maxwellian emission and mirroring.
+# Core's sum exchange also requires a bits type.
+HyperCloudCore.wall_partial_type(wd::_FullDiffuse, ::BGKBlocks{D, W, T}) where {D, W, T} =
+    !_gas_wall(wd) && isbitstype(T) ? SVector{D + 3, T} : nothing
+HyperCloudCore.wall_partial_type(wd::_FullDiffuse, ::MixtureBlocks{D, W, T, NB, L}) where {D, W, T, NB, L} =
+    !_gas_wall(wd) && isbitstype(T) ? SVector{L * (D + 3), T} : nothing
 
 # The incident part of the flux balance (`_flux_balance`) of the components of one block (`off` components before it)
 @inline function _block_incident_flux(eq::BGKEquation{D, M, T, NV1, NV}, Uw::State{W, T}, off::Int, w::Space{D, T}, n::Space{D, T}) where {D, M, T, NV1, NV, W}

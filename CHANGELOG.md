@@ -6,8 +6,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Changed
 
-- Fully diffuse walls on split BGK states exchange an incident flux and optional gas moments per ghost and
-  species, avoiding the cross-device exchange of mirrored velocity blocks. Requires HyperCloudCore 0.11.2 or later.
+- Fully diffuse walls at a prescribed temperature on split BGK states exchange sums of the incident mass
+  flux per ghost and species for bits-type precisions. Gas-temperature walls keep the row exchange because
+  regrouping gas moments can switch a cold fit between Maxwellian emission and mirroring.
+  Requires HyperCloudCore 0.11.2 or later.
 
 - Split BGK runs support moving boundary pieces and free bodies. Requires HyperCloudCore 0.11.2 or later.
 

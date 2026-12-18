@@ -67,8 +67,48 @@ end
                 fw = fd .* (1 .+ T(0.03) .* cos.(T.(eachindex(distribution))))
                 Yw = wall_test_blocks(blocks, fw, width, T)
                 op = HyperCloudCore.kernel_tables(Array, DiffuseWall(temperature; velocity))
-                check_wall_partials(blocks, Y, Yw, wall, op, 64 * eps(T))
+                if temperature === :gas
+                    @test !HyperCloudCore.wall_apply_reads_blocks(op, blocks)
+                    @test HyperCloudCore.wall_partial_type(op, blocks) === nothing
+                else
+                    check_wall_partials(blocks, Y, Yw, wall, op, 64 * eps(T))
+                end
             end
         end
+    end
+end
+
+@testset "Cold gas-temperature wall on split blocks" begin
+    for T in (Float32, Float64)
+        nodes, weights = velocity_grid(:uniform, 32, T(6), T)
+        eq = BGKEquation(Val(1), nodes, weights, T(3), ConstantRelaxationTime(T(1e-2)))
+        bk = HyperCloudCore.kernel_tables(Array, BGKBlocks(eq, Val(8)))
+        wall = WallPoint(SVector{1, T}(0), SVector{1, T}(1), T(0.02), SVector{1, T}(0))
+        op = HyperCloudCore.kernel_tables(Array, DiffuseWall(:gas))
+        # Two equal parts regrouping the moments can change the fit decision for
+        # this distribution. Feed the exact fitted rows to avoid interpolation
+        # round-off moving the test away from the acceptance boundary.
+        offset = T === Float32 ? 1.1231044f-5 : 1.1234698540647516e-5
+        f = exp.(-(nodes .- T(0.04)).^2 ./ T(0.035)) .+ offset
+        Y = wall_test_blocks(bk, f, Val(8), T)
+        nb = length(Y)
+        reduce_rows(rows) = HyperCloudCore.block_wall_reduce(op, bk, rows, 1, nb, 1, wall, rows)
+        ref = reduce_rows(Y)
+
+        parts = (Y[1:2], Y[3:4])
+        S = HyperCloudCore.wall_partial_type(op, bk)
+        split = if S === nothing
+            reduce_rows(vcat(parts...))
+        else
+            a, b = ntuple(2) do i
+                rows = parts[i]
+                HyperCloudCore._sum_wall_partial(op, bk, rows, rows, 1, 2, 2(i - 1), 1, wall)
+            end
+            HyperCloudCore.block_wall_finalize(op, bk, a + b, wall)
+        end
+        ghosts(prm) = [HyperCloudCore.block_wall_apply(op, bk, Y[b], b, prm, wall, nothing, 1, nb, 1) for b in 1:nb]
+        @test split.ok == ref.ok
+        @test ghosts(split) == ghosts(ref)
+        @test S === nothing
     end
 end
