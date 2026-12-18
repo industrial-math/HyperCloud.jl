@@ -6,8 +6,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Changed
 
-- Split BGK runs with fully diffuse walls gather cross-block rows only for each part's share of the ghosts.
-  Wall application uses each part's own mirrored blocks. Requires HyperCloudCore 0.11.1 or later.
+- Fully diffuse walls on split BGK states exchange an incident flux and optional gas moments per ghost and
+  species, avoiding the cross-device exchange of mirrored velocity blocks. Requires HyperCloudCore 0.11.2 or later.
 
 - Split BGK runs support moving boundary pieces and free bodies. Requires HyperCloudCore 0.11.2 or later.
 

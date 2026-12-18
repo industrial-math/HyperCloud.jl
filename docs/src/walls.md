@@ -95,6 +95,17 @@ Give the shape as a string, as for a `Moving` piece: the body's parameters are t
 
 The body is advanced once per step with the load of the step's start (the semi-implicit Euler method, as the first-order scheme of Tiwari, Klar and Russo); `clearance` and the contact model `PointRepulsion(C_r, l_r; range)` keep it off the other walls, which the gas of an Eulerian cloud does not. Moving pieces and free bodies also work with split BGK states (`:PDE_devices`) with HyperCloudCore 0.11.2 or later. Each part sweeps the same cloud, and the body loads are summed over the parts.
 
+## Fully diffuse walls on split BGK states
+
+With HyperCloudCore 0.11.2 or later, a fully diffuse wall exchanges one sum per ghost when a BGK state is
+split over two or more devices. Each device contributes the incident mass flux of its blocks and, for a
+`:gas` wall, the moments of the gas at the wall. The sum has `D + 3` scalars per species. The wall computes
+the emitted Maxwellian from the sum and applies it to each device's own blocks.
+
+Changing the partition regroups floating-point additions. The difference is usually at round-off scale,
+but can grow when the wall fit or gas temperature is sensitive to small changes in the summed moments.
+Walls with a specular component still exchange ghost rows. Conservative walls require a whole state.
+
 ## Measurements
 
 The shock reflection and the piston of the Euler slip wall, the equilibrium and hot-wall tests of the kinetic walls, the
