@@ -366,8 +366,12 @@ end
                     @test whole !== nothing
                     if whole !== nothing
                         @test split.t[end] == p[:tmax]
-                        @test length.(split.x) == length.(whole.x)
-                        @test all(isapprox.(split.x, whole.x; atol = 2e-14, rtol = 0))
+                        if option in (:moving, :free)
+                            @test length.(split.x) == length.(whole.x)
+                            @test all(isapprox.(split.x, whole.x; atol = 2e-14, rtol = 0))
+                        else
+                            @test split.x == whole.x
+                        end
                         @test split.t ≈ whole.t atol = 2e-14 rtol = 0
                         # The split groups the collision and snapshot sums by part.
                         @test maximum(norm(ud - uw, Inf) for (sd, sw) in zip(split.u, whole.u)
