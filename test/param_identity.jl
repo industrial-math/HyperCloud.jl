@@ -105,6 +105,29 @@
                               HCC.TriangleSurface{Float32}(tet_v, tet_f))
                     @test hash_of(other) != hash_of(tet())
                 end
+                # CAD values by value: equal values hash equal, a changed value changes the hash; CAD normals are stored
+                # as unit vectors, so a normal given with another length is the same input
+                tn = [(-1.0, -1.0, -1.0), (1.0, -1.0, -1.0), (-1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)]
+                tk = [0id3, 0id3, 0id3, 0id3]
+                @test hash_of(tet(normals = tn)) == hash_of(tet(normals = copy(tn)))
+                @test hash_of(tet(normals = tn)) == hash_of(tet(normals = [2.0 .* n for n in tn]))
+                @test hash_of(tet(normals = tn)) == hash_of(tet(normals = [3.0 .* n for n in tn]))
+                @test hash_of(tet(normals = tn)) != hash_of(tet(normals = [tn[1:3]; [(-1.0, -1.0, 1.1)]]))
+                @test hash_of(tet(curvatures = tk)) == hash_of(tet(curvatures = [zeros(3, 3) for _ in 1:4]))
+                @test hash_of(tet(curvatures = tk)) != hash_of(tet(curvatures = [tk[1:3]; [0.5id3]]))
+                @test hash_of(tet(curvatures = tk)) != hash_of(tet(curvatures = [tk[1:3]; [[0.0 0.1 0.0; 0.1 0.0 0.0; 0.0 0.0 0.0]]]))
+                @test hash_of(tet(normals = tn, curvatures = tk)) == hash_of(tet(normals = [2.0 .* n for n in tn], curvatures = copy(tk)))
+                @test hash_of(tet(normals = tn, curvatures = tk)) != hash_of(tet(normals = tn, curvatures = [tk[1:3]; [0.5id3]]))
+                @test hash_of(square(normals = n2)) == hash_of(square(normals = [2.0 .* n for n in n2]))
+
+                # A mesh inside other shapes: an extruded polyline, tagged, rotated, translated and combined
+                nested(m) = HCC.Translated(HCC.Rotated(HCC.Tagged(HCC.Extruded(m, 3, 0.0, 1.0), 7), (0.0, 0.0, 1.0), 0.5),
+                                           (1.0, 0.0, 0.0)) ∪ HCC.Ball((5.0, 0.0, 0.0), 1.0)
+                @test hash_of(nested(square())) == hash_of(nested(square(v = [0.0 1.0 1.0 0.0; 0.0 0.0 1.0 1.0])))
+                for other in (nested(square(v = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.5)])), nested(square(tags = [1, 2, 1, 1])))
+                    @test hash_of(other) != hash_of(nested(square()))
+                end
+
                 # the digest is the same on every thread (a pure function of the stored input)
                 @test all(==(pid(tet()).sha256), fetch.([Threads.@spawn(pid(tet()).sha256) for _ in 1:4]))
 
