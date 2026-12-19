@@ -68,9 +68,18 @@ keep their hashes: `:conservative` is ignored, any other value raises an `Argume
     (a boundary condition, a shape, a pre-built `GeometricDomain`) by what its `param_identity` declares, and
     refuses objects of types that declare nothing, and functions. HyperCloud declares it for the boundary
     conditions (`FixedDirichlet`, `OutflowBC`, `ExtrapolationBC`, `MirrorBC` with `SlipWall`/`DiffuseWall`), the
-    shapes (boxes, balls, half spaces, their combinations, `Translated`, `Rotated`, `Tagged`, `Moving`) and
+    shapes (boxes, balls, half spaces, their combinations, `Translated`, `Rotated`, `Tagged`, `Moving`, and with
+    HyperCloudCore 0.12 `Cylinder`, `Extruded`, `PolylineShape` and `TriangleSurface`) and
     `GeometricDomain` (its label, bounds, periodicity, boundary conditions and shape; not its `is_interior`,
     `get_tag` or derived fields, so a domain built from functions needs a label of its own per region). A
+    `Cylinder` is identified by its stored fields (first endpoint, unit axis, length, radius, `open`), an
+    `Extruded` shape by the 2-D shape, axis, `lo`, `hi` and cap tags. A mesh (`PolylineShape`,
+    `TriangleSurface`) is identified by its precision, its vertex and element counts and a SHA-256 digest of its
+    content: the vertices, segments or triangles, tags, CAD normals and curvatures (when given), crease angle and
+    `smooth_normals`, as the constructor stores them (so a matrix and a vector of points give the same identity),
+    encoded as little-endian bytes in a fixed order with lengths. The digest is the same in every session; any
+    change of these inputs (also the order of the elements, or `-0.0` for `0.0`) changes it, while the fields the
+    constructor derives (normals, adjacency, search tree, moments) are not part of it. A
     `Moving` piece whose motion is a function, or a `Tagged` piece with a tag function, can't be compared: give
     such a shape as a string in `:Grid_shape`. A boundary condition or wall operator of your own declares its
     identity with `PDEStudioCore.@param_struct MyBC` when its fields are data (or `param_identity`).
