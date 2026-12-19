@@ -6,6 +6,27 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- Geometry from CAD files (page "Geometry from CAD Files"; needs HyperCloudCore 0.12 for the shapes). Readers
+  (standard library only) for Gmsh MSH 2.2 and 4.1 ASCII (3-node triangles in 3-D, 2-node lines in the plane `z = 0`
+  in 2-D; one patch per physical group, named by `$PhysicalNames`; optional `"cad_normal"` and
+  `"cad_principal_curvatures"` blocks become per-vertex CAD normals and curvatures) and STL, ASCII and binary (one
+  patch per `solid`, corners welded within `weld` × the bounding-box diagonal): `read_surface_mesh`. Binary MSH, other
+  versions, volume-only files, quadrangles and higher-order elements, and elements in no or two physical groups are
+  refused with a message. `surface_mesh(name; scale, tag_offset, …)` in a `:Grid_shape` string builds the
+  `TriangleSurface` / `PolylineShape` of a file named in the new key `:Grid_surfaces => Dict(name => SurfaceFile(path))`
+  (tags = `tag_offset` + patch number; units only through `scale`); in scripts it takes a path. HyperCloudCore's mesh
+  checks are the load checks; their `MeshDefectError` names the file, the scale and the patches.
+- A `SurfaceFile` reads the file once and is identified in the parameters by the SHA-256 digest of its bytes and their
+  count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
+  (results, checkpoints), a changed vertex another. The run builds the mesh from the bytes the digest names. A plain
+  path string in `:Grid_surfaces` is refused, since the hash would see the path. A checkpointed run resumes after the
+  file moved (same content, same hash); the checkpoint does not hold the mesh.
+- Boundary conditions by name: `:Grid_bc` may be a `Dict` with `String` keys, `"bracket"` (every patch of a surface),
+  `"bracket/inlet"` (a patch by name), `"bracket/3"` (by number) and `"7"` (a tag), resolved to the tags when the
+  domain is built. A patch or tag overrides a whole surface; unknown, ambiguous and doubly given names are errors that
+  list the available names. Configurations without `:Grid_surfaces` and without names build their domain as before
+  (same hashes, same results).
+
 - Parameter identities (PDEStudioCore's `param_identity`) for HyperCloudCore 0.12's `Cylinder`, `Extruded`,
   `PolylineShape` and `TriangleSurface`, so configurations with these shapes can be hashed, stored and cached
   (`@sim`, `run_all_simulations`, PDEStudio); before, `calculate_hash` refused them. `Cylinder` and `Extruded` are

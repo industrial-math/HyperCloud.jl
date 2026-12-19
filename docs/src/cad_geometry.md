@@ -1,0 +1,114 @@
+# Geometry from CAD Files
+
+A region bounded by a surface mesh, typically exported from CAD, is a shape like the boxes and balls: a
+[`TriangleSurface`](@extref HyperCloudCore HyperCloudCore.TriangleSurface) in 3-D, a
+[`PolylineShape`](@extref HyperCloudCore HyperCloudCore.PolylineShape) in 2-D (HyperCloudCore 0.12, see its page
+[Surface Meshes](@extref HyperCloudCore Surface-Meshes)). HyperCloud reads the mesh files, names them in the
+configuration, and lets the boundary conditions refer to the mesh's patches by name.
+
+```julia
+params = Dict{Symbol, Any}(
+    :Grid_domain   => :shape,
+    :Grid_surfaces => Dict("bracket" => SurfaceFile("geometry/bracket.msh")),
+    :Grid_shape    => "Cuboid((T(-0.06), T(-0.05), T(-0.02)), (T(0.06), T(0.05), T(0.07))) - " *
+                      "surface_mesh(\"bracket\"; scale = 1e-3, tag_offset = 6)",
+    :Grid_bc       => Dict("1" => inflow, "2" => outflow, "3" => wall, "4" => wall, "5" => wall, "6" => wall,
+                           "bracket" => wall, "bracket/face7" => hot_wall),
+    # … the other namespaces as usual
+)
+```
+
+## Files
+
+[`read_surface_mesh`](@ref) reads (standard library only; the format follows from the content):
+
+| Format | What is read | Patches |
+|:-------|:-------------|:--------|
+| Gmsh MSH 2.2 or 4.1, ASCII | 3-node triangles (3-D); 2-node lines when every node lies in `z = 0` (2-D). Points, lines in 3-D and volume elements are skipped. | one per physical group of these elements, in the order of the group tags, named by `$PhysicalNames`; without physical groups one per geometric entity |
+| STL, ASCII or binary | the facets; corners closer than `weld` (default `1e-6`) times the bounding-box diagonal are one vertex | one per `solid name … endsolid` block, in file order; a binary file is one unnamed patch |
+
+Refused with a message: binary MSH, other MSH versions, files with only volume elements, quadrangles and
+higher-order elements, elements in no or in two physical groups. Facet normals of STL files are ignored: the order of
+the corners gives the orientation, outward from the region.
+
+The mesh must be what HyperCloudCore's constructors accept: closed, consistently oriented, without degenerate or
+duplicate elements. Their check is the check at load; a defective mesh raises a `MeshDefectError` that names the
+file, its format, the scale and the tags and names of its patches
+([`MeshDefectError`](@extref HyperCloudCore HyperCloudCore.MeshDefectError)), with the counts and locations of the defects
+(after scaling). Walls thinner than about five particle spacings are not resolved (the stencil reaches through them),
+and every query runs on the host, as for every shape.
+
+**CAD normals and curvatures** (MSH only, optional, `cad_data = false` ignores them): an `$ElementNodeData` block
+named `"cad_normal"` with one normal per element corner (3 components), and a block named
+`"cad_principal_curvatures"`: in 3-D `κ₁ κ₂ d₁ d₂` (8 components: the principal curvatures and directions), in 2-D
+`κ` (1 component), as `$ElementData` (per element) or `$ElementNodeData` (per corner). Every vertex gets the normalised
+mean of its corner normals and the mean of its curvature samples (in 3-D the matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'`), with
+`κ > 0` where the region is convex. HyperCloudCore uses them where they agree with the facets (see its page).
+Curvatures without principal directions (2 components in 3-D) are refused.
+
+**Units** are not guessed: `scale` multiplies the coordinates (and divides the curvatures), e.g. `scale = 1e-3` for
+a file in millimetres in a run in metres.
+
+## In a configuration
+
+- `:Grid_surfaces` is a `Dict` of names to [`SurfaceFile`](@ref)s. A name is a non-empty `String` without `/` that is
+  not a number. A relative path is relative to the current directory when the `SurfaceFile` is made
+  (`joinpath(@__DIR__, "geometry/bracket.msh")` makes it relative to the configuration file).
+- In the `:Grid_shape` string, [`surface_mesh`](@ref)`("bracket"; scale, tag_offset, crease_angle, smooth_normals)`
+  is the shape of that file, in the run's precision `T`. It combines with every other shape: an obstacle
+  `Cuboid(…) - surface_mesh(…)`, a fluid volume `surface_mesh(…)` itself (its inlet patch with `FixedDirichlet`),
+  `Moving(surface_mesh(…), motion)`, `free_body(surface_mesh(…); density)`.
+- In scripts, `surface_mesh("geometry/bracket.msh")` (a path) or `surface_mesh(SurfaceFile(…))` returns the shape
+  directly, in `Float64` unless `T` is given; a shape instance in `:Grid_shape` is identified by the digest of the
+  mesh it holds.
+
+### What identifies a run
+
+A `SurfaceFile` reads the file when it is made and is identified in the parameters by the SHA-256 digest of the
+file's bytes and their count, not by the path or the modification time: the same file under another path or name
+gives the same parameter hash (the same results and checkpoints), a file in which one vertex changed gives another.
+The run builds its mesh from these bytes, not from the file again, so a file changed or moved after the configuration
+was made cannot give a result that its hash doesn't name. The reader options (`scale`, `tag_offset`, …) are part of
+the `:Grid_shape` text, which the hash sees as it is. A plain path string in `:Grid_surfaces` is refused: the hash
+would see the path, and a changed file would find the results of the old one. In the stored parameters (the data
+index) the entry is written as `SurfaceFile(sha256="…", size=…)`.
+
+Meshes and shapes are cached in the session by the digest and the options, so a sweep reads and builds a mesh once.
+
+### Restart from a checkpoint
+
+A checkpoint ([`set_checkpointing!`](@ref)) is named by the parameter hash, which contains the digest. A resumed run
+is rebuilt from its configuration, as every run is: the `SurfaceFile` must be made again from a file with the same
+content, which may now be at another path, and the grid is the one the interrupted run had. A file with other
+content gives another hash and starts a run of its own rather than resuming one that doesn't belong to it. The
+checkpoint does not hold the mesh: a configuration whose file is gone can't be built (its identity needs the content).
+
+## Boundary conditions by name
+
+The tags of a surface are its patch numbers plus `tag_offset`: patch `k` has the tag `tag_offset + k`. The patch
+numbers are the order of the physical groups' tags in an MSH file (not the group tags themselves) and the order of
+the solids in an STL file; `read_surface_mesh(file)` prints the table. Choose `tag_offset` so that the mesh's tags
+don't collide with those of the other pieces (a box has the tags 1 to `2D`).
+
+`:Grid_bc` may then be a `Dict` with `String` keys (PDEStudioCore wants the keys of one dictionary to have one type):
+
+| Key | Tags |
+|:----|:-----|
+| `"7"` | the tag 7 (an integer key works as before, in a `Dict` of integers) |
+| `"bracket"` | every patch of the surface `bracket` |
+| `"bracket/inlet"` | the patch named `inlet` |
+| `"bracket/3"` | the third patch (when no patch is named `3`) |
+
+An integer or a patch overrides a whole surface (`"bracket" => wall, "bracket/face7" => hot_wall`); two entries of
+the same kind for one tag are an error, as are unknown names (the message lists the available ones) and names that
+several patches share (name them by number). Names resolve to the tags that `surface_mesh` gave when the shape was
+built, also when it appears more than once in the shape. Renumbering a mesh with `Tagged` instead of `tag_offset` is
+not seen by the names.
+
+## Reference
+
+```@docs
+SurfaceFile
+surface_mesh
+read_surface_mesh
+```

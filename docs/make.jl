@@ -62,6 +62,7 @@ makedocs(;
             "Kinetic Relaxation" => "SourceTerms/kinetic.md",
         ],
         "Walls and Moving Boundaries" => "walls.md",
+        "Geometry from CAD Files" => "cad_geometry.md",
         "Convenience Wrappers" => "wrappers.md",
         "Builder API" => "builder.md",
         "Verification" => "verification.md",
