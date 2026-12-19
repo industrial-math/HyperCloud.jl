@@ -507,7 +507,7 @@ end
 
         @testset "Unregistered file reads cannot checkpoint a shape expression" begin
             path = f("unregistered.msh")
-            original = String(sq.bytes)
+            original = String(copy(sq.bytes))
             write(path, original)
             p = merge(base, Dict{Symbol, Any}(:Grid_shape => "surface_mesh($(repr(path)))", :tmax => 0.1, :snapshots => 2))
             ckdir = mkpath(f("unregistered-checkpoints"))
@@ -527,8 +527,8 @@ end
                     occursin(r"no surface .*the configuration names none", sprint(showerror, log.kwargs[:exception][1])), logs)
                 @test isempty(readdir(ckdir))
                 context = Dict{Symbol, Any}(:T => Float64, :D => 2)
-                for call in ("surface_mesh(SurfaceFile($(repr(path))))", "read_surface_mesh($(repr(path)))",
-                             "read_surface_mesh(HyperCloud._SURFACE_SCOPE[].files[\"box\"])")
+                for call in ("SurfaceFile($(repr(path)))", "surface_mesh(SurfaceFile($(repr(path))))",
+                             "read_surface_mesh($(repr(path)))", "read_surface_mesh(HyperCloud._SURFACE_SCOPE[].files[\"box\"])")
                     conf = Dict{Symbol, Any}(:domain => :shape, :surfaces => Dict("box" => sq), :shape => call *
                         "; Cuboid((T(0),T(0)), (T(1),T(1)))")
                     @test_throws r"inside a domain build.*:Grid_surfaces" HC._build_run_domain(conf, context)
