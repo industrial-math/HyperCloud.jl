@@ -56,7 +56,7 @@ function write_msh41(path, V, E, P, names; cad = nothing, entity_physicals = not
             println(io, "$(k + 20) 0 0 0 1 1 1 $phys 0")
         end
         println(io, "\$EndEntities")
-        println(io, "\$Nodes\n1 $(length(V)) 1 $(length(V))\n2 1 0 $(length(V))")
+        println(io, "\$Nodes\n1 $(length(V)) 1 $(length(V))\n$edim 21 0 $(length(V))")
         foreach(i -> println(io, i), 1:length(V))
         foreach(v -> println(io, "$(v[1]) $(v[2]) $(v[3])"), V)
         println(io, "\$EndNodes\n\$Elements\n$np $(length(E)) 1 $(length(E))")
@@ -162,6 +162,22 @@ function icosphere_mesh(levels, r = 1.0)
     return [Tuple(r * v) for v in V], F, P, ["north", "south"]
 end
 
+function cad_batch_lookup()
+    outcomes = Vector{Any}(undef, 12)
+    HyperCloudCore.@batch for i in eachindex(outcomes)
+        outcomes[i] = try
+            shape_volume(surface_mesh("lookup"))
+        catch err
+            err
+        end
+    end
+    @test all(outcomes) do outcome
+        outcome == 1 || (outcome isa ArgumentError &&
+            occursin("no active :Grid_surfaces registry for \"lookup\"", sprint(showerror, outcome)))
+    end
+    return nothing
+end
+
 @testset "Boundary keys without CAD meshes" begin
     conf = Dict{Symbol, Any}(:domain => :shape, :shape => "Cuboid((T(0), T(0)), (T(1), T(1)))",
                              :bc => Dict("1" => OutflowBC()))
@@ -179,6 +195,19 @@ end
     mktempdir() do dir
         f(name) = joinpath(dir, name)
 
+        @testset "MSH 4.1 block entity references" begin
+            path = write_msh41(f("entities.msh"), square_mesh()...)
+            original = read(path, String)
+            write(path, replace(original, "\n1 21 1 1\n" => "\n1 31 1 1\n"))
+            @test_throws r"entities.msh: line \d+: block references entity 31 of dimension 1, which is not in \$Entities" read_surface_mesh(path)
+            write(path, replace(original, "\n1 21 0 4\n" => "\n1 31 0 4\n"))
+            @test_throws r"entities.msh: line \d+: block references entity 31 of dimension 1, which is not in \$Entities" read_surface_mesh(path)
+            write(path, replace(original, r"(?s)\$Entities\n.*?\$EndEntities\n" => ""))
+            @test read_surface_mesh(path).patch_names == fill("", 4)
+            write(path, replace(original, r"(?s)\$Entities\n.*?\$EndEntities\n" => "\$Entities\n0 0 0 0\n\$EndEntities\n"))
+            @test_throws r"block references entity 21 .* not in" read_surface_mesh(path)
+        end
+
         @testset "Readers: MSH 2.2 / 4.1, STL ASCII / binary give the same mesh" begin
             V, E, P, names = box_mesh()
             m22 = read_surface_mesh(write_msh22(f("box22.msh"), V, E, P, names))
@@ -195,13 +224,13 @@ end
             @test occursin("6 patch(es)", sprint(show, MIME"text/plain"(), m22)) && occursin("\"zmax\"", sprint(show, MIME"text/plain"(), m22))
 
             # the shapes: tags = patch + offset, scale; the same box as a Cuboid (distances and tags on a lattice)
-            box = surface_mesh(f("box41.msh"))
+            box = surface_mesh(SurfaceFile(f("box41.msh")))
             @test box isa HCC.TriangleSurface{Float64} && shape_volume(box) ≈ 1
             cub = HCC.Cuboid((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
             pts = [SVector(x, y, z) for x in -0.3:0.15:1.3, y in -0.3:0.15:1.3, z in -0.3:0.15:1.3]
             @test all(x -> isapprox(signed_distance(box, x), signed_distance(cub, x); atol = 1e-12), pts)
             @test all(x -> boundary_tag(box, x) == boundary_tag(cub, x), pts)
-            big = surface_mesh(f("box22.msh"); scale = 2, tag_offset = 4, T = Float32)
+            big = surface_mesh(SurfaceFile(f("box22.msh")); scale = 2, tag_offset = 4, T = Float32)
             @test big isa HCC.TriangleSurface{Float32} && sort!(unique(big.tags)) == 5:10 && shape_volume(big) ≈ 8
             @test boundary_tag(big, SVector(2.5f0, 1.0f0, 1.0f0)) == 4 + 2
             # welding: corners moved by less than the tolerance are one vertex; with weld = 0 they are not
@@ -227,7 +256,7 @@ end
             m = read_surface_mesh(path)
             @test m isa HC.SurfaceMesh{2} && m.patch_names == names && m.patches == P
             @test all(k -> m.normals[k] ≈ SVector(m.vertices[k]...) / r, eachindex(m.vertices)) && all(≈(1 / r), m.curvatures)
-            disc = surface_mesh(path; scale = 2)
+            disc = surface_mesh(SurfaceFile(path); scale = 2)
             @test disc isa HCC.PolylineShape{Float64} && disc.normals !== nothing && all(≈(1 / (2r)), disc.curvatures)
             @test isapprox(shape_volume(disc), π * (2r)^2; rtol = 2e-3)
             @test boundary_tag(disc, SVector(0.0, 2.0)) == 1 && boundary_tag(disc, SVector(0.0, -2.0)) == 2
@@ -245,7 +274,7 @@ end
             cad = [reduce(vcat, [collect(nrm(i)) for i in t]) for t in F]
             curv = [reduce(vcat, [[1 / r, 1 / r, tangents(nrm(i))[1]..., tangents(nrm(i))[2]...] for i in t]) for t in F]
             path = write_msh22(f("sphere.msh"), V, F, P, names; cad, curv, curv_nodal = true)
-            s = surface_mesh(path)
+            s = surface_mesh(SurfaceFile(path))
             @test s isa HCC.TriangleSurface{Float64} && length(s.triangles) == 320 && sort!(unique(s.tags)) == [1, 2]
             @test all(k -> s.curvatures[k] ≈ (I - s.normals[k] * s.normals[k]') / r, eachindex(s.vertices))
             @test isapprox(shape_volume(s), 4π * r^3 / 3; rtol = 0.05)
@@ -278,7 +307,7 @@ end
             @test_throws ArgumentError SurfaceFile(f("missing.msh"))
             # Core's mesh checks: an open box (one triangle missing), reported with the file and its patches
             write_msh22(f("open.msh"), V, E[1:end-1], P[1:end-1], names)
-            err = try surface_mesh(f("open.msh"); tag_offset = 2); nothing catch e; e end
+            err = try surface_mesh(SurfaceFile(f("open.msh")); tag_offset = 2); nothing catch e; e end
             @test err isa HCC.MeshDefectError && occursin("open.msh", err.kind) && occursin("3 \"xmin\"", err.kind) &&
                   occursin("8 \"zmax\"", err.kind)
         end
@@ -306,9 +335,9 @@ end
             reject(v22, r"\n2 2 2 10 1 [^\n]*\n" => "\n2 2\n", "element line too short")
             reject(v22, "\n101 0.0" => "\n101 NaN", "finite number")
             reject(v22, "\n101 0.0" => "\n101 Inf", "finite number")
-            reject(v41, "1 8 1 8\n2 1 0 8" => "1 9 1 9\n2 1 0 8", "node block totals")
-            reject(v41, "1 8 1 8\n2 1 0 8" => "1 8 1 9\n2 1 0 8", "node tags do not match")
-            reject(v41, "1 8 1 8\n2 1 0 8" => "1 8 1 8\n2 1 0 -8", "node block count")
+            reject(v41, "1 8 1 8\n2 21 0 8" => "1 9 1 9\n2 21 0 8", "node block totals")
+            reject(v41, "1 8 1 8\n2 21 0 8" => "1 8 1 9\n2 21 0 8", "node tags do not match")
+            reject(v41, "1 8 1 8\n2 21 0 8" => "1 8 1 8\n2 21 0 -8", "node block count")
             reject(v41, "6 12 1 12\n" => "6 13 1 13\n", "element block totals")
             reject(v41, "\n12 " => "\n13 ", "element tag 13 is outside")
             reject(v41, "\n12 " => "\n11 ", "repeated element tag")
@@ -401,6 +430,8 @@ end
             conf(file; shape = "surface_mesh(\"sq\")") = Dict{Symbol, Any}(:Grid_domain => :shape, :Grid_shape => shape,
                 :Grid_surfaces => Dict("sq" => file))
             @test calculate_hash(conf(a)) == calculate_hash(conf(b))                     # moved: same run
+            @test isequal(a, b) && a == b && hash(a) == hash(b) && !isequal(a, c)
+            @test length(Set([a, b, c])) == 2
             @test calculate_hash(conf(a)) != calculate_hash(conf(c))                     # one vertex changed: another
             @test calculate_hash(conf(a)) != calculate_hash(conf(a; shape = "surface_mesh(\"sq\"; scale = 2)"))   # (options: text)
             stored = get_clean_params(conf(a))[:Grid_surfaces]
@@ -421,10 +452,22 @@ end
             shape.tags[1] = 31
             @test surface_mesh(a).tags[1] == 3 && calculate_hash(conf(a)) == original_hash
             write(f("open_moved.msh"), read(f("open.msh")))
-            @test_throws r"read from .*open_moved.msh" surface_mesh(f("open_moved.msh"); tag_offset = 2)
+            @test_throws r"read from .*open_moved.msh" surface_mesh(SurfaceFile(f("open_moved.msh")); tag_offset = 2)
             # a path in place of a SurfaceFile is refused (the hash would see the path)
             @test_throws r"give SurfaceFile" HC._build_run_domain(HC.extract_namespace(conf(f("sq.msh")), :Grid),
                                                                   Dict{Symbol, Any}(:T => Float64, :D => 2))
+        end
+
+        @testset "Surface path through a symlink and its parent" begin
+            mkpath(f("real/child"))
+            symlink(f("real/child"), f("link"))
+            local_path = write_msh22(f("path.msh"), square_mesh()...)
+            target = write_msh22(f("real/path.msh"), square_mesh((0.0, 0.0), (2.0, 2.0))...)
+            supplied = f("link/../path.msh")
+            snapshot = SurfaceFile(supplied)
+            @test snapshot.bytes == read(supplied) == read(target)
+            @test snapshot.sha256 == SurfaceFile(target).sha256 != SurfaceFile(local_path).sha256
+            @test shape_volume(surface_mesh(snapshot)) ≈ 4
         end
 
         # The 2-D runs: the square as a mesh and as a Cuboid (same particles, tags and result), names in :Grid_bc
@@ -440,6 +483,53 @@ end
             :PDE_name => :linear, :PDE_velocities => ((1.0,), (1.0,))), UPWIND1)
         mesh_params = merge(base, Dict{Symbol, Any}(:Grid_shape => "surface_mesh(\"box\")", :Grid_surfaces => Dict("box" => sq)))
         cuboid_params = merge(base, Dict{Symbol, Any}(:Grid_shape => "Cuboid((T(0), T(0)), (T(1), T(1)))"))
+
+        @testset "Sweep deduplicates identical files" begin
+            same = SurfaceFile(cp(f("square.msh"), f("duplicate.msh")))
+            varied = Dict(:Grid_surfaces => [Dict("box" => sq), Dict("box" => same)])
+            @test length(PDEStudioCore.generate_tasks(SimulationConfig(mesh_params; varied))) == 1
+        end
+
+        @testset "CAD lookup in batch workers cannot open a path" begin
+            if Threads.nthreads() > 1
+                write_msh22(f("lookup"), square_mesh((0.0, 0.0), (2.0, 2.0))...)
+                conf = Dict{Symbol, Any}(:domain => :shape, :surfaces => Dict("lookup" => sq),
+                    :shape => """cad_batch_lookup(); surface_mesh("lookup")""")
+                ctx = Dict{Symbol, Any}(:T => Float64, :D => 2)
+                cd(dir) do
+                    @test shape_volume(HC._build_run_domain(conf, ctx).shape) ≈ 1
+                end
+            end
+        end
+
+        @testset "Deferred CAD callbacks" begin
+            path = f("deferred.msh")
+            write(path, sq.bytes)
+            scope_context = Dict{Symbol, Any}(:D => 2, :T => Float64)
+            build(shape) = HC._build_run_domain(HC.extract_namespace(merge(mesh_params, Dict(:Grid_shape => shape)), :Grid), scope_context)
+            location = SVector(-0.2, 0.5)
+            unbound = build("Tagged(Cuboid((0., 0.), (1., 1.)), t -> round(Int, shape_volume(surface_mesh($(repr(path))))))")
+            @test_throws r"no active :Grid_surfaces registry.*deferred.msh" boundary_tag(unbound.shape, location)
+            captured = build("""let mesh = surface_mesh("box"); Tagged(Cuboid((0., 0.), (1., 1.)), t -> round(Int, shape_volume(mesh))); end""")
+            write_msh41(path, square_mesh((0.0, 0.0), (2.0, 2.0))...)
+            @test boundary_tag(captured.shape, location) == 1
+
+            shape = "Tagged(Cuboid((0., 0.), (1., 1.)), t -> (read_surface_mesh($(repr(path))).vertices[3][1] > 1 ? 2 : 1))"
+            p = merge(base, Dict{Symbol, Any}(:Grid_shape => shape, :tmax => 0.1, :snapshots => 2))
+            ckdir = mkpath(f("deferred-checkpoints"))
+            set_checkpointing!(ckdir; every = 1e-9)
+            try
+                HC._INTERRUPT_AT_STEP[] = 3
+                logs, result = Test.collect_test_logs(() -> run_sim(p))
+                @test result === nothing
+                @test any(log -> haskey(log.kwargs, :exception) &&
+                    occursin(r"read_surface_mesh: inside a domain build.*:Grid_surfaces", sprint(showerror, log.kwargs[:exception][1])), logs)
+                @test isempty(readdir(ckdir))
+            finally
+                HC._INTERRUPT_AT_STEP[] = 0
+                set_checkpointing!(nothing)
+            end
+        end
 
         @testset "A mesh square against the Cuboid: grid and run" begin
             function grid(p)
@@ -492,6 +582,10 @@ end
             same = SurfaceFile(write_msh22(f("same.msh"), V, E, P, ["wall", "wall", "bottom", "top"]))
             @test_throws r"\"box/wall\" is ambiguous: the surface has 2 patches named \"wall\" \(patches 1, 2\).*names: .*box/wall" build(
                 Dict("box/wall" => OutflowBC()); surfaces = Dict("box" => same))
+            unnamed = SurfaceFile(write_msh22(f("unnamed.msh"), V, E, P, ["", "right", "bottom", "top"]))
+            @test_throws r"empty patch name in \"box/\"; use a patch number.*box/1" build(
+                Dict("box/" => OutflowBC()); surfaces = Dict("box" => unnamed))
+            @test haskey(build(Dict("box/1" => OutflowBC()); surfaces = Dict("box" => unnamed)).bc_map, 1)
             @test_throws r"tag 8 .* shared by other boundaries" build(Dict("box/left" => OutflowBC());
                 shape = "Tagged(surface_mesh(\"box\"), 8)")
             @test collect(keys(build(Dict("box" => OutflowBC()); shape = "Tagged(surface_mesh(\"box\"), 8)").bc_map)) == [8]

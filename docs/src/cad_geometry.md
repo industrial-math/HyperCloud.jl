@@ -29,7 +29,8 @@ params = Dict{Symbol, Any}(
 
 The MSH reader rejects binary files, versions other than 2.2 and 4.1 (including 2.0 and 2.1), volume-only meshes,
 and quadrangle or higher-order boundary elements. When any retained boundary element belongs to a physical group,
-every retained boundary element must belong to exactly one. Malformed MSH records give the file and line.
+every retained boundary element must belong to exactly one. If an MSH 4.1 file supplies an `$Entities` section,
+each node and element block must reference an entity in that section. Malformed MSH records give the file and line.
 
 STL uses the corner order for orientation, outward from the region. The welding tolerance applies to the whole
 mesh and can merge distinct close features. Use `weld = 0` to merge only equal coordinates.
@@ -61,21 +62,27 @@ a file in millimetres in a run in metres.
   is the shape of that file, in the run's precision `T`. It combines with every other shape: an obstacle
   `Cuboid(…) - surface_mesh(…)`, a fluid volume `surface_mesh(…)` itself (its inlet patch with `FixedDirichlet`),
   `Moving(surface_mesh(…), motion)`, `free_body(surface_mesh(…); density)`.
-- In scripts, `surface_mesh("geometry/bracket.msh")` (a path) or `surface_mesh(SurfaceFile(…))` returns the shape
-  directly, in `Float64` unless `T` is given. Construct `SurfaceFile` and call `read_surface_mesh` outside the
-  shape expression. Inside it, use a registry name with `surface_mesh`. A prebuilt mesh shape in `:Grid_shape`
-  is identified by the digest of the mesh it holds.
+- Run `using HyperCloud` in `Main` before building a run from a shape string that calls `surface_mesh`.
+  HyperCloudCore first evaluates the string in `Main`, so imports in the module that defines the configuration
+  do not bring names into that evaluation scope.
+- In scripts, use `surface_mesh(SurfaceFile("geometry/bracket.msh"))` to build a standalone shape, in `Float64`
+  unless `T` is given. A prebuilt mesh shape in `:Grid_shape` is identified by the digest of the mesh it holds.
+- Look up meshes before entering a Polyester batch loop or creating a deferred callback such as a callable
+  `Tagged`. For example, `"let mesh = surface_mesh(\"bracket\"); shift = length(mesh.tags); Tagged(mesh, t -> t + shift); end"`
+  resolves the mesh before creating the callback. A registry lookup without an active registry errors. Create
+  `SurfaceFile` and call `read_surface_mesh` while preparing the configuration. Arbitrary Julia callbacks
+  must declare their external inputs in the parameters and capture the values they will use.
 
 ### What identifies a run
 
 A `SurfaceFile` reads the file when it is made and is identified in the parameters by the SHA-256 digest of the
-file's bytes and their count, not by the path or the modification time: the same file under another path or name
-gives the same parameter hash (the same results and checkpoints), a file in which one vertex changed gives another.
-The run builds its mesh from these bytes, not from the file again, so a file changed or moved after the configuration
-was made cannot give a result that its hash doesn't name. The reader options (`scale`, `tag_offset`, …) are part of
-the `:Grid_shape` text, which the hash sees as it is. A plain path string in `:Grid_surfaces` is refused: the hash
-would see the path, and a changed file would find the results of the old one. In the stored parameters (the data
-index) the entry is written as `SurfaceFile(sha256="…", size=…)`.
+file's bytes and their count. Files of identical content under different paths give the same parameter hash
+and share sweep tasks, results and checkpoints. A file in which one vertex changed gives another hash.
+The run builds its mesh from the captured bytes even if the file changes or moves after configuration. The reader options (`scale`, `tag_offset`, …) are part of
+the `:Grid_shape` text, which the hash sees as it is. The HyperCloud domain builder requires `SurfaceFile` values
+in `:Grid_surfaces`. The generic PDEStudioCore `calculate_hash` also accepts dictionaries with plain path strings
+and hashes their text. Use `SurfaceFile` before hashing or submitting a run to a sweep. The data index records
+each entry as `SurfaceFile(sha256="…", size=…)`.
 
 A `SurfaceFile` keeps an immutable snapshot. Its `bytes` property returns a copy. HyperCloud caches meshes and shapes
 by digest and options and gives each caller its own copy of the shape.
@@ -95,7 +102,8 @@ numbers are the order of the physical groups' tags in an MSH file (not the group
 the solids in an STL file; `read_surface_mesh(file)` prints the table. Choose `tag_offset` so that the mesh's tags
 don't collide with those of the other pieces (a box has the tags 1 to `2D`).
 
-`:Grid_bc` may then be a `Dict` with `String` keys (PDEStudioCore wants the keys of one dictionary to have one type):
+`:Grid_bc` accepts a dictionary with `String` keys for named boundaries (PDEStudioCore wants the keys of one dictionary
+to have one type). Supply the dictionary directly in the parameters.
 
 | Key | Tags |
 |:----|:-----|
@@ -105,8 +113,8 @@ don't collide with those of the other pieces (a box has the tags 1 to `2D`).
 | `"bracket/3"` | the third patch (when no patch is named `3`) |
 
 An explicit tag overrides a patch, and a patch overrides a whole surface. Two keys of the same kind for one tag
-are an error. Errors for unknown or ambiguous names list the available names. Use patch numbers when several patches
-have the same name.
+are an error. Errors for unknown or ambiguous names list the available names. Use patch numbers for unnamed patches
+or when several patches have the same name.
 
 Names follow the final tags through CSG, motion and integer `Tagged` wrappers. A named condition can apply to a tag
 only when every boundary with that tag belongs to the selection. For example, after `Tagged(surface_mesh("bracket"), 8)`,

@@ -179,6 +179,7 @@ function _read_msh(bytes::Vector{UInt8}, source::AbstractString; cad_data::Bool 
     _expect_end(r, "MeshFormat")
     names = Dict{Tuple{Int, Int}, String}()
     entity_physicals = Dict{Tuple{Int, Int}, Vector{Int}}()
+    entity_refs = Tuple{Int, Int, Int}[] # dimension, tag and block-header line
     nodes = Dict{Int, SVector{3, Float64}}()
     elements = _MshElement[]
     data = Dict{String, _MshData}()
@@ -207,9 +208,9 @@ function _read_msh(bytes::Vector{UInt8}, source::AbstractString; cad_data::Bool 
         elseif section == "Entities" && v4
             _read_msh_entities!(r, entity_physicals)
         elseif section == "Nodes"
-            _read_msh_nodes!(r, nodes, v4)
+            _read_msh_nodes!(r, nodes, v4, entity_refs)
         elseif section == "Elements"
-            _read_msh_elements!(r, elements, v4)
+            _read_msh_elements!(r, elements, v4, entity_refs)
         elseif section in ("ElementData", "ElementNodeData") && cad_data
             _read_msh_data!(r, data, section == "ElementNodeData")
         else
@@ -221,6 +222,12 @@ function _read_msh(bytes::Vector{UInt8}, source::AbstractString; cad_data::Bool 
         _expect_end(r, section)
     end
     isempty(elements) && _fail(r, "the file has no elements")
+    if v4 && "Entities" in seen
+        for (dim, tag, line) in entity_refs
+            haskey(entity_physicals, (dim, tag)) ||
+                _surface_error(source, "line $line: block references entity $tag of dimension $dim, which is not in \$Entities")
+        end
+    end
     for e in elements, n in e.nodes
         haskey(nodes, n) || _surface_error(source, "line $(e.line): element $(e.id) uses the node $n, which is not in \$Nodes")
     end
@@ -255,7 +262,7 @@ function _read_msh_entities!(r, entity_physicals)
     end
 end
 
-function _read_msh_nodes!(r, nodes, v4)
+function _read_msh_nodes!(r, nodes, v4, entity_refs)
     seen = Set{Int}()
     if !v4
         for _ in 1:_count(r, _scalar(r, "node count"), "node count")
@@ -270,6 +277,7 @@ function _read_msh_nodes!(r, nodes, v4)
     for _ in 1:blocks
         dim, entity, parametric, n = _ints(r, 4, "entity dimension, entity tag, parametric flag and node count")
         0 <= dim <= 3 && entity > 0 && parametric in (0, 1) || _fail(r, "invalid node block header")
+        push!(entity_refs, (dim, entity, r.line))
         _count(r, n, "node block count"; records_per_item = 2)
         n <= total - length(seen) || _fail(r, "node block exceeds the declared total $total")
         ids = Int[]
@@ -296,7 +304,7 @@ function _element_nodes(r, id, type, tokens)
     return nodes
 end
 
-function _read_msh_elements!(r, elements, v4)
+function _read_msh_elements!(r, elements, v4, entity_refs)
     seen = Set{Int}()
     if !v4
         for _ in 1:_count(r, _scalar(r, "element count"), "element count")
@@ -318,6 +326,7 @@ function _read_msh_elements!(r, elements, v4)
     for _ in 1:blocks
         dim, entity, type, n = _ints(r, 4, "entity dimension, entity tag, element type and element count")
         0 <= dim <= 3 && entity > 0 && dim == _msh_type_dim(type) || _fail(r, "invalid entity dimension, tag or element type in block")
+        push!(entity_refs, (dim, entity, r.line))
         _count(r, n, "element block count")
         n <= total - length(seen) || _fail(r, "element block exceeds the declared total $total")
         for _ in 1:n

@@ -27,7 +27,7 @@ A surface mesh file (Gmsh MSH 2.2 or 4.1 ASCII, STL ASCII or binary) for `:Grid_
 In a run's parameters it is identified by the SHA-256 digest of the file's bytes and their count, not by the path:
 two configurations with files of the same content have the same hash (and share results and checkpoints), a file
 with one changed byte gives another hash. The run builds its mesh from the bytes read here, so the file may change or
-move afterwards without changing what the run computes. The `path` and `sha256` properties give the absolute path
+move afterwards without changing what the run computes. The `path` and `sha256` properties give the resolved absolute path
 and hex digest. The `bytes` property returns a fresh copy of the captured bytes.
 """
 struct SurfaceFile
@@ -37,8 +37,8 @@ struct SurfaceFile
 
     function SurfaceFile(path::AbstractString)
         _require_surface_config("SurfaceFile")
-        p = abspath(path)
-        isfile(p) || throw(ArgumentError("SurfaceFile: no file $(repr(String(path))) (looked for $p)"))
+        isfile(path) || throw(ArgumentError("SurfaceFile: no file $(repr(String(path)))"))
+        p = realpath(path)
         snapshot = String(read(p))
         return new(p, bytes2hex(SHA.sha256(codeunits(snapshot))), snapshot)
     end
@@ -51,9 +51,12 @@ Base.propertynames(::SurfaceFile, private::Bool = false) =
 
 Base.show(io::IO, f::SurfaceFile) = print(io, "SurfaceFile(", repr(f.path), "; sha256 = ", first(f.sha256, 12), "…)")
 
+_surface_identity(f::SurfaceFile) = (; sha256 = f.sha256, size = Int64(ncodeunits(f.snapshot)))
+Base.:(==)(a::SurfaceFile, b::SurfaceFile) = _surface_identity(a) == _surface_identity(b)
+Base.hash(f::SurfaceFile, h::UInt) = hash(_surface_identity(f), h)
+
 if isdefined(PDEStudioCore, :param_identity)
-    # The content, not the path (see above)
-    PDEStudioCore.param_identity(f::SurfaceFile) = (; sha256 = f.sha256, size = Int64(ncodeunits(f.snapshot)))
+    PDEStudioCore.param_identity(f::SurfaceFile) = _surface_identity(f)
 end
 
 """
@@ -138,8 +141,9 @@ The region bounded by a surface mesh file as a HyperCloudCore shape: a `Triangle
 (2-D), which combines with the other shapes (`Cuboid(…) - surface_mesh("bracket")`, `Moving`, `free_body`, …).
 
 - In a `:Grid_shape` string, `name` is a key of the run's `:Grid_surfaces` (the file of that [`SurfaceFile`](@ref)),
-  and `T` is the run's precision. Outside a run (scripts), `name` is a path (or give a `SurfaceFile`) and `T` defaults
-  to `Float64`. Paths are refused inside a run: the parameter hash would see the path, not the content.
+  and `T` is the run's precision. Resolve the name before creating callbacks or entering a batch loop, and use
+  the resulting shape there. A string argument always looks up a registry name and requires an active registry.
+  In scripts, use `surface_mesh(SurfaceFile(path))`; `T` defaults to `Float64`.
 - `scale` multiplies the coordinates (and divides CAD curvatures): the file's units are not guessed (`scale = 1e-3`
   for a file in millimetres and a run in metres).
 - Tags: patch `k` (see [`read_surface_mesh`](@ref): the physical groups of an MSH file in the order of their tags, the
@@ -153,9 +157,10 @@ session by the content of the file and the options.
 """
 function surface_mesh(name::AbstractString; T::Union{Nothing, Type} = nothing, kwargs...)
     scope = _SURFACE_SCOPE[]
-    if scope === nothing
-        return surface_mesh(SurfaceFile(name); T = T === nothing ? Float64 : T, kwargs...)
-    end
+    scope === nothing && throw(ArgumentError(
+        "surface_mesh: no active :Grid_surfaces registry for $(repr(String(name))); " *
+        "resolve the mesh in :Grid_shape before creating a callback or entering a batch loop. " *
+        "In a script, use surface_mesh(SurfaceFile(path))."))
     haskey(scope.files, name) || throw(ArgumentError("surface_mesh: no surface $(repr(String(name))) in :Grid_surfaces" *
         (isempty(scope.files) ? " (the configuration names none)" : " (it names $(join(repr.(sort!(collect(keys(scope.files)))), ", ")))") *
         ". Inside a run, surface_mesh takes the name of a :Grid_surfaces entry, not a path"))
@@ -210,8 +215,9 @@ end
 # --- Building a run's domain ------------------------------------------------------------------------------------------
 # HyperCloudCore's `build_domain`, with the run's `:Grid_surfaces` in scope for `surface_mesh` and the names in
 # `:Grid_bc` resolved to the final shape's tags. An empty scope still prevents untracked file reads and
-# keeps nested builds independent.
-function _build_run_domain(grid_conf::Dict, context::Dict)
+# keeps nested builds independent. Keep the scope while generating the grid, where Core can invoke shape callbacks.
+_build_run_domain(grid_conf::Dict, context::Dict) = _build_run_domain(identity, grid_conf, context)
+function _build_run_domain(f, grid_conf::Dict, context::Dict)
     bc_key = haskey(grid_conf, :bc) ? :bc : :bc_map
     raw = get(grid_conf, bc_key, nothing)
     named = raw isa AbstractDict && any(k -> !(k isa Integer), keys(raw))
@@ -224,15 +230,17 @@ function _build_run_domain(grid_conf::Dict, context::Dict)
         conf = copy(grid_conf)
         conf[bc_key] = Dict{Int, AbstractBoundaryCondition}()
     end
-    geom = Base.ScopedValues.with(() -> build_domain(conf, context), _SURFACE_SCOPE => scope)
-    if named
-        owners, patches, opaque = lock(scope.lock) do
-            _boundary_owners(geom.shape, scope.used)
+    return Base.ScopedValues.with(_SURFACE_SCOPE => scope) do
+        geom = build_domain(conf, context)
+        if named
+            owners, patches, opaque = lock(scope.lock) do
+                _boundary_owners(geom.shape, scope.used)
+            end
+            resolved = _resolve_bc_names(raw, owners, patches, opaque)
+            merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
         end
-        resolved = _resolve_bc_names(raw, owners, patches, opaque)
-        merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
+        f(geom)
     end
-    return geom
 end
 
 function _surface_files(surfaces)
@@ -338,6 +346,7 @@ function _resolve_bc_names(raw::AbstractDict, owners, patches, opaque)
         pnames = get(patches, surface, nothing)
         pnames === nothing && fail("no surface $(repr(String(surface))) in :Grid_shape")
         patch === nothing && return (1, nothing, (surface, nothing))
+        isempty(patch) && fail("empty patch name in $(repr(String(key))); use a patch number for an unnamed patch")
         hits = findall(==(patch), pnames)
         if isempty(hits)
             k = tryparse(Int, patch)

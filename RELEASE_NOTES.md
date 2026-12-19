@@ -10,7 +10,8 @@ release may break.
 - **Geometry from CAD files** (HyperCloudCore 0.12): Gmsh MSH 2.2/4.1 ASCII and STL surface meshes become shapes with
   `surface_mesh("name"; scale, tag_offset)` in `:Grid_shape`, the files named in the new key
   `:Grid_surfaces => Dict("name" => SurfaceFile(path))`. A run is identified by the file's content, not its path.
-  Create `SurfaceFile` outside the shape expression. `:Grid_bc` can name the mesh's patches (`"name"`,
+  Create `SurfaceFile` outside the shape expression and resolve registered meshes before creating callbacks or
+  entering batch loops. In scripts, call `surface_mesh(SurfaceFile(path))`. `:Grid_bc` can name the mesh's patches (`"name"`,
   `"name/patch"`, `"name/3"`), with explicit tags such as `"7"` taking precedence. A named condition requires
   tags exclusive to its selection. The MSH reader accepts versions 2.2 and 4.1 only. New exports are
   `SurfaceFile`, `surface_mesh` and `read_surface_mesh`.

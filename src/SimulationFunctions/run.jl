@@ -83,11 +83,12 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         run, IC = _setup!(context, physics, eq, conf, params)
 
         # 2. Geometry & Grid
-        geom = _build_run_domain(conf.Grid, context)     # (with `:Grid_surfaces` and names in `:Grid_bc`)
-        _check_wall_ops(run.eq, geom)
-        context[:Domain] = geom
-        context[:WeightConf] = conf.Weight
-        pg = _build_grid(run, conf.Grid, context)         # also sets context[:Grid]
+        geom, pg = _build_run_domain(conf.Grid, context) do geom
+            _check_wall_ops(run.eq, geom)
+            context[:Domain] = geom
+            context[:WeightConf] = conf.Weight
+            geom, _build_grid(run, conf.Grid, context)    # also sets context[:Grid]
+        end
         adaptivity = build_adaptivity(conf.Adapt, context)
 
         # 3. Spatial Schemes
