@@ -7,6 +7,10 @@ release may break.
 
 ## Unreleased
 
+- Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
+  hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
+  `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs
+  64-bit Julia). New dependency: the standard library `SHA`. Hashes of existing configurations are unchanged.
 - Split BGK runs exchange compact per-ghost sums for fully diffuse walls at prescribed temperatures with
   bits-type precisions. Gas-temperature walls keep the row exchange to preserve cold-fit decisions.
   Split runs also support moving pieces and free bodies. Needs HyperCloudCore >= 0.11.2.

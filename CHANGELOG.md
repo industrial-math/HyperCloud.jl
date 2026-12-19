@@ -4,6 +4,20 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Parameter identities (PDEStudioCore's `param_identity`) for HyperCloudCore 0.12's `Cylinder`, `Extruded`,
+  `PolylineShape` and `TriangleSurface`, so configurations with these shapes can be hashed, stored and cached
+  (`@sim`, `run_all_simulations`, PDEStudio); before, `calculate_hash` refused them. `Cylinder` and `Extruded` are
+  identified by their fields. A mesh is identified by its precision, its vertex and element counts and a SHA-256
+  digest of its stored input (vertices, elements, tags, CAD normals and curvatures, crease angle, `smooth_normals`;
+  little-endian bytes in a fixed order with length prefixes), independent of the form the input was given in and of
+  the session. The identity determines the geometry for a crease angle given as a `Float64` (the supported way: a
+  more precise angle is narrowed before hashing, while HyperCloudCore derives the sharp edges from the angle as given,
+  so a `BigFloat` angle can differ at the same identity). Supported precisions are `Float32` and `Float64`, and the
+  configuration hash needs a 64-bit Julia. Hashes of configurations without these shapes are unchanged. New
+  dependency: the standard library `SHA` (`[compat]` `0.7, 1`).
+
 ### Changed
 
 - Fully diffuse walls at a prescribed temperature on split BGK states exchange sums of the incident mass
