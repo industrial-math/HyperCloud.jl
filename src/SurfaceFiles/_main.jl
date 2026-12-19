@@ -27,25 +27,33 @@ A surface mesh file (Gmsh MSH 2.2 or 4.1 ASCII, STL ASCII or binary) for `:Grid_
 In a run's parameters it is identified by the SHA-256 digest of the file's bytes and their count, not by the path:
 two configurations with files of the same content have the same hash (and share results and checkpoints), a file
 with one changed byte gives another hash. The run builds its mesh from the bytes read here, so the file may change or
-move afterwards without changing what the run computes. Fields: `path` (absolute, for messages), `sha256` (hex),
-`bytes`.
+move afterwards without changing what the run computes. The `path` and `sha256` properties give the absolute path
+and hex digest. The `bytes` property returns a fresh copy of the captured bytes.
 """
 struct SurfaceFile
     path::String
     sha256::String
-    bytes::Vector{UInt8}
+    snapshot::String
+
+    function SurfaceFile(path::AbstractString)
+        _require_surface_config("SurfaceFile")
+        p = abspath(path)
+        isfile(p) || throw(ArgumentError("SurfaceFile: no file $(repr(String(path))) (looked for $p)"))
+        snapshot = String(read(p))
+        return new(p, bytes2hex(SHA.sha256(codeunits(snapshot))), snapshot)
+    end
 end
-function SurfaceFile(path::AbstractString)
-    p = abspath(path)
-    isfile(p) || throw(ArgumentError("SurfaceFile: no file $(repr(String(path))) (looked for $p)"))
-    bytes = read(p)
-    return SurfaceFile(p, bytes2hex(SHA.sha256(bytes)), bytes)
-end
+
+Base.getproperty(f::SurfaceFile, name::Symbol) =
+    name === :bytes ? Vector{UInt8}(codeunits(getfield(f, :snapshot))) : getfield(f, name)
+Base.propertynames(::SurfaceFile, private::Bool = false) =
+    private ? (:path, :sha256, :bytes, :snapshot) : (:path, :sha256, :bytes)
+
 Base.show(io::IO, f::SurfaceFile) = print(io, "SurfaceFile(", repr(f.path), "; sha256 = ", first(f.sha256, 12), "…)")
 
 if isdefined(PDEStudioCore, :param_identity)
     # The content, not the path (see above)
-    PDEStudioCore.param_identity(f::SurfaceFile) = (; sha256 = f.sha256, size = Int64(length(f.bytes)))
+    PDEStudioCore.param_identity(f::SurfaceFile) = (; sha256 = f.sha256, size = Int64(ncodeunits(f.snapshot)))
 end
 
 """
@@ -62,29 +70,53 @@ content:
   `"cad_principal_curvatures"` (in 3-D `κ₁ κ₂ d₁ d₂`, 8 components; in 2-D `κ`; as `\$ElementData` per element or
   `\$ElementNodeData` per corner) become per-vertex CAD normals (the normalised mean of the corner normals) and
   curvatures (the mean; in 3-D the matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'`, with `κ > 0` where the region is convex, as
-  HyperCloudCore's `curvatures`). `cad_data = false` ignores the blocks. Refused: binary files, other versions,
-  volume-only files, higher-order or quadrangle surface elements, elements in no or in two physical groups.
+  HyperCloudCore's `curvatures`). `cad_data = false` ignores the blocks. Refused: binary files, other versions (including 2.0 and 2.1),
+  volume-only files, higher-order or quadrangle boundary elements and boundary elements in multiple physical groups.
+  When any boundary element has a physical group, all boundary elements must have one.
 - **STL, ASCII or binary.** Every `solid name … endsolid` block is one patch named `name` (a binary file is one
   unnamed patch); facet normals are ignored (the corner order gives the orientation). Corners closer than `weld`
-  times the diagonal of the bounding box are one vertex (`weld = 0`: only equal coordinates).
+  times the diagonal of the bounding box are one vertex (`weld = 0`: only equal coordinates). This global
+  tolerance can merge distinct close features.
+
+Call this reader in a script or while preparing the configuration. In a shape expression use
+[`surface_mesh(name)`](@ref surface_mesh) with a file in `:Grid_surfaces`.
 
 The result (`SurfaceMesh{D}`) has the fields `vertices`, `elements`, `patches` (the patch index of each element),
 `patch_names`, `normals`, `curvatures`, `format`, `source`, and prints its patch table. It is not checked here:
 [`surface_mesh`](@ref) builds the shape, whose constructor checks the mesh.
 """
-read_surface_mesh(file::SurfaceFile; kwargs...) = _read_surface_bytes(file.bytes, file.path; kwargs...)
-read_surface_mesh(path::AbstractString; kwargs...) = read_surface_mesh(SurfaceFile(path); kwargs...)
+function read_surface_mesh(file::SurfaceFile; kwargs...)
+    _require_surface_config("read_surface_mesh")
+    return _read_surface_file(file; kwargs...)
+end
+_read_surface_file(file::SurfaceFile; kwargs...) = _read_surface_bytes(file.bytes, file.path; kwargs...)
+function read_surface_mesh(path::AbstractString; kwargs...)
+    _require_surface_config("read_surface_mesh")
+    return _read_surface_file(SurfaceFile(path); kwargs...)
+end
 
 # --- The surfaces of the run being built ------------------------------------------------------------------------------
 # While HyperCloud builds a run's domain, `surface_mesh(name)` looks the name up in the run's `:Grid_surfaces` (a scoped
 # value, so concurrent runs on other tasks don't see each other's) and records the tags it gave every patch, for the
 # names in `:Grid_bc`.
+struct _SurfacePatches
+    name::String
+    names::Vector{String}
+    indices::Vector{Int32}
+end
+
 struct _SurfaceScope
     files::Dict{String, SurfaceFile}
     T::Type
-    used::Vector{Tuple{String, Vector{String}, Vector{Int}}}   # (surface, patch names, tags) per `surface_mesh` call
+    used::IdDict{Vector{Int32}, _SurfacePatches} # identify each returned mesh by its own tag vector
+    lock::ReentrantLock
 end
 const _SURFACE_SCOPE = Base.ScopedValues.ScopedValue{Union{Nothing, _SurfaceScope}}(nothing)
+
+function _require_surface_config(reader)
+    _SURFACE_SCOPE[] === nothing || throw(ArgumentError(
+        "$reader: inside a domain build, use surface_mesh(name) with a SurfaceFile in :Grid_surfaces"))
+end
 
 # Meshes and shapes made in this session, by content digest and options (a sweep builds the same mesh once)
 const _SURFACE_CACHE = Dict{Any, Any}()
@@ -111,8 +143,8 @@ The region bounded by a surface mesh file as a HyperCloudCore shape: a `Triangle
 - `scale` multiplies the coordinates (and divides CAD curvatures): the file's units are not guessed (`scale = 1e-3`
   for a file in millimetres and a run in metres).
 - Tags: patch `k` (see [`read_surface_mesh`](@ref): the physical groups of an MSH file in the order of their tags, the
-  solids of an STL file in file order) gets the tag `tag_offset + k`. Names in `:Grid_bc` refer to these tags; give
-  the offset here rather than renumbering with `Tagged`, which the names don't see.
+  solids of an STL file in file order) gets the tag `tag_offset + k`. Names in `:Grid_bc` follow the final
+  tags, provided they identify only the selected patches. Prefer separate offsets when combining shapes.
 - `crease_angle`, `smooth_normals`: passed to the shape's constructor; `weld`, `cad_data`: to the reader.
 
 The constructor checks the mesh (closed, consistently oriented, no degenerate or duplicate elements, positive tags)
@@ -128,13 +160,13 @@ function surface_mesh(name::AbstractString; T::Union{Nothing, Type} = nothing, k
         (isempty(scope.files) ? " (the configuration names none)" : " (it names $(join(repr.(sort!(collect(keys(scope.files)))), ", ")))") *
         ". Inside a run, surface_mesh takes the name of a :Grid_surfaces entry, not a path"))
     shape, mesh = _surface_shape(scope.files[name], T === nothing ? scope.T : T; kwargs...)
-    offset = get(kwargs, :tag_offset, 0)
-    push!(scope.used, (String(name), mesh.patch_names, collect(offset .+ (1:length(mesh.patch_names)))))
+    lock(scope.lock) do
+        scope.used[shape.tags] = _SurfacePatches(String(name), mesh.patch_names, mesh.patches)
+    end
     return shape
 end
 function surface_mesh(file::SurfaceFile; T::Type = Float64, kwargs...)
-    scope = _SURFACE_SCOPE[]
-    scope === nothing || throw(ArgumentError("surface_mesh: inside a run, name a :Grid_surfaces entry instead of a SurfaceFile"))
+    _require_surface_config("surface_mesh")
     return first(_surface_shape(file, T; kwargs...))
 end
 
@@ -142,22 +174,26 @@ function _surface_shape(file::SurfaceFile, ::Type{T}; scale::Real = 1, tag_offse
                         smooth_normals::Bool = true, weld::Real = 1e-6, cad_data::Bool = true) where {T}
     isdefined(HyperCloudCore, :TriangleSurface) ||
         error("surface_mesh needs HyperCloudCore 0.12 or later (TriangleSurface, PolylineShape)")
-    (isfinite(scale) && scale > 0) || throw(ArgumentError("surface_mesh: scale must be a positive finite number, got $scale"))
+    s = Float64(scale)
+    (isfinite(s) && s > 0) || throw(ArgumentError("surface_mesh: scale must be positive and finite as Float64, got $scale"))
+    w = _surface_weld(weld, file.path)
+    angle = Float64(crease_angle)
     tag_offset >= 0 || throw(ArgumentError("surface_mesh: tag_offset must be >= 0, got $tag_offset"))
-    mesh = _cached((:mesh, file.sha256, Float64(weld), cad_data)) do
-        read_surface_mesh(file; weld, cad_data)
+    mesh = _cached((:mesh, file.sha256, w, cad_data)) do
+        _read_surface_file(file; weld = w, cad_data)
     end
-    key = (:shape, file.sha256, Float64(weld), cad_data, Float64(scale), Int(tag_offset), T, Float64(crease_angle), smooth_normals)
+    tag_offset <= typemax(Int32) - length(mesh.patch_names) ||
+        throw(ArgumentError("surface_mesh: tag_offset $tag_offset leaves no room for all patch tags"))
+    key = (:shape, file.sha256, w, cad_data, s, Int(tag_offset), T, angle, smooth_normals)
     shape = _cached(key) do
-        _mesh_shape(mesh, T, scale, tag_offset, crease_angle, smooth_normals)
+        _mesh_shape(mesh, T, s, tag_offset, angle, smooth_normals, file.path)
     end
-    return shape, mesh
+    return deepcopy(shape), mesh
 end
 
-function _mesh_shape(mesh::SurfaceMesh{D}, ::Type{T}, scale, tag_offset, crease_angle, smooth_normals) where {D, T}
-    s = Float64(scale)
-    vertices = [SVector{D, T}(v * s) for v in mesh.vertices]
-    curvatures = mesh.curvatures === nothing ? nothing : [T.(c / s) for c in mesh.curvatures]
+function _mesh_shape(mesh::SurfaceMesh{D}, ::Type{T}, scale, tag_offset, crease_angle, smooth_normals, source) where {D, T}
+    vertices = [SVector{D, T}(v * scale) for v in mesh.vertices]
+    curvatures = mesh.curvatures === nothing ? nothing : [T.(c / scale) for c in mesh.curvatures]
     normals = mesh.normals === nothing ? nothing : [SVector{D, T}(n) for n in mesh.normals]
     tags = Int(tag_offset) .+ Int.(mesh.patches)
     Shape = D == 3 ? HyperCloudCore.TriangleSurface{T} : HyperCloudCore.PolylineShape{T}
@@ -166,22 +202,21 @@ function _mesh_shape(mesh::SurfaceMesh{D}, ::Type{T}, scale, tag_offset, crease_
     catch e
         e isa HyperCloudCore.MeshDefectError || rethrow()
         patches = join(("$(tag_offset + k) $(isempty(n) ? "(unnamed)" : repr(n))" for (k, n) in enumerate(mesh.patch_names)), ", ")
-        throw(HyperCloudCore.MeshDefectError("$(e.kind) read from $(mesh.source) ($(mesh.format); tags and patches: $patches; " *
+        throw(HyperCloudCore.MeshDefectError("$(e.kind) read from $source ($(mesh.format); tags and patches: $patches; " *
                                              "coordinates scaled by $scale)", e.report))
     end
 end
 
 # --- Building a run's domain ------------------------------------------------------------------------------------------
 # HyperCloudCore's `build_domain`, with the run's `:Grid_surfaces` in scope for `surface_mesh` and the names in
-# `:Grid_bc` resolved to the tags the shape gave them. A configuration without either is built as before.
+# `:Grid_bc` resolved to the final shape's tags. An empty scope still prevents untracked file reads and
+# keeps nested builds independent.
 function _build_run_domain(grid_conf::Dict, context::Dict)
     bc_key = haskey(grid_conf, :bc) ? :bc : :bc_map
     raw = get(grid_conf, bc_key, nothing)
     named = raw isa AbstractDict && any(k -> !(k isa Integer), keys(raw))
-    haskey(grid_conf, :surfaces) || named || return build_domain(grid_conf, context)
-
     scope = _SurfaceScope(_surface_files(get(grid_conf, :surfaces, Dict{String, SurfaceFile}())),
-                          real_type(context), Tuple{String, Vector{String}, Vector{Int}}[])
+                          real_type(context), IdDict{Vector{Int32}, _SurfacePatches}(), ReentrantLock())
     conf = grid_conf
     if named
         any(v -> v isa HyperCloudCore.GeometricDomain, values(grid_conf)) &&
@@ -191,7 +226,10 @@ function _build_run_domain(grid_conf::Dict, context::Dict)
     end
     geom = Base.ScopedValues.with(() -> build_domain(conf, context), _SURFACE_SCOPE => scope)
     if named
-        resolved = _resolve_bc_names(raw, scope.used)
+        owners, patches, opaque = lock(scope.lock) do
+            _boundary_owners(geom.shape, scope.used)
+        end
+        resolved = _resolve_bc_names(raw, owners, patches, opaque)
         merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
     end
     return geom
@@ -213,53 +251,129 @@ function _surface_files(surfaces)
     return files
 end
 
-# `:Grid_bc` with names: an integer (or the text of one, "3") is that tag; "bracket" every tag of the surface's patches,
-# "bracket/inlet" the patch of that name, "bracket/3" the third patch (when no patch is named "3"). A tag named by an
-# integer or a patch overrides a whole surface; two entries of the same kind for one tag are an error.
-function _resolve_bc_names(raw::AbstractDict, used)
-    available() = begin
-        names = String[]
-        for (s, pnames, _) in used
-            push!(names, s)
-            append!(names, ("$s/" * (isempty(p) ? string(k) : p) for (k, p) in enumerate(pnames)))
+# Track the possible owners of each final tag. CSG and pose wrappers preserve tags, and integer
+# Tagged replaces them. Unknown shapes and callable retaggers can provide arbitrary tags.
+const _PatchOwner = Tuple{String, Int}
+const _TagOwners = Dict{Int, Set{Union{Nothing, _PatchOwner}}}
+
+function _boundary_owners(shape, used)
+    owners = _TagOwners()
+    patches = Dict{String, Vector{String}}()
+    opaque = _collect_boundary_owners!(owners, patches, used, shape, nothing)
+    return owners, patches, opaque
+end
+
+function _collect_boundary_owners!(owners, patches, used, shape, override)
+    HCC = HyperCloudCore
+    record(tag, owner = nothing) =
+        push!(get!(Set{Union{Nothing, _PatchOwner}}, owners, something(override, tag)), owner)
+    if shape isa Union{HCC.UnionShape, HCC.IntersectionShape}
+        opaque = false
+        for child in shape.shapes
+            opaque |= _collect_boundary_owners!(owners, patches, used, child, override)
         end
-        isempty(names) ? "none: no surface_mesh in :Grid_shape" : join(repr.(unique!(names)), ", ")
+        return opaque
+    elseif shape isa HCC.Tagged
+        tag = something(override, shape.tag)
+        tag isa Int || return true
+        return _collect_boundary_owners!(owners, patches, used, shape.shape, tag)
+    elseif shape isa Union{HCC.ComplementShape, HCC.Translated, HCC.Rotated, HCC.Moving, HCC.Posed, HCC.Extruded}
+        if shape isa HCC.Extruded && isfinite(shape.lo)
+            foreach(record, shape.cap_tags)
+        end
+        return _collect_boundary_owners!(owners, patches, used, shape.shape, override)
+    elseif shape isa Union{HCC.TriangleSurface, HCC.PolylineShape}
+        mesh = get(used, shape.tags, nothing)
+        if mesh === nothing
+            foreach(record, shape.tags)
+        else
+            length(shape.tags) == length(mesh.indices) || return true
+            patches[mesh.name] = mesh.names
+            for (tag, index) in zip(shape.tags, mesh.indices)
+                record(tag, (mesh.name, Int(index)))
+            end
+        end
+    elseif shape isa HCC.Cuboid
+        for (axis, open) in enumerate(shape.open)
+            open && continue
+            record(2axis - 1)
+            record(2axis)
+        end
+    elseif shape isa HCC.Cylinder
+        foreach(record, 1:(shape.open ? 1 : 3))
+    elseif shape isa Union{HCC.Ball, HCC.HalfSpace}
+        record(1)
+    elseif override !== nothing
+        record(override)
+    else
+        return true
     end
-    tags_of(key) = begin
-        key isa Integer && return (Int(key), 2)
-        key isa AbstractString || throw(ArgumentError(":Grid_bc: a key must be an integer tag or a name, got $(repr(key))"))
-        t = tryparse(Int, key)
-        t === nothing || return (t, 2)
+    return false
+end
+
+# Integer tags win over patches, then whole surfaces. Equal-priority entries for the same tag are
+# duplicates even when a higher-priority entry is also present.
+function _resolve_bc_names(raw::AbstractDict, owners, patches, opaque)
+    function available()
+        names = String[]
+        for (surface, pnames) in sort!(collect(patches); by = first)
+            push!(names, surface)
+            for (k, patch) in enumerate(pnames)
+                isempty(patch) || push!(names, "$surface/$patch")
+                push!(names, "$surface/$k")
+            end
+        end
+        return isempty(names) ? "none in the final shape" : join(repr.(unique!(names)), ", ")
+    end
+    fail(msg) = throw(ArgumentError(":Grid_bc: $msg; names: $(available())"))
+
+    function selection(key)
+        key isa Integer && return (3, Int(key), nothing)
+        key isa AbstractString || fail("a key must be an integer tag or a name, got $(repr(key))")
+        tag = tryparse(Int, key)
+        tag === nothing || return (3, tag, nothing)
+        opaque && fail("cannot verify boundary ownership for $(repr(key)) with a custom shape or callable Tagged; use explicit tag keys")
         surface, patch = occursin('/', key) ? split(key, '/'; limit = 2) : (key, nothing)
-        calls = filter(u -> u[1] == surface, used)
-        isempty(calls) && throw(ArgumentError(":Grid_bc: no surface $(repr(String(surface))) in :Grid_shape; names: $(available())"))
-        patch === nothing && return (sort!(unique!(reduce(vcat, (u[3] for u in calls)))), 1)
-        pnames = calls[1][2]
+        pnames = get(patches, surface, nothing)
+        pnames === nothing && fail("no surface $(repr(String(surface))) in :Grid_shape")
+        patch === nothing && return (1, nothing, (surface, nothing))
         hits = findall(==(patch), pnames)
         if isempty(hits)
             k = tryparse(Int, patch)
             (k !== nothing && 1 <= k <= length(pnames)) ||
-                throw(ArgumentError(":Grid_bc: no patch $(repr(String(patch))) in the surface $(repr(String(surface))); names: $(available())"))
+                fail("no patch $(repr(String(patch))) in the surface $(repr(String(surface)))")
             hits = [k]
         end
-        length(hits) > 1 && throw(ArgumentError(":Grid_bc: the name $(repr(String(key))) is ambiguous: the surface has " *
-            "$(length(hits)) patches named $(repr(String(patch))) (patches $(join(hits, ", "))); name them by number " *
-            "($(join(("$surface/$h" for h in hits), ", ")))"))
-        return (sort!(unique!([u[3][hits[1]] for u in calls])), 2)
+        length(hits) == 1 || fail("$(repr(String(key))) is ambiguous: the surface has $(length(hits)) patches named " *
+            "$(repr(String(patch))) (patches $(join(hits, ", "))); name them by number")
+        return (2, nothing, (surface, only(hits)))
+    end
+    matches(owner, sel) = owner !== nothing && owner[1] == sel[1] && (sel[2] === nothing || owner[2] == sel[2])
+    given = Dict{Tuple{Int, Int}, Any}()
+    winners = Dict{Int, Tuple{Int, Any, Any}}()
+    for (key, bc) in sort!(collect(raw); by = p -> string(first(p)))
+        level, tag, sel = selection(key)
+        tags = if sel === nothing
+            (tag,)
+        else
+            sort!([t for (t, group) in owners if any(owner -> matches(owner, sel), group)])
+        end
+        isempty(tags) && fail("$(repr(key)) has no boundary tags in the final shape")
+        for t in tags
+            haskey(given, (t, level)) && fail("the tag $t is given by $(repr(given[(t, level)])) and by $(repr(key))")
+            given[(t, level)] = key
+            if !haskey(winners, t) || winners[t][1] < level
+                winners[t] = (level, bc, sel)
+            end
+        end
     end
     resolved = Dict{Int, Any}()
-    given = Dict{Int, Tuple{Int, Any}}()          # tag => (level, key)
-    for (key, bc) in sort!(collect(raw); by = p -> string(first(p)))
-        tags, level = tags_of(key)
-        for t in tags
-            if haskey(given, t)
-                l, other = given[t]
-                l == level && throw(ArgumentError(":Grid_bc: the tag $t is given by $(repr(other)) and by $(repr(key))"))
-                l > level && continue
-            end
-            given[t] = (level, key)
-            resolved[t] = bc
+    for (t, (level, bc, sel)) in winners
+        if sel !== nothing && !all(owner -> matches(owner, sel), owners[t])
+            fail("the tag $t selected by $(repr(given[(t, level)])) is shared by other boundaries; " *
+                 "give them distinct tags or use an explicit tag key")
         end
+        resolved[t] = bc
     end
     return resolved
 end

@@ -274,6 +274,114 @@ end
                   occursin("8 \"zmax\"", err.kind)
         end
 
+        @testset "MSH counts, tag ranges, record arity and finite values" begin
+            v22 = read(f("box22.msh"), String)
+            v41 = read(f("box41.msh"), String)
+            malformed = f("malformed.msh")
+            function reject(text, edit, message)
+                changed = replace(text, edit; count = 1)
+                @test changed != text
+                write(malformed, changed)
+                @test_throws Regex("malformed\\.msh: line [0-9]+: .*" * message) read_surface_mesh(malformed)
+            end
+            for v in ("2.0", "2.1")
+                reject(v22, "2.2 0 8" => "$v 0 8", "version $v is not read")
+            end
+            reject(v22, "\$Nodes\n8\n" => "\$Nodes\n-8\n", "node count")
+            reject(v22, "\$Nodes\n8\n" => "\$Nodes\n8 1\n", "expected node count")
+            reject(v22, "\n102 1.0" => "\n101 1.0", "repeated node tag")
+            reject(v22, "\n2 2 2 10 1" => "\n1 2 2 10 1", "repeated element tag")
+            reject(v22, "\n2 2 2 10 1" => "\n2 2 -1 10 1", "invalid tag count")
+            reject(v22, "\n2 2 2 10 1" => "\n2 2 $(typemax(Int)) 10 1", "invalid tag count")
+            reject(v22, r"\n(2 2 2 10 1 [^\n]*)\n" => s"\n\1 101\n", "needs 3 node tags")
+            reject(v22, r"\n2 2 2 10 1 [^\n]*\n" => "\n2 2\n", "element line too short")
+            reject(v22, "\n101 0.0" => "\n101 NaN", "finite number")
+            reject(v22, "\n101 0.0" => "\n101 Inf", "finite number")
+            reject(v41, "1 8 1 8\n2 1 0 8" => "1 9 1 9\n2 1 0 8", "node block totals")
+            reject(v41, "1 8 1 8\n2 1 0 8" => "1 8 1 9\n2 1 0 8", "node tags do not match")
+            reject(v41, "1 8 1 8\n2 1 0 8" => "1 8 1 8\n2 1 0 -8", "node block count")
+            reject(v41, "6 12 1 12\n" => "6 13 1 13\n", "element block totals")
+            reject(v41, "\n12 " => "\n13 ", "element tag 13 is outside")
+            reject(v41, "\n12 " => "\n11 ", "repeated element tag")
+            reject(v41, "\n12 " => "\n12\n", "needs 3 node tags")
+            reject(v41, "\n12 " => "\n12 1 ", "needs 3 node tags")
+            reject(v41, "0 0 6 0" => "0 0 -6 0", "entity count")
+
+            cad = read(f("disc.msh"), String)
+            reject(cad, "\n3\n0\n3\n64\n2 2 " => "\n3\n0\n3\n64\n2 $(typemax(Int)) ", "wrong data arity")
+            reject(cad, "\n3\n0\n3\n64\n2 2 " => "\n3\n0\n3\n64\n2\n", "incomplete data record")
+            reject(v41, "\n22 0 0 0 1 1 1" => "\n21 0 0 0 1 1 1", "repeated entity tag")
+            reject(v41, "\n2 7 \"xmax\"" => "\n2 6 \"xmax\"", "repeated physical tag")
+
+            # The claimed million tags in a tiny truncated file must be refused before allocating a tag array.
+            truncated(n) = Vector{UInt8}(codeunits("\$MeshFormat\n4.1 0 8\n\$EndMeshFormat\n\$Nodes\n1 $n 1 $n\n1 1 0 $n\n1\n"))
+            function read_truncated(bytes)
+                try
+                    HC._read_surface_bytes(bytes, "truncated.msh")
+                catch err
+                    return err
+                end
+            end
+            small, large = truncated(10), truncated(1_000_000)
+            @test read_truncated(large) isa ArgumentError
+            @test occursin(r"truncated.msh: line 5: node count", sprint(showerror, read_truncated(large)))
+            read_truncated(small)
+            @test (@allocated read_truncated(large)) <= (@allocated read_truncated(small)) + 100_000
+
+            # Physical membership of a point and a line in a 3-D mesh is irrelevant to its boundary groups.
+            other_dims = replace(v41, "\$Entities\n0 0 6 0\n" => "\$Entities\n1 1 6 0\n91 0 0 0 2 81 82\n" *
+                "92 0 0 0 1 0 0 2 81 82 0\n", "\$Elements\n6 12 1 12\n" =>
+                "\$Elements\n8 14 1 14\n0 91 15 1\n13 1\n1 92 1 1\n14 1 2\n")
+            write(malformed, other_dims)
+            @test read_surface_mesh(malformed).patches == read_surface_mesh(f("box41.msh")).patches
+        end
+
+        @testset "STL format, facet state and welding" begin
+            path = f("modified.stl")
+            binary = read(f("boxb.stl"))
+            binary[1] = UInt8('$')
+            write(path, binary)
+            @test read_surface_mesh(path).format == "binary STL"
+            ascii = read(f("box.stl"), String)
+            write(path, replace(ascii, "  endfacet\n" => ""; count = 1))
+            @test_throws r"modified.stl: line \d+: expected `endfacet`" read_surface_mesh(path)
+            across = "solid first\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n" *
+                "endsolid first\nsolid second\nendloop\nendfacet\nendsolid second"
+            write(path, across)
+            @test_throws r"modified.stl: line 7: expected `vertex` or `endloop`" read_surface_mesh(path)
+            write(path, replace(ascii, "vertex 0.0" => "vertex -0.0"; count = 1))
+            @test length(read_surface_mesh(path; weld = 0).vertices) == 8
+            @test_throws r"modified.stl: weld tolerance .* out of range" read_surface_mesh(path; weld = 1e-21)
+            @test_throws r"modified.stl: weld tolerance .* out of range" read_surface_mesh(path; weld = floatmax(Float64))
+        end
+
+        @testset "Reader robustness under truncation and byte flips" begin
+            # Include both versions, both STL encodings and both kinds of CAD data blocks.
+            for fixture in ("box22.msh", "box41.msh", "box.stl", "boxb.stl", "disc.msh", "disc41.msh",
+                            "sphere.msh", "sphere_el.msh", "jitter.stl")
+                original = read(f(fixture))
+                stride = max(1, length(original) ÷ 256)
+                for k in 1:stride:length(original)
+                    flipped = copy(original)
+                    flipped[k] ⊻= isodd(k) ? 0x80 : 0x01
+                    for bytes in (original[1:k-1], flipped)
+                        mesh = try
+                            HC._read_surface_bytes(bytes, fixture)
+                        catch err
+                            failure = sprint(showerror, err)
+                            @test (fixture, k, err isa ArgumentError && occursin(fixture, failure) ? "" : failure) ==
+                                  (fixture, k, "")
+                            continue
+                        end
+                        @test length(mesh.elements) == length(mesh.patches) > 0 &&
+                              all(t -> all(i -> 1 <= i <= length(mesh.vertices), t), mesh.elements) &&
+                              all(k -> 1 <= k <= length(mesh.patch_names), mesh.patches) &&
+                              all(x -> all(isfinite, x), mesh.vertices)
+                    end
+                end
+            end
+        end
+
         @testset "Identity: the content of the file, not its path" begin
             V, E, P, names = square_mesh()
             a = SurfaceFile(write_msh22(f("sq.msh"), V, E, P, names))
@@ -291,6 +399,20 @@ end
             # the run uses the bytes read when the SurfaceFile was made: overwriting the file changes nothing
             write(f("sq.msh"), read(f("sq_changed.msh")))
             @test read_surface_mesh(a).vertices[3] == SVector(1.0, 1.0)
+            # A caller can edit its copy of the bytes or shape without changing another build or its hash.
+            original_hash = calculate_hash(conf(a))
+            shape = surface_mesh(a)
+            exposed = a.bytes
+            edited = Vector{UInt8}(codeunits(replace(String(copy(exposed)), "1.0 1.0 0.0" => "2.0 1.0 0.0")))
+            @test length(edited) == length(exposed)
+            copyto!(exposed, edited)
+            @test calculate_hash(conf(a)) == original_hash && a.bytes != exposed
+            @test read_surface_mesh(a).vertices[3] == SVector(1.0, 1.0)
+            @test shape_volume(surface_mesh(a)) ≈ 1
+            shape.tags[1] = 31
+            @test surface_mesh(a).tags[1] == 3 && calculate_hash(conf(a)) == original_hash
+            write(f("open_moved.msh"), read(f("open.msh")))
+            @test_throws r"read from .*open_moved.msh" surface_mesh(f("open_moved.msh"); tag_offset = 2)
             # a path in place of a SurfaceFile is refused (the hash would see the path)
             @test_throws r"give SurfaceFile" HC._build_run_domain(HC.extract_namespace(conf(f("sq.msh")), :Grid),
                                                                   Dict{Symbol, Any}(:T => Float64, :D => 2))
@@ -353,14 +475,68 @@ end
                 Dict{Symbol, Any}(:T => Float64, :D => 2))
             @test_throws r"no patch \"inlet\" in the surface \"box\"; names: \"box\", \"box/left\"" build(Dict("box/inlet" => OutflowBC()))
             @test_throws r"no surface \"wing\" in :Grid_shape" build(Dict("wing" => OutflowBC()))
-            @test_throws r"the tag 1 is given by \"1\" and by \"box/left\"" build(Dict("1" => OutflowBC(), "box/left" => OutflowBC()))
+            @test build(Dict("1" => FixedDirichlet(), "box/left" => OutflowBC(), "box" => OutflowBC())).bc_map[1] isa FixedDirichlet
+            @test_throws r"the tag 1 is given by .*; names: .*box/left" build(Dict("1" => OutflowBC(), "01" => OutflowBC(), "box" => OutflowBC()))
+            @test_throws r"the tag 1 is given by .*; names: .*box/left" build(Dict("box/1" => OutflowBC(), "box/left" => OutflowBC()))
             @test_throws r"no surface \"other\" in :Grid_surfaces \(it names \"box\"\)" build(Dict("box" => OutflowBC()); shape = "surface_mesh(\"other\")")
             @test_throws r"not a path|not a number|without '/'" build(Dict(1 => OutflowBC()); surfaces = Dict("a/b" => sq))
             same = SurfaceFile(write_msh22(f("same.msh"), V, E, P, ["wall", "wall", "bottom", "top"]))
-            @test_throws r"\"box/wall\" is ambiguous: the surface has 2 patches named \"wall\" \(patches 1, 2\)" build(
+            @test_throws r"\"box/wall\" is ambiguous: the surface has 2 patches named \"wall\" \(patches 1, 2\).*names: .*box/wall" build(
                 Dict("box/wall" => OutflowBC()); surfaces = Dict("box" => same))
+            @test_throws r"tag 8 .* shared by other boundaries" build(Dict("box/left" => OutflowBC());
+                shape = "Tagged(surface_mesh(\"box\"), 8)")
+            @test collect(keys(build(Dict("box" => OutflowBC()); shape = "Tagged(surface_mesh(\"box\"), 8)").bc_map)) == [8]
+            sharing = "union(surface_mesh(\"box\"), Translated(surface_mesh(\"other\"), SVector(T(2), T(0))))"
+            @test_throws r"tag 1 .* shared by other boundaries" build(Dict("box/left" => OutflowBC());
+                shape = sharing, surfaces = Dict("box" => sq, "other" => sq))
+            @test build(Dict("box/left" => OutflowBC(), "1" => FixedDirichlet());
+                shape = sharing, surfaces = Dict("box" => sq, "other" => sq)).bc_map[1] isa FixedDirichlet
+            @test_throws r"tag 1 .* shared by other boundaries" build(Dict("box/left" => OutflowBC());
+                shape = "Cuboid((T(-1), T(-1)), (T(2), T(2))) - surface_mesh(\"box\")")
+            @test_throws r"no surface \"box\" in :Grid_shape" build(Dict("box" => OutflowBC());
+                shape = "surface_mesh(\"box\"); Cuboid((T(0),T(0)), (T(1),T(1)))")
+            @test_throws r"callable Tagged; use explicit tag keys" build(Dict("box/left" => OutflowBC());
+                shape = "Tagged(surface_mesh(\"box\"), t -> t + 10)")
+            nested = "(HyperCloud._build_run_domain(Dict(:domain => :shape, :shape => " *
+                repr("surface_mesh(\"box\"; tag_offset = 9)") * "), Dict(:T => T)); surface_mesh(\"box\"))"
+            @test_throws r"no surface \"box\" in :Grid_surfaces \(the configuration names none\)" build(
+                Dict("box" => OutflowBC()); shape = nested)
             # the runner logs the error and returns nothing
             @test (@test_logs (:error, r"Error during") match_mode = :any run_sim(merge(mesh_params, Dict{Symbol, Any}(:Grid_bc => Dict("wing" => OutflowBC()))))) === nothing
+        end
+
+        @testset "Unregistered file reads cannot checkpoint a shape expression" begin
+            path = f("unregistered.msh")
+            original = String(sq.bytes)
+            write(path, original)
+            p = merge(base, Dict{Symbol, Any}(:Grid_shape => "surface_mesh($(repr(path)))", :tmax => 0.1, :snapshots => 2))
+            ckdir = mkpath(f("unregistered-checkpoints"))
+            set_checkpointing!(ckdir; every = 1e-9)
+            try
+                HC._INTERRUPT_AT_STEP[] = 3
+                logs, result = Test.collect_test_logs(() -> run_sim(p))
+                @test result === nothing
+                @test any(log -> haskey(log.kwargs, :exception) &&
+                    occursin(r"no surface .*the configuration names none", sprint(showerror, log.kwargs[:exception][1])), logs)
+                @test isempty(readdir(ckdir))
+                HC._INTERRUPT_AT_STEP[] = 0
+                write(path, replace(original, "1.0 1.0 0.0" => "0.9 1.0 0.0"))
+                logs, result = Test.collect_test_logs(() -> run_sim(p))
+                @test result === nothing
+                @test any(log -> haskey(log.kwargs, :exception) &&
+                    occursin(r"no surface .*the configuration names none", sprint(showerror, log.kwargs[:exception][1])), logs)
+                @test isempty(readdir(ckdir))
+                context = Dict{Symbol, Any}(:T => Float64, :D => 2)
+                for call in ("surface_mesh(SurfaceFile($(repr(path))))", "read_surface_mesh($(repr(path)))",
+                             "read_surface_mesh(HyperCloud._SURFACE_SCOPE[].files[\"box\"])")
+                    conf = Dict{Symbol, Any}(:domain => :shape, :surfaces => Dict("box" => sq), :shape => call *
+                        "; Cuboid((T(0),T(0)), (T(1),T(1)))")
+                    @test_throws r"inside a domain build.*:Grid_surfaces" HC._build_run_domain(conf, context)
+                end
+            finally
+                HC._INTERRUPT_AT_STEP[] = 0
+                set_checkpointing!(nothing)
+            end
         end
 
         @testset "Restart: a checkpointed mesh run resumes after the file moved" begin
