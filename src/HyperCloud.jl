@@ -17,6 +17,7 @@ using Random
 using Dates
 import JLD2
 import PrecompileTools
+import SHA
 
 const _PROGRESS_BAR = Ref(true)
 const _PROGRESS_INTERVAL = Ref(1.0)
