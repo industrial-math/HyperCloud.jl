@@ -77,9 +77,16 @@ keep their hashes: `:conservative` is ignored, any other value raises an `Argume
     `TriangleSurface`) is identified by its precision, its vertex and element counts and a SHA-256 digest of its
     content: the vertices, segments or triangles, tags, CAD normals and curvatures (when given), crease angle and
     `smooth_normals`, as the constructor stores them (so a matrix and a vector of points give the same identity),
-    encoded as little-endian bytes in a fixed order with lengths. The digest is the same in every session; any
-    change of these inputs (also the order of the elements, or `-0.0` for `0.0`) changes it, while the fields the
-    constructor derives (normals, adjacency, search tree, moments) are not part of it. A
+    encoded as little-endian bytes in a fixed order with lengths (CAD normals are stored as unit vectors, so a
+    normal given with another length is the same input). The digest is the same in every session; any change of
+    these inputs (also the order of the elements, or `-0.0` for `0.0`) changes it, while the fields the
+    constructor derives (facet and corner normals, adjacency, search tree, moments) are not part of it. The
+    identity determines the geometry for a crease angle given as a `Float64` (the supported way; vertices and CAD
+    data are converted to the precision before anything is derived from them): the crease angle is stored and
+    hashed as a `Float64`, while HyperCloudCore derives the sharp edges from the angle as given, so an angle given
+    with more precision than `Float64` (a `BigFloat`) is narrowed before hashing and can give a different
+    geometry at the same identity. Supported precisions are `Float32` and
+    `Float64` (other precisions are not supported), and the configuration hash needs a 64-bit Julia. A
     `Moving` piece whose motion is a function, or a `Tagged` piece with a tag function, can't be compared: give
     such a shape as a string in `:Grid_shape`. A boundary condition or wall operator of your own declares its
     identity with `PDEStudioCore.@param_struct MyBC` when its fields are data (or `param_identity`).

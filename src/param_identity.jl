@@ -38,8 +38,9 @@ if isdefined(PDEStudioCore, :param_identity)
         isdefined(HyperCloudCore, n) && @eval PDEStudioCore.@param_struct HyperCloudCore.$n
     end
     # A mesh by a digest of its content (its stored, converted input: vertices, elements, tags, CAD normals and
-    # curvatures, crease angle, `smooth_normals`, the precision), not by what the constructor derives from it (normals,
-    # adjacency, the tree, moments): a mesh written as data would be as large as the mesh. See `_mesh_digest`.
+    # curvatures, crease angle, `smooth_normals`, the precision), not by what the constructor derives from it (derived
+    # facet and corner normals, adjacency, the tree, moments): a mesh written as data would be as large as the mesh.
+    # See `_mesh_digest`.
     for n in (:PolylineShape, :TriangleSurface)
         isdefined(HyperCloudCore, n) || continue
         @eval PDEStudioCore.param_identity(m::HyperCloudCore.$n{T}) where {T} =
@@ -61,7 +62,10 @@ end
 # little-endian bytes and every array behind its length (an optional array behind a flag), so no two different
 # inputs share an encoding. Two meshes with the same digest are the same shape; a change in any vertex coordinate
 # (also `0.0` against `-0.0`), index, tag, CAD value, option or the precision changes it. The derived fields follow
-# from these and are left out.
+# from these and are left out. Exact for the supported input: precision Float32 or Float64 and a crease angle given as
+# a Float64. Core stores the angle as a Float64 but derives the sharp edges from the angle as given (`cosd` before the
+# narrowing), so a more precise angle (a BigFloat within 1e-20 of 90) can change the geometry at the same digest. A
+# non-bits precision falls back to its text below, which is not a supported canonical form.
 const _MESH_DIGEST_FORMAT = "HyperCloud mesh digest 1"
 _mesh_elements(m) = hasproperty(m, :triangles) ? m.triangles : m.segments
 
