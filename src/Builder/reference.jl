@@ -27,7 +27,7 @@ function analytical_solution(shared_params::ParamDict)
     context[:D] = D
     context[:M] = _ic_length(eq)
     
-    geom = build_domain(domain_conf, context)
+    geom = _build_run_domain(domain_conf, context)
     context[:Domain] = geom
     
     IC = build_ic(ic_conf, context)

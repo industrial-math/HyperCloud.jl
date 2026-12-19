@@ -83,7 +83,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         run, IC = _setup!(context, physics, eq, conf, params)
 
         # 2. Geometry & Grid
-        geom = build_domain(conf.Grid, context)
+        geom = _build_run_domain(conf.Grid, context)     # (with `:Grid_surfaces` and names in `:Grid_bc`)
         _check_wall_ops(run.eq, geom)
         context[:Domain] = geom
         context[:WeightConf] = conf.Weight
