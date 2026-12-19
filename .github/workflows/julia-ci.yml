@@ -31,5 +31,18 @@ jobs:
     #   julia-versions: '["1.10", "1.12", "1"]'   # the Julia versions to test (default ["1.12", "1"])
     #   os: '["ubuntu-latest", "macos-latest"]'   # the runners to test on (default ["ubuntu-latest"])
       xvfb: true                                 # tests and docs need a display (GLMakie)
+      # one job per test group (test/runtests.jl reads HYPERCLOUD_TEST_GROUP; only `examples` loads the GUI packages),
+      # the GUI group writes the shared cache; the union of the groups is the whole suite: keep the list in step with TEST_GROUPS of
+      # test/runtests.jl
+      test-groups: '["examples", "walls-conservative", "sims-bgk", "walls", "sims", "units", "sweep-a", "sweep-b"]'
+      test-group-env: HYPERCLOUD_TEST_GROUP
+      julia-num-threads: "2"
+      julia-versions-pr: '["1.12"]'              # pull requests on 1.12; pushes to main and tags also on the latest release
+      coverage-version: "1.12"                   # coverage on 1.12 only
+      coverage-pr: false                         # and only on pushes to main and tags
+      # docs build in an independent job (`ci / Documentation (parallel)`) alongside the tests; on main and tags they
+      # may deploy after failed tests (this needs approval of the deployment)
+      docs-parallel: true
+      tests-skip-paths: '["**/*.md", "docs/**", "reviews/**", "logos/**", "LICENSE", "LICENSES/**", "CITATION.cff", "REUSE.toml", "SIGNOFF.toml"]'
     #   docs: false                                # no Documenter docs
     #   aisignoff-report: false                    # no AI signoff report in the docs
