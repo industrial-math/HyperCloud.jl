@@ -11,21 +11,24 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   in 2-D; one patch per physical group, named by `$PhysicalNames`; optional `"cad_normal"` and
   `"cad_principal_curvatures"` blocks become per-vertex CAD normals and curvatures) and STL, ASCII and binary (one
   patch per `solid`, corners welded within `weld` × the bounding-box diagonal): `read_surface_mesh`. Binary MSH, other
-  versions, volume-only files, quadrangles and higher-order elements, and elements in no or two physical groups are
-  refused with a message. `surface_mesh(name; scale, tag_offset, …)` in a `:Grid_shape` string builds the
+  versions (including 2.0 and 2.1), volume-only files, and quadrangle or higher-order boundary elements are refused.
+  When the mesh uses physical groups, each retained boundary element must belong to exactly one. The MSH reader
+  checks counts, IDs, coordinates and connectivity with file and line diagnostics. STL uses a global welding tolerance
+  that can merge distinct close features. `surface_mesh(name; scale, tag_offset, …)` in a `:Grid_shape` string builds the
   `TriangleSurface` / `PolylineShape` of a file named in the new key `:Grid_surfaces => Dict(name => SurfaceFile(path))`
   (tags = `tag_offset` + patch number; units only through `scale`); in scripts it takes a path. HyperCloudCore's mesh
   checks are the load checks; their `MeshDefectError` names the file, the scale and the patches.
 - A `SurfaceFile` reads the file once and is identified in the parameters by the SHA-256 digest of its bytes and their
   count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
-  (results, checkpoints), a changed vertex another. The run builds the mesh from the bytes the digest names. A plain
-  path string in `:Grid_surfaces` is refused, since the hash would see the path. A checkpointed run resumes after the
-  file moved (same content, same hash); the checkpoint does not hold the mesh.
+  (results, checkpoints), a changed vertex another. The run uses the immutable snapshot captured by `SurfaceFile`,
+  and each shape caller gets its own copy. Shape expressions access files through registry names. A checkpointed run
+  resumes after the file moved when its content is identical.
 - Boundary conditions by name: `:Grid_bc` may be a `Dict` with `String` keys, `"bracket"` (every patch of a surface),
   `"bracket/inlet"` (a patch by name), `"bracket/3"` (by number) and `"7"` (a tag), resolved to the tags when the
-  domain is built. A patch or tag overrides a whole surface; unknown, ambiguous and doubly given names are errors that
-  list the available names. Configurations without `:Grid_surfaces` and without names build their domain as before
-  (same hashes, same results).
+  domain is built. An explicit tag overrides a patch, and a patch overrides a whole surface. Unknown and duplicate
+  names list the available names. Named conditions follow final tags, including integer `Tagged` wrappers, and reject
+  tags shared with boundaries outside the selection. Existing configurations without file reads or named boundary
+  conditions keep their hashes and results.
 
 - Parameter identities (PDEStudioCore's `param_identity`) for HyperCloudCore 0.12's `Cylinder`, `Extruded`,
   `PolylineShape` and `TriangleSurface`, so configurations with these shapes can be hashed, stored and cached

@@ -27,9 +27,12 @@ params = Dict{Symbol, Any}(
 | Gmsh MSH 2.2 or 4.1, ASCII | 3-node triangles (3-D); 2-node lines when every node lies in `z = 0` (2-D). Points, lines in 3-D and volume elements are skipped. | one per physical group of these elements, in the order of the group tags, named by `$PhysicalNames`; without physical groups one per geometric entity |
 | STL, ASCII or binary | the facets; corners closer than `weld` (default `1e-6`) times the bounding-box diagonal are one vertex | one per `solid name … endsolid` block, in file order; a binary file is one unnamed patch |
 
-Refused with a message: binary MSH, other MSH versions, files with only volume elements, quadrangles and
-higher-order elements, elements in no or in two physical groups. Facet normals of STL files are ignored: the order of
-the corners gives the orientation, outward from the region.
+The MSH reader rejects binary files, versions other than 2.2 and 4.1 (including 2.0 and 2.1), volume-only meshes,
+and quadrangle or higher-order boundary elements. When any retained boundary element belongs to a physical group,
+every retained boundary element must belong to exactly one. Malformed MSH records give the file and line.
+
+STL uses the corner order for orientation, outward from the region. The welding tolerance applies to the whole
+mesh and can merge distinct close features. Use `weld = 0` to merge only equal coordinates.
 
 The mesh must be what HyperCloudCore's constructors accept: closed, consistently oriented, without degenerate or
 duplicate elements. Their check is the check at load; a defective mesh raises a `MeshDefectError` that names the
@@ -59,8 +62,9 @@ a file in millimetres in a run in metres.
   `Cuboid(…) - surface_mesh(…)`, a fluid volume `surface_mesh(…)` itself (its inlet patch with `FixedDirichlet`),
   `Moving(surface_mesh(…), motion)`, `free_body(surface_mesh(…); density)`.
 - In scripts, `surface_mesh("geometry/bracket.msh")` (a path) or `surface_mesh(SurfaceFile(…))` returns the shape
-  directly, in `Float64` unless `T` is given; a shape instance in `:Grid_shape` is identified by the digest of the
-  mesh it holds.
+  directly, in `Float64` unless `T` is given. Construct `SurfaceFile` and call `read_surface_mesh` outside the
+  shape expression. Inside it, use a registry name with `surface_mesh`. A prebuilt mesh shape in `:Grid_shape`
+  is identified by the digest of the mesh it holds.
 
 ### What identifies a run
 
@@ -73,7 +77,8 @@ the `:Grid_shape` text, which the hash sees as it is. A plain path string in `:G
 would see the path, and a changed file would find the results of the old one. In the stored parameters (the data
 index) the entry is written as `SurfaceFile(sha256="…", size=…)`.
 
-Meshes and shapes are cached in the session by the digest and the options, so a sweep reads and builds a mesh once.
+A `SurfaceFile` keeps an immutable snapshot. Its `bytes` property returns a copy. HyperCloud caches meshes and shapes
+by digest and options and gives each caller its own copy of the shape.
 
 ### Restart from a checkpoint
 
@@ -99,11 +104,16 @@ don't collide with those of the other pieces (a box has the tags 1 to `2D`).
 | `"bracket/inlet"` | the patch named `inlet` |
 | `"bracket/3"` | the third patch (when no patch is named `3`) |
 
-An integer or a patch overrides a whole surface (`"bracket" => wall, "bracket/face7" => hot_wall`); two entries of
-the same kind for one tag are an error, as are unknown names (the message lists the available ones) and names that
-several patches share (name them by number). Names resolve to the tags that `surface_mesh` gave when the shape was
-built, also when it appears more than once in the shape. Renumbering a mesh with `Tagged` instead of `tag_offset` is
-not seen by the names.
+An explicit tag overrides a patch, and a patch overrides a whole surface. Two keys of the same kind for one tag
+are an error. Errors for unknown or ambiguous names list the available names. Use patch numbers when several patches
+have the same name.
+
+Names follow the final tags through CSG, motion and integer `Tagged` wrappers. A named condition can apply to a tag
+only when every boundary with that tag belongs to the selection. For example, after `Tagged(surface_mesh("bracket"), 8)`,
+`"bracket"` selects all of tag 8. To select a single patch of that mesh, preserve distinct patch tags with
+`tag_offset`. When several shapes share a tag, use distinct offsets to assign different conditions, or an explicit tag
+key to assign one condition to all of them. Use explicit tag keys with callable `Tagged` or custom shapes whose tag
+ownership HyperCloud cannot determine.
 
 ## Reference
 
