@@ -162,6 +162,15 @@ function icosphere_mesh(levels, r = 1.0)
     return [Tuple(r * v) for v in V], F, P, ["north", "south"]
 end
 
+@testset "Boundary keys without CAD meshes" begin
+    conf = Dict{Symbol, Any}(:domain => :shape, :shape => "Cuboid((T(0), T(0)), (T(1), T(1)))",
+                             :bc => Dict("1" => OutflowBC()))
+    ctx = Dict{Symbol, Any}(:T => Float64, :D => 2)
+    @test HC._build_run_domain(conf, ctx).bc_map[1] isa OutflowBC
+    conf[:bc] = Dict("box" => OutflowBC())
+    @test_throws r"no surface \"box\" in :Grid_shape; names: none" HC._build_run_domain(conf, ctx)
+end
+
 @testset "Geometry from CAD files" begin
     if !isdefined(HyperCloudCore, :TriangleSurface)
         @test_skip "HyperCloudCore $(pkgversion(HyperCloudCore)) has no mesh shapes"

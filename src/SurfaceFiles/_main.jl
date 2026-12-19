@@ -259,7 +259,8 @@ const _TagOwners = Dict{Int, Set{Union{Nothing, _PatchOwner}}}
 function _boundary_owners(shape, used)
     owners = _TagOwners()
     patches = Dict{String, Vector{String}}()
-    opaque = _collect_boundary_owners!(owners, patches, used, shape, nothing)
+    # Without a named mesh there are no names to resolve, including on Core versions without mesh types.
+    opaque = !isempty(used) && _collect_boundary_owners!(owners, patches, used, shape, nothing)
     return owners, patches, opaque
 end
 
