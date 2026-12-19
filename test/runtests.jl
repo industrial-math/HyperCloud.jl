@@ -245,6 +245,24 @@ function mass_change(sim)
     return trap(sim.u[end]) - trap(sim.u[1])
 end
 
+const MIXTURE_LAMBDA = [19.96 1.153; 1.153 17.52]      # He–Ar collision constants of the paper (masses 1 and 10 here)
+
+"1-D two-species mixture (masses 1 and 10) with a smooth periodic wave of both species' number densities and energies."
+mixture_wave_params(N; epsilon = 1e-2, kappa = epsilon, masses = (1.0, 10.0), lambda = MIXTURE_LAMBDA, Nv = (16, 12), vmax = (8.0, 4.0),
+                    gamma = 5 / 3, stepper = :ARS222, tmax = 0.1,
+                    a = (0.1, 0.0, 0.152, 0.03, 0.0, 0.0069), c = (1.0, 0.2, 1.52, 0.3, -0.03, 0.069)) = Dict{Symbol, Any}(
+    :PDE_name => :bgk_mixture, :PDE_D => 1, :PDE_masses => masses, :PDE_lambda => lambda, :PDE_epsilon => epsilon, :PDE_kappa => kappa,
+    :PDE_Nv => Nv, :PDE_vmax => vmax, :PDE_gamma => gamma,
+    :sim_func_name => :run_bgk_simulation, :tmax => tmax, :snapshots => 2,
+    :Grid_domain => :rectangular, :Grid_mins => (0.0,), :Grid_maxs => (1.0,), :Grid_Ns => (N,),
+    :Grid_periodic => true, :Grid_randomness_factor => (0.0,), :Grid_seed => 42, :Grid_mover => :none,
+    :Weight_name => :exponential, :Weight_alpha => 1.0, :Weight_range => 5.5,
+    :IC_name => :sine, :IC_a => a, :IC_period => (1.0,), :IC_c_offset => c,
+    :Time_CFL => 0.2, :Time_stepper => stepper,
+    :Scheme_name => :MUSCL, :Scheme_order => 2, :Flux_name => :Rusanov, :Limiter_name => :none,
+    :MOOD_criterion => :none,
+)
+
 const IMEX_STEPPERS = (:ARS222, :ARS233, :IMEXEuler, :PRSSP3, :SSP332)
 
 # Master-dict entries that currently fail the sweep. They are reported as "Broken"
@@ -262,16 +280,18 @@ const KNOWN_BROKEN_METHODS = Dict{String, String}()
 #                              this process, one after the other.
 #   HYPERCLOUD_TEST_GROUP=name runs one group in this process (what the parallel runner starts).
 # The parallel runner starts the groups in this order, the longest first (with fewer processes than groups, a long
-# group started last decides the wall time). Tests that compile the same type combinations belong in one group.
+# group started last decides the wall time). Tests that compile the same type combinations belong in one group, but
+# with one CI job per group the longest group sets the wall time: keep them balanced (the runs on a split state of
+# sims_walls_devices.jl are apart from sims_walls.jl, the BGK runs of sims_bgk.jl apart from the block form).
 const TEST_GROUPS = [
     "walls-conservative" => ["walls_conservative.jl"],
-    "sims-bgk"           => ["sims_bgk.jl", "blocks.jl"],
+    "sims-bgk"           => ["blocks.jl"],
     "walls"              => ["sims_walls.jl"],
-    "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl"],
+    "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl", "sims_bgk.jl"],
+    "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl", "bugs_decisions.jl", "bugs_bgk_threading.jl", "sims_walls_devices.jl"],
     "examples"           => ["examples.jl", "sims_sod.jl"],
     "sweep-a"            => ["sims_sweep.jl"],
     "sweep-b"            => ["sims_sweep.jl"],
-    "units"              => ["units.jl", "param_identity.jl", "bugs_kinetic.jl", "bugs_decisions.jl", "bugs_bgk_threading.jl"],
 ]
 const TEST_GROUP = get(ENV, "HYPERCLOUD_TEST_GROUP", "")
 TEST_GROUP == "" || TEST_GROUP in first.(TEST_GROUPS) ||
