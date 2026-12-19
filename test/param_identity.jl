@@ -37,6 +37,106 @@
         @test_throws r":Grid_shape.motion is a function" calculate_hash(Dict(:Grid_shape => moving))
         @test calculate_hash(Dict(:Grid_shape => "Moving(Tagged(HalfSpace((T(1),), (T(1),)), 2), translating((-T(0.5),)))")) isa String
 
+        # The shapes of HyperCloudCore 0.12 (nothing to declare with 0.11)
+        if isdefined(HCC, :PolylineShape)
+            @testset "Cylinder, Extruded and mesh shapes" begin
+                # Cylinder and Extruded by their fields (a cylinder stores its first endpoint, unit axis and length)
+                cyl = HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 0.0, 2.0), 0.5)
+                @test text(cyl) == "Cylinder(a=Float64[0.0, 0.0, 0.0], axis=Float64[0.0, 0.0, 1.0], len=2.0, radius=0.5, open=false)"
+                @test hash_of(cyl) == hash_of(HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 0.0, 2.0), 0.5))
+                for other in (HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 0.0, 2.0), 0.5; open = true),
+                              HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 0.0, 2.0), 0.6),
+                              HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 0.0, 3.0), 0.5),
+                              HCC.Cylinder((0.0, 0.0, 1.0), (0.0, 0.0, 3.0), 0.5),
+                              HCC.Cylinder((0.0, 0.0, 0.0), (0.0, 2.0, 0.0), 0.5),
+                              HCC.Cylinder((0.0f0, 0.0f0, 0.0f0), (0.0f0, 0.0f0, 2.0f0), 0.5f0))
+                    @test hash_of(other) != hash_of(cyl)
+                end
+                disc = HCC.Ball((0.0, 0.0), 1.0)
+                ext = HCC.Extruded(disc, 3, 0.0, 1.0)
+                @test text(ext) == "Extruded(shape=Ball(center=Float64[0.0, 0.0], radius=1.0), axis=3, lo=0.0, hi=1.0, cap_tags=(5, 6))"
+                @test text(HCC.Extruded(disc, 1)) == "Extruded(shape=Ball(center=Float64[0.0, 0.0], radius=1.0), axis=1, lo=-Inf, hi=Inf, cap_tags=(5, 6))"
+                for other in (HCC.Extruded(HCC.Ball((0.0, 0.0), 2.0), 3, 0.0, 1.0), HCC.Extruded(disc, 2, 0.0, 1.0),
+                              HCC.Extruded(disc, 3, -1.0, 1.0), HCC.Extruded(disc, 3, 0.0, 2.0),
+                              HCC.Extruded(disc, 3, 0.0, 1.0; cap_tags = (5, 7)), HCC.Extruded(disc, 3))
+                    @test hash_of(other) != hash_of(ext)
+                end
+
+                # Meshes by a digest of their content: the converted input, however it was given
+                sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                segs = [(1, 2), (2, 3), (3, 4), (4, 1)]
+                square(; v = sq, s = segs, kw...) = HCC.PolylineShape(v, s; kw...)
+                tet_v = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+                tet_f = [(1, 3, 2), (1, 2, 4), (2, 3, 4), (1, 4, 3)]
+                tet(; v = tet_v, f = tet_f, kw...) = HCC.TriangleSurface(v, f; kw...)
+                pid = PDEStudioCore.param_identity
+                # pinned: the digest is the same in every session and on every machine (format "HyperCloud mesh digest 1")
+                @test pid(square()) == (; precision = Float64, vertices = 4, elements = 4,
+                                        sha256 = "0e22f60a7951238214296aa42fb764eec639911f5c906f07328a915a2eb17cc7")
+                @test pid(tet()) == (; precision = Float64, vertices = 4, elements = 4,
+                                     sha256 = "49660cde0f6c009dbc3731f7d10031382ac764fd594090cdaa5d1af4b5880d72")
+                @test startswith(text(square()), "PolylineShape(precision=Float64, vertices=4, elements=4, sha256=\"")
+                # the same input in other forms: equal (a 2 × n matrix, SVectors, Int32 indices, default options spelled out)
+                for same in (square(v = [0.0 1.0 1.0 0.0; 0.0 0.0 1.0 1.0], s = [1 2 3 4; 2 3 4 1]),
+                             square(v = HCC.SVector{2}.(sq), s = [Int32.(e) for e in segs]),
+                             square(tags = [1, 1, 1, 1], crease_angle = 30, smooth_normals = true))
+                    @test hash_of(same) == hash_of(square())
+                end
+                @test hash_of(tet(v = reduce(hcat, collect.(tet_v)), f = reduce(hcat, collect.(tet_f)))) == hash_of(tet())
+                # every input tells meshes apart: vertices, elements, tags, CAD normals and curvatures, options, precision
+                n2 = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                for other in (square(v = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.5)]),
+                              square(v = [(-0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]),
+                              square(s = [(2, 3), (3, 4), (4, 1), (1, 2)]),   # (the same square, the segments in another order)
+                              square(tags = [1, 2, 1, 1]), square(normals = n2), square(curvatures = [0.0, 0.0, 0.0, 0.0]),
+                              square(normals = n2, curvatures = [0.0, 0.0, 0.0, 0.0]),
+                              square(crease_angle = 45), square(smooth_normals = false),
+                              HCC.PolylineShape{Float32}(sq, segs))
+                    @test hash_of(other) != hash_of(square())
+                end
+                @test hash_of(square(normals = n2)) != hash_of(square(normals = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.1)]))
+                @test hash_of(square(curvatures = [0.0, 0.0, 0.0, 0.0])) != hash_of(square(curvatures = [0.0, 0.0, 0.0, 1.0]))
+                @test pid(HCC.PolylineShape{Float32}(sq, segs)).precision == Float32
+                id3 = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+                for other in (tet(v = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 2.0)]),
+                              tet(f = [(3, 2, 1), (1, 2, 4), (2, 3, 4), (1, 4, 3)]),   # (a triangle's corners rotated)
+                              tet(tags = [1, 1, 2, 1]), tet(normals = [(-1.0, -1.0, -1.0), (1.0, -1.0, -1.0), (-1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)]),
+                              tet(curvatures = [0id3, 0id3, 0id3, 0id3]), tet(crease_angle = 60), tet(smooth_normals = false),
+                              HCC.TriangleSurface{Float32}(tet_v, tet_f))
+                    @test hash_of(other) != hash_of(tet())
+                end
+                # the digest is the same on every thread (a pure function of the stored input)
+                @test all(==(pid(tet()).sha256), fetch.([Threads.@spawn(pid(tet()).sha256) for _ in 1:4]))
+
+                # A configuration with a mesh shape: hashed, normalized, run and found again in the cache
+                shape = HCC.Cuboid((-2.0, -2.0), (2.0, 2.0)) - HCC.Tagged(square(v = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]), 5)
+                params = Dict{Symbol, Any}(
+                    :sim_func_name => :run_simulation, :tmax => 0.02, :snapshots => 1, :remove_ghosts => false,
+                    :Grid_domain => :shape, :Grid_shape => shape, :Grid_Ns => (12, 12), :Grid_periodic => false,
+                    :Grid_randomness_factor => (0.0, 0.0), :Grid_seed => 1, :Grid_mover => :none,
+                    :Grid_bc => Dict{Int, AbstractBoundaryCondition}(t => OutflowBC() for t in 1:5),
+                    :Weight_name => :exponential, :Weight_alpha => 1.0, :Weight_range => 2.5, :Time_CFL => 0.2,
+                    :IC_name => :gauss, :IC_a => (1.0,), :IC_b => (0.0, 0.0), :IC_width => 1.0,
+                    :PDE_name => :linear, :PDE_velocities => ((1.0,), (1.0,)))
+                merge!(params, UPWIND1)
+                @test calculate_hash(params) == calculate_hash(merge(params, Dict(:Grid_shape => HCC.Cuboid((-2.0, -2.0), (2.0, 2.0)) -
+                    HCC.Tagged(square(v = [-0.5 0.5 0.5 -0.5; -0.5 -0.5 0.5 0.5]), 5))))
+                @test calculate_hash(params) != calculate_hash(merge(params, Dict(:Grid_shape => HCC.Cuboid((-2.0, -2.0), (2.0, 2.0)) -
+                    HCC.Tagged(square(v = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)], tags = [1, 1, 2, 1]), 5))))
+                conf = SimulationConfig(params, Dict{Symbol, Dict{Symbol, Any}}(), Symbol[])
+                old_path = get_save_path()
+                set_save_path!(mktempdir())
+                try
+                    summary = run_all_simulations(conf; force_overwrite = true, calculate_stats = false)
+                    @test length(summary.ran) == 1 && isempty(summary.failed) && isempty(summary.empty)
+                    @test does_sim_data_exist(only(generate_tasks(conf)))
+                    @test length(run_all_simulations(conf; calculate_stats = false).cached) == 1
+                finally
+                    set_save_path!(old_path)
+                end
+            end
+        end
+
         # Every run of the shipped examples is made of data or declared values
         for config in (advection_2d(), burgers_kinetic(), euler_1d_sod(), bgk_1d_sod(), euler_1d_piston())
             @test all(t -> calculate_hash(t) isa String, generate_tasks(config))
