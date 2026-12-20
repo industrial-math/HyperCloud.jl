@@ -33,6 +33,71 @@ In 1-D what is left at a moving wall is first order and bounded. In the lid-driv
 
 Ghosts behind the corners and edges of a box are reflected in the face whose tag they carry (HyperCloudCore's ghost geometry), so a uniform flow along slip walls survives the corners with an inflow and an outflow exactly. All of them need a shape-based domain (`:Grid_domain => :rectangular`, `:spherical` or `:shape`); the walls of a box are tagged `2d − 1` / `2d` per axis, so `:Grid_bc => Dict(1 => FixedDirichlet(), 2 => slip_wall())` is a tube with an inflow on the left and a wall on the right. `degree` and `bounded` of the underlying `MirrorBC` are keyword arguments of both constructors.
 
+## Shared wall density and conservative interior weights
+
+`:Flux_shared_wall_tags` selects faces that share one normal emission density per particle, face and species.
+Use a fixed 2-D or 3-D box, a static cloud and fully accommodating conservative diffuse walls at a prescribed
+wall temperature. On selected faces the velocity must be tangential. With standard face tags, `(3, 4)` selects
+the bottom and top of a 2-D Couette channel. Use MUSCL without active first-order moment correction on one device.
+Other conservative diffuse faces close their ghost pairs individually.
+
+`:Scheme_conservative_plain_weights => true` projects the cached linear divergence weights so each pair of
+plain interior particles exchanges equal and opposite volume-weighted fluxes. Use a static cloud with particle
+adaptivity disabled and streamed MUSCL of order 1 or 2. Set `:Scheme_streamed => true` for the standard BGK form.
+Use `:Grid_volumes => :mls` to measure mass with the same volumes. A fixed Couette box can use these settings.
+
+```julia
+params[:Flux_shared_wall_tags] = (3, 4)
+params[:Scheme_streamed] = true
+params[:Scheme_conservative_plain_weights] = true
+```
+
+In the Couette measurements, sharing the density brought the near-lid gas speed from `0.703` to `0.980` times
+the lid speed. Adding the projected weights reduced the relative mass drift from `−2.6e−2` to `−1.6e−11` on a
+16 × 64 channel. With both options, the drift in a jittered 32 × 32 cavity with MOODk went from `+2.0e−6`
+to `−1.4e−13`.
+
+Omit the keys to keep the pairwise wall closure, the original interior weights and the existing configuration
+hash. PDEStudioCore includes explicitly supplied parameter entries in the hash, including `()` and `false`.
+Using either option requires a HyperCloudCore release that includes both features.
+
+## Known limit: moving diffusive walls on jittered clouds
+
+Both options below are off by default, and the defaults are unchanged. A conservative diffuse wall that moves
+along its own face (a lid: a wall at rest with a tangential wall velocity) on a **jittered** cloud with the
+default pairwise closure drives the adjacent gas to only about 0.70 of the wall speed. On lattices, and with
+ghost-state walls, the gas next to the wall reaches about 0.95 to 1.0 of the wall speed. In an 8 × 32 Couette
+channel the near-wall gas speed was 0.703 of the wall speed (fitted slope 0.707).
+
+## Optional fixes
+
+**Option 1: `:Flux_shared_wall_tags`** (fixed box faces, MUSCL; see [Shared wall density and conservative interior
+weights](@ref)) fixes the wall speed: 0.980 of the wall speed in the same Couette channel (fitted slope 0.707 → 1.046). Alone it makes the
+mass drift on jittered clouds worse: a relative drift of magnitude 3.6e-2 in a 16 × 64 Couette channel, and from
+−2.4e-2 to −6.1e-2 in a 128² lid-driven cavity at Re 400 on a V100. On a device the dynamic wall-pair kernel goes
+from 254 to 255 registers and from 136 B to 216 B of stack (NVPTX probe; not yet profiled on a GPU). The step
+time grows by about 3 to 5 %.
+
+**Option 2: `:Scheme_conservative_plain_weights`** (static clouds, streamed MUSCL with a linear divergence fit, the
+MUSCL2 family: `:Scheme_order` 1 or 2) brings the mass drift to round-off. Higher-degree fits
+(MUSCL3 and up), moving grids and moving wall geometry, and particle adaptivity are refused, and the option needs
+`:Scheme_streamed => true`. In the 128² cavity at Re 400 on a V100 the drift went from −6.05e-2 to −9e-10 together with
+option 1. With option 2 alone the drift is at round-off and the lid speed is unchanged. Warm setup took 1.2, 2.8,
+12.2 and 36.9 ms at 24², 32², 48² and 64² in 2-D. A 32³ cloud in 3-D took 130 s and 2.75 GB (CG), so setup in 3-D
+beyond 16³ is slow. Peak device memory was unchanged in the 2-D V100 runs (442 MiB at 128²); it was not measured
+in 3-D. The step time grows by about 2 to 5 %.
+
+**Both together** (V100, cavity at Re 100, 128²): the mass drift went from −3.0e-2 to −2.2e-10, the gas next to
+the lid moves at 0.98 to 1.0 of the lid speed, and the centreline error against Ghia et al. went from 0.245 to
+0.092 U (Re 400, 128²: from 0.352 to 0.273 U). The options do **not** remove the remaining error against Ghia
+et al.: that error is numerical viscosity (under investigation), not the walls.
+
+**Guidance.** Do not enable the options by default. Enable option 1 when the speed of a moving diffusive wall
+matters, option 2 when round-off mass conservation matters in a closed domain on a static MUSCL2 cloud, and both
+for a cavity-type case. Ghost-state walls (`MirrorBC`, `ExtrapolationBC`; see HyperCloudCore's
+[Boundary Conditions](@extref HyperCloudCore Boundary-Conditions) for where each applies) are an alternative where mass conservation is not critical: at Re 100 their centreline error was 0.064 U at 128² and 0.0165 U at
+256².
+
 ## Moving walls
 
 A `Moving` piece of the shape carries its ghosts along and the cloud makes way for it (HyperCloudCore places the ghosts at every stage time and sweeps the interior after every step). The wall velocity, acceleration, spin and curvature reach the operators through the `WallPoint`: the slip wall reflects the normal velocity relative to the wall, and at an accelerating, rotating or curved wall gives the mirrored state the normal momentum of the fluid along the wall, `∂p/∂n = −ρ (n·a + 2 n·Ω(u − w) − u_t·H u_t)`, with the tangential velocity of an irrotational flow (see [`SlipWall`](@ref); the even mirror, `∂p/∂n = 0`, left a first-order error next to an oscillating piston and at static curved walls, and the material acceleration alone stirred a gas at rest around a spinning disc); the diffuse wall emits at the wall velocity. A piston driven into a gas at rest:

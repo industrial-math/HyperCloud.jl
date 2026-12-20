@@ -168,7 +168,24 @@ end
 # The run's numerical flux: with the wall faces of the grid's conditions that close their pairs
 function _run_flux(flux_conf::Dict, context::Dict)
     flux = build_flux(flux_conf, context)
-    (haskey(context, :Grid) && haskey(context, :Equation)) || return flux
+    shared = get(flux_conf, :shared_wall_tags, ())
+    shared isa Tuple || throw(ArgumentError(":Flux_shared_wall_tags must be a tuple of face tags, e.g. (3, 4)"))
+    if !(haskey(context, :Grid) && haskey(context, :Equation))
+        shared === () || throw(ArgumentError(":Flux_shared_wall_tags requires a grid and an equation"))
+        return flux
+    end
     eq = context[:Equation]
-    return HyperCloudCore.wall_faces(flux, eq, context[:Grid]; storage = storage_type(context), blocks = eq isa Union{BGKBlocks, MixtureBlocks})
+    pg = context[:Grid]
+    storage = storage_type(context)
+    blocks = eq isa Union{BGKBlocks, MixtureBlocks}
+    shared === () && return HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks)
+    walls = HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, shared_wall_tags = shared)
+    for tag in shared
+        wall = HyperCloudCore._wall_op(pg.geometry.bc_map[tag])
+        if wall isa DiffuseWall && wall.velocity !== nothing
+            iszero(wall.velocity[cld(Int(tag), 2)]) ||
+                throw(ArgumentError("With :Flux_shared_wall_tags, the velocity of diffuse wall tag $tag must be tangential to its face"))
+        end
+    end
+    return walls
 end

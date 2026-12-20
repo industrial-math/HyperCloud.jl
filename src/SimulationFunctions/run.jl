@@ -92,10 +92,16 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             adaptivity = build_adaptivity(conf.Adapt, context)
 
             # 3. Spatial Schemes
+            scheme_conf = _scheme_conf(run, params)
+            shared = get(conf.Flux, :shared_wall_tags, ())
+            if shared isa Tuple && !isempty(shared) && get(scheme_conf, :name, nothing) !== :MUSCL
+                throw(ArgumentError(":Flux_shared_wall_tags requires :Scheme_name => :MUSCL. Use MUSCL or remove the selection"))
+            end
+            _check_conservative_plain_weights(scheme_conf, pg, adaptivity)
             context[:Flux]    = _run_flux(conf.Flux, context)
             context[:Limiter] = build_limiter(conf.Limiter, context)
             context[:MOOD]    = build_mood(conf.MOOD, context)
-            context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
+            context[:Scheme]  = build_scheme(scheme_conf, context)
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
@@ -205,6 +211,26 @@ _save_relax(params::ParamDict) = get(params, :save_relax, false)
 # =========================================================================
 # CONFIGURATION CHECKS
 # =========================================================================
+
+function _check_conservative_plain_weights(conf::Dict, pg, adaptivity)
+    enabled = get(conf, :conservative_plain_weights, false)
+    enabled isa Bool || throw(ArgumentError(":Scheme_conservative_plain_weights must be a Bool"))
+    enabled || return nothing
+    get(conf, :name, nothing) === :MUSCL ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights requires :Scheme_name => :MUSCL"))
+    order = get(conf, :order, nothing)
+    (order === 1 || order === 2) ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights requires MUSCL1 or MUSCL2 with a linear divergence fit"))
+    get(conf, :streamed, false) === true ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights requires :Scheme_streamed => true"))
+    adaptivity === nothing ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights requires particle adaptivity to be disabled (:Adapt_enabled => false)"))
+    !HyperCloudCore._is_moving(pg) ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights requires a static grid (:Grid_mover => :none) and stationary wall geometry"))
+    !(order == 1 && get(conf, :moment_correction, false) === true) ||
+        throw(ArgumentError(":Scheme_conservative_plain_weights cannot be combined with first-order :Scheme_moment_correction"))
+    return nothing
+end
 
 # The final time of a run: `:Time_tmax`, or the plain `:tmax` (looked up only when the namespaced key is absent, so a
 # configuration with `:Time_tmax` alone runs)
