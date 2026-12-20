@@ -71,9 +71,9 @@ content:
   group tags, with the group's name (`\$PhysicalNames`); without any physical group, every geometric entity is one
   patch. Optional blocks: `"cad_normal"` (`\$ElementNodeData`, one normal per element corner) and
   `"cad_principal_curvatures"` (in 3-D `κ₁ κ₂ d₁ d₂`, 8 components; in 2-D `κ`; as `\$ElementData` per element or
-  `\$ElementNodeData` per corner) become per-vertex CAD normals (the normalised mean of the corner normals) and
-  curvatures (the mean; in 3-D the matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'`, with `κ > 0` where the region is convex, as
-  HyperCloudCore's `curvatures`). `cad_data = false` ignores the blocks. Refused: binary files, other versions (including 2.0 and 2.1),
+  `\$ElementNodeData` per corner). The reader keeps the corner samples and their vertex means. Curvature is
+  positive where the region is convex; in 3-D it is stored as the matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'`.
+  `cad_data = false` ignores the blocks. Refused: binary files, other versions (including 2.0 and 2.1),
   volume-only files, higher-order or quadrangle boundary elements and boundary elements in multiple physical groups.
   When any boundary element has a physical group, all boundary elements must have one.
 - **STL, ASCII or binary.** Every `solid name … endsolid` block is one patch named `name` (a binary file is one
@@ -85,8 +85,10 @@ Call this reader while preparing the configuration or from a script with no acti
 [`surface_mesh(name)`](@ref surface_mesh) with a file in `:Grid_surfaces`.
 
 The result (`SurfaceMesh{D}`) has the fields `vertices`, `elements`, `patches` (the patch index of each element),
-`patch_names`, `normals`, `curvatures`, `format`, `source`, and prints its patch table. It is not checked here:
-[`surface_mesh`](@ref) builds the shape, whose constructor checks the mesh.
+`patch_names`, `normals` (the normalised means), `curvatures` (vertex means), `corner_normals` (unit vectors),
+`corner_curvatures`, `format`, and `source`, and prints its patch table. The corner fields are flat vectors in
+element and local corner order, or `nothing` when their per-corner block is absent. The shape constructor checks
+mesh connectivity when [`surface_mesh`](@ref) builds the shape.
 """
 function read_surface_mesh(file::SurfaceFile; kwargs...)
     _require_surface_config("read_surface_mesh")
@@ -149,6 +151,8 @@ The region bounded by a surface mesh file as a HyperCloudCore shape: a `Triangle
   In scripts with no active HyperCloud runs, use `surface_mesh(SurfaceFile(path))`. The precision defaults to `Float64`.
 - `scale` multiplies the coordinates (and divides CAD curvatures): the file's units are not guessed (`scale = 1e-3`
   for a file in millimetres and a run in metres).
+- With HyperCloudCore 0.12.2 or later, per-corner CAD curvatures are used on their own triangles or segments.
+  Per-element curvature blocks and older Core versions use the vertex means. Core 0.12.2 takes CAD normals per vertex.
 - Tags: patch `k` (see [`read_surface_mesh`](@ref): the physical groups of an MSH file in the order of their tags, the
   solids of an STL file in file order) gets the tag `tag_offset + k`. Names in `:Grid_bc` follow the final
   tags, provided they identify only the selected patches. Use small, non-overlapping offsets when combining shapes.
@@ -202,11 +206,15 @@ end
 
 function _mesh_shape(mesh::SurfaceMesh{D}, ::Type{T}, scale, tag_offset, crease_angle, smooth_normals, source) where {D, T}
     vertices = [SVector{D, T}(v * scale) for v in mesh.vertices]
-    curvatures = mesh.curvatures === nothing ? nothing : [T.(c / scale) for c in mesh.curvatures]
     normals = mesh.normals === nothing ? nothing : [SVector{D, T}(n) for n in mesh.normals]
     tags = Int(tag_offset) .+ Int.(mesh.patches)
     Shape = D == 3 ? HyperCloudCore.TriangleSurface{T} : HyperCloudCore.PolylineShape{T}
     try
+        if mesh.corner_curvatures !== nothing && hasfield(Shape, :corner_curvatures)
+            corner_curvatures = [T.(c / scale) for c in mesh.corner_curvatures]
+            return Shape(vertices, mesh.elements; tags, normals, corner_curvatures, crease_angle, smooth_normals)
+        end
+        curvatures = mesh.curvatures === nothing ? nothing : [T.(c / scale) for c in mesh.curvatures]
         return Shape(vertices, mesh.elements; tags, normals, curvatures, crease_angle, smooth_normals)
     catch e
         e isa HyperCloudCore.MeshDefectError || rethrow()

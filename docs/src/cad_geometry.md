@@ -45,10 +45,15 @@ and every query runs on the host, as for every shape.
 **CAD normals and curvatures** (MSH only, optional, `cad_data = false` ignores them): an `$ElementNodeData` block
 named `"cad_normal"` with one normal per element corner (3 components), and a block named
 `"cad_principal_curvatures"`: in 3-D `κ₁ κ₂ d₁ d₂` (8 components: the principal curvatures and directions), in 2-D
-`κ` (1 component), as `$ElementData` (per element) or `$ElementNodeData` (per corner). Every vertex gets the normalised
-mean of its corner normals and the mean of its curvature samples (in 3-D the matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'`), with
-`κ > 0` where the region is convex. HyperCloudCore uses them where they agree with the facets (see its page).
+`κ` (1 component), as `$ElementData` (per element) or `$ElementNodeData` (per corner). Positive curvature means
+the region is convex. In 3-D the reader forms the symmetric matrix `κ₁ d₁ d₁' + κ₂ d₂ d₂'` at each sample.
 Curvatures without principal directions (2 components in 3-D) are refused.
+
+With HyperCloudCore 0.12.2 or later, the shape interpolates CAD corner curvatures on each triangle or segment
+independently. A flat face meeting a fillet tangentially stays flat up to the seam, while the fillet keeps its own
+curvature. Per-element curvature blocks and older Core versions use vertex averages. The reader also preserves the
+corner normals. Core 0.12.2 accepts vertex normals, so shape construction supplies their normalised vertex averages
+and Core applies its normal agreement rules.
 
 **Units** are not guessed: `scale` multiplies the coordinates (and divides the curvatures), e.g. `scale = 1e-3` for
 a file in millimetres in a run in metres.
@@ -90,6 +95,15 @@ in `:Grid_surfaces`. The generic PDEStudioCore `calculate_hash` also accepts dic
 and hashes their text. Use `SurfaceFile` before hashing or submitting a run to a sweep. The data index records
 each entry as `SurfaceFile(sha256="…", size=…)`.
 
+A `SurfaceFile` digest already covers the CAD blocks in the captured bytes, including when `cad_data = false`.
+When the parameters contain a constructed mesh shape, its digest includes the stored corner curvatures if present.
+The digest uses the stored vertex normal data, and meshes without corner curvatures keep their previous encoding.
+A `SurfaceFile` key, in contrast, still names the same bytes, so a file with corner curvature data keeps its hash
+while its grid now uses the per-corner values. Recompute any cached runs that used vertex-averaged corner curvature
+through `SurfaceFile` to see the new results. An interrupted run of such a file needs a fresh checkpoint directory
+(or its old checkpoint moved aside): the checkpoint has the same key, is accepted across package versions, and
+restores the wall curvatures of the old grid.
+
 A `SurfaceFile` keeps an immutable snapshot. Its `bytes` property returns a copy. HyperCloud caches meshes and shapes
 by digest and options and gives each caller its own copy of the shape.
 
@@ -100,6 +114,8 @@ is rebuilt from its configuration, as every run is: the `SurfaceFile` must be ma
 content, which may now be at another path, and the grid is the one the interrupted run had. A file with other
 content gives another hash and starts a run of its own rather than resuming one that doesn't belong to it. The
 checkpoint does not hold the mesh: a configuration whose file is gone can't be built (its identity needs the content).
+A checkpoint of a file with corner curvature data written by an earlier HyperCloud release holds vertex-averaged
+wall curvatures and is resumed all the same; see the upgrade note above.
 
 ## Boundary conditions by name
 
@@ -190,10 +206,6 @@ properties works; this is what cad2surf produces:
 - **Orientation:** the mesh bounds the region it describes, and the normals point out of it, i.e. out of the fluid
   when the solid is the fluid region. For flow around a body, either convert the fluid (the channel minus the body)
   or subtract a body mesh in `:Grid_shape`.
-- **Known reader limit:** the reader averages the per-corner CAD curvatures per vertex. At a tangent seam (a plane
-  meeting a fillet) the vertex gets the mean of both sides; HyperCloudCore 0.12.2's per-corner input
-  (`corner_curvatures`) is not used by the reader yet.
-
 ## Reference
 
 ```@docs

@@ -9,7 +9,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 - Geometry from CAD files (page "Geometry from CAD Files"; needs HyperCloudCore 0.12 for the shapes). Readers
   (standard library only) for Gmsh MSH 2.2 and 4.1 ASCII (3-node triangles in 3-D, 2-node lines in the plane `z = 0`
   in 2-D; one patch per physical group, named by `$PhysicalNames`; optional `"cad_normal"` and
-  `"cad_principal_curvatures"` blocks become per-vertex CAD normals and curvatures) and STL, ASCII and binary (one
+  `"cad_principal_curvatures"` blocks supply CAD normals and curvatures) and STL, ASCII and binary (one
   patch per `solid`, corners welded within `weld` × the bounding-box diagonal): `read_surface_mesh`. Binary MSH, other
   versions (including 2.0 and 2.1), volume-only files, and quadrangle or higher-order boundary elements are refused.
   When the mesh uses physical groups, each retained boundary element must belong to exactly one. The MSH reader
@@ -20,6 +20,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   `TriangleSurface` / `PolylineShape` of a file named in the new key `:Grid_surfaces => Dict(name => SurfaceFile(path))`
   (tags = `tag_offset` + patch number; units only through `scale`). Scripts pass a `SurfaceFile` explicitly. HyperCloudCore's mesh
   checks are the load checks; their `MeshDefectError` names the file, the scale and the patches.
+- Gmsh `$ElementNodeData` CAD samples are preserved in triangle and segment corner order. With HyperCloudCore
+  0.12.2 or later, `surface_mesh` supplies the corner curvatures to the shape so each side of a tangent seam
+  keeps its own curvature. Per-element curvature blocks and older Core versions use the vertex means.
+  CAD normals still reach Core 0.12.2 as normalised vertex means. Parameter identities of constructed shapes
+  include corner curvature when present, preserving the existing digest encoding otherwise.
 - A `SurfaceFile` reads the file once and is identified in the parameters by the SHA-256 digest of its bytes and their
   count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
   (sweeps, results and checkpoints), a changed vertex another. A path containing a symlink is resolved before

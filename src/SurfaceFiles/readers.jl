@@ -12,7 +12,9 @@
 A surface mesh as read from a file (see [`read_surface_mesh`](@ref)), in the units of the file. Fields: `vertices`
 (`SVector{D, Float64}`), `elements` (`NTuple{D, Int32}`: triangles in 3-D, segments in 2-D), `patches` (the patch index
 `1:length(patch_names)` of each element), `patch_names` (`""` for an unnamed patch), `normals` and `curvatures` (per
-vertex from the CAD blocks of an MSH file, or `nothing`), `format` and `source` (for messages).
+vertex from the CAD blocks of an MSH file, or `nothing`), `corner_normals` and `corner_curvatures` (flat vectors
+from the per-corner blocks, or `nothing`; corner `c` of element `e` is at `D * (e - 1) + c`), `format` and
+`source` (for messages).
 """
 struct SurfaceMesh{D}
     vertices::Vector{SVector{D, Float64}}
@@ -21,6 +23,8 @@ struct SurfaceMesh{D}
     patch_names::Vector{String}
     normals::Union{Nothing, Vector{SVector{D, Float64}}}
     curvatures::Union{Nothing, Vector{Float64}, Vector{SMatrix{3, 3, Float64, 9}}}
+    corner_normals::Union{Nothing, Vector{SVector{D, Float64}}}
+    corner_curvatures::Union{Nothing, Vector{Float64}, Vector{SMatrix{3, 3, Float64, 9}}}
     format::String
     source::String
 end
@@ -453,20 +457,20 @@ function _msh_surface(elements, nodes, names, entity_physicals, data, fmt, sourc
             end
         end
     end
-    normals, curvatures = _msh_cad_data(data, kept, elems, length(vertices), Val(D), source)
-    return SurfaceMesh{D}(vertices, elems, Int32[index[k] for k in keys_], patch_names, normals, curvatures, fmt, String(source))
+    cad = _msh_cad_data(data, kept, elems, length(vertices), Val(D), source)
+    return SurfaceMesh{D}(vertices, elems, Int32[index[k] for k in keys_], patch_names, cad..., fmt, String(source))
 end
 
-# Per-vertex CAD data from the optional blocks `cad_normal` (corner normals, $ElementNodeData, 3 components) and
-# `cad_principal_curvatures` (2-D: κ; 3-D: κ₁ κ₂ d₁ d₂, 8 components; per element ($ElementData) or per corner
-# ($ElementNodeData)). A vertex gets the mean over the elements (corners) around it; the normal is normalised.
+# Keep the samples in retained element and local corner order. Also keep the vertex means for readers and Core
+# versions that use them. The file's outward signed-distance convention matches Core's (convex is positive).
 function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
-    normals = nothing
+    normals = corner_normals = nothing
     if haskey(data, "cad_normal")
         blk = data["cad_normal"]
         (blk.nodal && blk.components == 3) ||
             _surface_error(source, "line $(blk.line): \"cad_normal\" must be an \$ElementNodeData block with 3 components per node")
         acc = zeros(SVector{D, Float64}, nv)
+        corner_normals = Vector{SVector{D, Float64}}(undef, D * length(kept))
         for (k, e) in enumerate(kept)
             v = get(blk.values, e.id, nothing)
             v === nothing && _surface_error(source, "line $(blk.line): \"cad_normal\" has no values for element $(e.id)")
@@ -475,38 +479,48 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
                 n = SVector{D, Float64}(ntuple(i -> v[3(c - 1) + i], Val(D)))
                 l = norm(n)
                 (isfinite(l) && l > 0) || _surface_error(source, "line $(blk.line): \"cad_normal\": element $(e.id) has a zero or non-finite normal")
-                acc[elems[k][c]] += n / l
+                unit = n / l
+                corner_normals[D * (k - 1) + c] = unit
+                acc[elems[k][c]] += unit
             end
         end
         normals = [norm(a) > 0 ? a / norm(a) : a for a in acc]
         any(a -> !(norm(a) > 0), normals) && _surface_error(source, "line $(blk.line): \"cad_normal\": the corner normals at a vertex cancel out")
     end
-    curvatures = nothing
+    curvatures = corner_curvatures = nothing
     if haskey(data, "cad_principal_curvatures")
         blk = data["cad_principal_curvatures"]
         want = D == 2 ? 1 : 8
         blk.components == want || _surface_error(source, "line $(blk.line): \"cad_principal_curvatures\" has $(blk.components) components " *
             "per value; a $(D)-D mesh needs $want (" * (D == 2 ? "the curvature κ" : "κ₁ κ₂ and the principal directions d₁ d₂") *
             "). Read the mesh with `cad_data = false` to ignore the CAD blocks")
-        sample(v) = D == 2 ? v[1] : (d1 = SVector(v[3], v[4], v[5]); d2 = SVector(v[6], v[7], v[8]);
-                                     SMatrix{3, 3, Float64, 9}(v[1] * d1 * d1' + v[2] * d2 * d2'))
         S = D == 2 ? Float64 : SMatrix{3, 3, Float64, 9}
+        corner_curvatures = blk.nodal ? Vector{S}(undef, D * length(kept)) : nothing
+        symmetric(h) = D == 2 ? h : h / 2 + h' / 2
+        sample(v, i) = D == 2 ? v[i + 1] : (d1 = SVector(v[i + 3], v[i + 4], v[i + 5]);
+                                             d2 = SVector(v[i + 6], v[i + 7], v[i + 8]);
+                                             v[i + 1] * d1 * d1' + v[i + 2] * d2 * d2')
         acc, cnt = zeros(S, nv), zeros(Int, nv)
         for (k, e) in enumerate(kept)
             v = get(blk.values, e.id, nothing)
             v === nothing && _surface_error(source, "line $(blk.line): \"cad_principal_curvatures\" has no values for element $(e.id)")
+            if blk.nodal && length(v) != D * want
+                _surface_error(source, "line $(blk.line): \"cad_principal_curvatures\": element $(e.id) needs $D corners")
+            end
             for c in 1:D
-                w = blk.nodal ? (length(v) == D * want ? v[want * (c - 1) + 1:want * c] :
-                                 _surface_error(source, "line $(blk.line): \"cad_principal_curvatures\": element $(e.id) needs $D corners")) : v
-                acc[elems[k][c]] += sample(w); cnt[elems[k][c]] += 1
+                h = sample(v, blk.nodal ? want * (c - 1) : 0)
+                corner_curvatures === nothing || (corner_curvatures[D * (k - 1) + c] = symmetric(h))
+                vtx = elems[k][c]
+                acc[vtx] += h
+                cnt[vtx] += 1
             end
         end
-        curvatures = acc ./ cnt
-        D == 3 && (curvatures = [(c / 2 + c' / 2) for c in curvatures])     # (the sum of rank-one terms is symmetric up to round-off)
-        all(c -> all(isfinite, c), curvatures) ||
+        curvatures = symmetric.(acc ./ cnt)
+        (all(c -> all(isfinite, c), curvatures) &&
+         (corner_curvatures === nothing || all(c -> all(isfinite, c), corner_curvatures))) ||
             _surface_error(source, "line $(blk.line): non-finite derived CAD curvature")
     end
-    return normals, curvatures
+    return normals, curvatures, corner_normals, corner_curvatures
 end
 
 # --- STL ---------------------------------------------------------------------------------------------------------------
@@ -630,5 +644,5 @@ function _stl_mesh(corners, patches, names, fmt, source, weld)
         end
     end
     elems = [(index[3f - 2], index[3f - 1], index[3f]) for f in 1:length(patches)]
-    return SurfaceMesh{3}(vertices, elems, patches, names, nothing, nothing, fmt, String(source))
+    return SurfaceMesh{3}(vertices, elems, patches, names, nothing, nothing, nothing, nothing, fmt, String(source))
 end
