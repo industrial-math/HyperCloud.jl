@@ -13,6 +13,10 @@ bash examples/make_examples.sh                                                  
 julia --project=<env with HyperCloud> -t 4 examples/check.jl                      # load them in HyperCloud
 ```
 
+CI: the workflow `Python (cad2surf)` (`.github/workflows/python.yml`) runs `uv sync --locked` and `uv run pytest -q`
+on Ubuntu when `tools/cad2surf/` changes, and regenerates the examples in an informational job that warns when the
+meshes are no longer byte-identical to the committed ones.
+
 Python API: `from cad2surf import convert, load, write_step`; `convert(src, out, h, *, units, out_units, names,
 section, deflection, angle, split, cad_data, preview)` returns the sidecar as a dict and raises `Cad2SurfError` for
 refused inputs and failed checks. `write_step(part, path, face_names, units)` writes a build123d part with face

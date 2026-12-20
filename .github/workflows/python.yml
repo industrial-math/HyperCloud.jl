@@ -1,0 +1,100 @@
+name: Python (cad2surf)
+
+# Tests of tools/cad2surf, the separate Python converter (CAD solid -> tagged surface mesh). It is not part of the
+# Julia package: the Julia CI (CI.yml / julia-ci.yml, gate `ci / Tests`) does not run it, and this workflow runs only
+# when tools/cad2surf or this file changes. Its jobs are not required checks (a path-filtered workflow is skipped on
+# most pull requests, so making it required would block them).
+on:
+  pull_request:
+    paths: ["tools/cad2surf/**", ".github/workflows/python.yml"]
+  push:
+    branches: [main]
+    paths: ["tools/cad2surf/**", ".github/workflows/python.yml"]
+  workflow_dispatch:
+
+concurrency:
+  # cancel superseded runs of the same pull request
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "1"   # every uv sync/run must match tools/cad2surf/uv.lock (fails instead of re-locking)
+
+jobs:
+  pytest:
+    name: cad2surf pytest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux only: cadquery-ocp(-novtk) has wheels for other platforms, but they differ in OCC builds and size and
+        # the converter is run on Linux here; add macos-latest / windows-latest when someone needs them.
+        os: [ubuntu-latest]
+    defaults:
+      run:
+        working-directory: tools/cad2surf
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: tools/cad2surf/uv.lock
+          cache-python: true
+
+      - name: Install (uv.lock, Python from .python-version)
+        run: uv sync --locked
+
+      - name: pytest
+        run: uv run --locked pytest -q
+
+  examples:
+    # Informational: regenerates the committed examples and reports whether the meshes are byte-identical to the
+    # committed ones. OCC's floating point may differ between CPUs, so a difference is a warning, not a failure.
+    name: cad2surf examples (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: tools/cad2surf/uv.lock
+          cache-python: true
+
+      - name: Install
+        working-directory: tools/cad2surf
+        run: uv sync --locked
+
+      - name: Regenerate the examples
+        run: bash tools/cad2surf/examples/make_examples.sh
+
+      - name: Compare with the committed files
+        run: |
+          # STEP headers carry a timestamp and the sidecars the STEP hash, so only the meshes are compared byte for
+          # byte; the rest is listed for information.
+          {
+            echo "### cad2surf examples"
+            echo
+            echo "All changed tracked files (STEP timestamps and sidecar hashes always change):"
+            echo '```'
+            git diff --stat -- tools/cad2surf/examples
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- 'tools/cad2surf/examples/*.msh'; then
+            echo "The regenerated MSH files are byte-identical to the committed ones." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            git diff --stat -- 'tools/cad2surf/examples/*.msh'
+            git diff -U0 -- 'tools/cad2surf/examples/*.msh' | head -n 40
+            echo "::warning title=cad2surf examples::The regenerated MSH files differ from the committed ones (see the job log)."
+            echo "**The regenerated MSH files differ from the committed ones.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
