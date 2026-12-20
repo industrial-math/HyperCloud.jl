@@ -67,7 +67,7 @@
   "outlet",
   "top"
  ],
- "cad_data": "cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, from the cut CAD face",
+ "cad_data": "cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, from the cut CAD face. Normals use the one-sided section tangent at singular endpoints",
  "checks": {
   "n_vertices": 540,
   "n_segments": 540,
@@ -79,5 +79,5 @@
   "area_rel_err": 5.1029953564180236e-05,
   "max_edge_over_h": 1.0
  },
- "time_s": 0.355
+ "time_s": 0.513
 }
