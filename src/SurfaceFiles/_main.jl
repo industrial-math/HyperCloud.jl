@@ -271,9 +271,10 @@ function _build_run_domain(f, grid_conf::Dict, context::Dict)
     bc_key = haskey(grid_conf, :bc) ? :bc : :bc_map
     raw = get(grid_conf, bc_key, nothing)
     named = raw isa AbstractDict && any(k -> !(k isa Integer), keys(raw))
-    used = named ? IdDict{Vector{Int32}, _SurfacePatches}() : nothing
-    scope = _SurfaceScope(_surface_files(get(grid_conf, :surfaces, Dict{String, SurfaceFile}())),
-                          real_type(context), used, ReentrantLock())
+    files = _surface_files(get(grid_conf, :surfaces, Dict{String, SurfaceFile}()))
+    capture_labels = !isempty(files) && get(grid_conf, :geometry_check, :warn) !== :off
+    used = named || capture_labels ? IdDict{Vector{Int32}, _SurfacePatches}() : nothing
+    scope = _SurfaceScope(files, real_type(context), used, ReentrantLock())
     conf = grid_conf
     if named
         any(v -> v isa HyperCloudCore.GeometricDomain, values(grid_conf)) &&
@@ -291,10 +292,14 @@ function _build_run_domain(f, grid_conf::Dict, context::Dict)
                     scope.used = nothing
                 end
             end
-            if named
+            pop!(context, :BoundaryLabels, nothing)
+            if used !== nothing
                 owners, patches, opaque = _boundary_owners(geom.shape, used)
-                resolved = _resolve_bc_names(raw, owners, patches, opaque)
-                merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
+                if named
+                    resolved = _resolve_bc_names(raw, owners, patches, opaque)
+                    merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
+                end
+                capture_labels && (context[:BoundaryLabels] = _boundary_owner_labels(owners, patches))
             end
             f(geom)
         end
@@ -330,6 +335,21 @@ function _boundary_owners(shape, used)
     # Without a named mesh there are no names to resolve, including on Core versions without mesh types.
     opaque = !isempty(used) && _collect_boundary_owners!(owners, patches, used, shape, nothing)
     return owners, patches, opaque
+end
+
+function _boundary_owner_labels(owners, patches)
+    labels = Dict{Int, String}()
+    for (tag, sources) in owners
+        names = String[]
+        for source in sources
+            source === nothing && continue
+            surface, index = source
+            patch = patches[surface][index]
+            push!(names, "$surface/$(isempty(patch) ? index : patch)")
+        end
+        isempty(names) || (labels[tag] = join(sort!(unique!(names)), ", "))
+    end
+    return labels
 end
 
 function _collect_boundary_owners!(owners, patches, used, shape, override)

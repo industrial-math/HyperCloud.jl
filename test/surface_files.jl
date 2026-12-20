@@ -888,6 +888,42 @@ end
             @test run_sim(merge(p, Dict(:Grid_shape => registered, :Grid_surfaces => files))) !== nothing
         end
 
+        @testset "Geometry check mode, report and surface names" begin
+            with_options(options) = merge(mesh_params, Dict(:Grid_geometry_options => options))
+            @test calculate_hash(with_options(GeometryOptions())) !=
+                  calculate_hash(with_options(GeometryOptions(fit_degree = 2)))
+
+            function report_grid(mode, bc; backend = PolyesterBackend())
+                p = merge(mesh_params, Dict{Symbol, Any}(
+                    :Grid_mins => (0., 0.), :Grid_maxs => (1., 1.), :Grid_Ns => (2, 8),
+                    :Grid_geometry_check => mode, :Grid_geometry_options => GeometryOptions(width_ratio = 1),
+                    :Grid_bc => bc))
+                @test calculate_hash(p) != calculate_hash(mesh_params)
+                ctx = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)
+                gconf = HC.extract_namespace(p, :Grid)
+                ctx[:Domain] = HC._build_run_domain(gconf, ctx)
+                ctx[:WeightConf] = HC.extract_namespace(p, :Weight)
+                try
+                    HC.with_backend(backend) do
+                        HC.build_run_grid(gconf, ctx)
+                    end
+                    return get(ctx, :GeometryReport, nothing)
+                catch err
+                    # A strict run leaves the full report available in its build context.
+                    @test err isa GeometryCheckError && err.report === ctx[:GeometryReport]
+                    return err
+                end
+            end
+            numeric = Dict(i => OutflowBC() for i in 1:4)
+            named = Dict("box" => OutflowBC())
+            @test_logs (:warn, r"Geometry check.*box/left"s) report_grid(:warn, numeric)
+            err = report_grid(:strict, named; backend = KABackend(HCC.KA.CPU()))
+            @test err isa GeometryCheckError
+            @test occursin("box/left", sprint(showerror, err))
+            @test err.report.labels[2] == "box/right"
+            @test report_grid(:off, numeric) === nothing
+        end
+
         @testset "A mesh square against the Cuboid: grid and run" begin
             function grid(p)
                 ctx = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)

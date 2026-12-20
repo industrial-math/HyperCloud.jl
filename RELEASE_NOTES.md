@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- Mesh grids check their geometry during setup. Set `:Grid_geometry_check` to `:strict` to stop on warnings
+  or `:off` to skip the check. `:Grid_geometry_options` sets diagnostic thresholds.
+
 - **Geometry from CAD files** (HyperCloudCore 0.12): Gmsh MSH 2.2/4.1 ASCII and STL surface meshes become shapes with
   `surface_mesh("name"; scale, tag_offset)` in `:Grid_shape`, the files named in the new key
   `:Grid_surfaces => Dict("name" => SurfaceFile(path))`. A run is identified by the file's content, not its path.

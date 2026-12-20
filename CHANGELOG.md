@@ -6,6 +6,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- CAD grid builds report missing active ghosts, crossing neighbours and suspect mirror fits by surface patch. Use
+  `:Grid_geometry_check` and `:Grid_geometry_options` to configure the host check. Numeric boundary conditions
+  carry the same labels as named ones. Configurations without the new keys keep their hashes.
+
 - Geometry from CAD files (page "Geometry from CAD Files"; needs HyperCloudCore 0.12 for the shapes). Readers
   (standard library only) for Gmsh MSH 2.2 and 4.1 ASCII (3-node triangles in 3-D, 2-node lines in the plane `z = 0`
   in 2-D; one patch per physical group, named by `$PhysicalNames`; optional `"cad_normal"` and

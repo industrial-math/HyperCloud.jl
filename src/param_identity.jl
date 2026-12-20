@@ -26,6 +26,13 @@ if isdefined(PDEStudioCore, :param_identity)
         (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation, conservative = true) :
         (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation)
 
+    if isdefined(HyperCloudCore, :GeometryOptions)
+        function PDEStudioCore.param_identity(o::HyperCloudCore.GeometryOptions)
+            thresholds = (; o.width_ratio, o.opposing_cosine, o.patch_ratio, o.radius_ratio, o.sag_ratio)
+            return o.fit_degree === nothing ? thresholds : (; thresholds..., o.fit_degree)
+        end
+    end
+
     # The degree and boundedness of a `MirrorBC` are type parameters: listed when they differ from the defaults
     # (degree 1, bounded), so the stored form of a default condition stays `MirrorBC(op=…)`, as before 0.9
     PDEStudioCore.param_identity(bc::HyperCloudCore.MirrorBC{Q, F, B}) where {Q, F, B} =
