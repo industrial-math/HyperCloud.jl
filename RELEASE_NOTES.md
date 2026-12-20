@@ -20,7 +20,9 @@ release may break.
   to tagged MSH files with CAD normals and curvatures, 3-D surfaces or 2-D sections (`--section z=0`); examples: a
   cylinder in a channel and a closed vessel. STEP and IGES units come from the file. The default `--split curved`
   can leave long edges on planar faces. Sections along a shared CAD edge require one patch name
-  for all incident faces. See "Geometry from CAD Files".
+  for all incident faces. Sections use curvature from the original CAD face. The converter rejects self-crossing
+  shells, unwelded STL cracks and ambiguous face labels, and stages all outputs before replacement.
+  See "Geometry from CAD Files".
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs

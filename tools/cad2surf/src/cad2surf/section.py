@@ -104,16 +104,23 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     diag = bbox_diagonal(model.shape)
     to2 = lambda x: np.array([(x - origin) @ xdir, (x - origin) @ ydir])   # noqa: E731
 
-    def section_normal(k, point):
+    def section_props(k, point):
         uv, _ = fd.project(k, point)
-        n3, _ = fd.props(k, uv) if uv is not None else (None, None)
-        if n3 is None:
-            return None
+        n3, principal = fd.props(k, uv) if uv is not None else (None, None)
+        face = f"CAD face {k + 1} ({model.face_names[k]})"
+        if n3 is None or principal is None or not np.isfinite(principal).all():
+            raise Cad2SurfError(f"cannot evaluate section curvature on {face}")
         n2 = np.array([n3 @ xdir, n3 @ ydir])
         length = np.linalg.norm(n2)
         if length < 1e-9:
-            raise Cad2SurfError(f"the CAD face {k + 1} is tangent to the section plane")
-        return n2 / length
+            raise Cad2SurfError(f"the {face} is tangent to the section plane")
+        # Euler's formula on the original CAD face. The section tangent is
+        # perpendicular to both normals, independent of the OCC section approximation.
+        tangent = np.cross(normal, n3) / length
+        kap = principal[:2] @ (principal[2:].reshape(2, 3) @ tangent) ** 2 / length
+        if not np.isfinite(kap) or (kap == 0 and np.all(principal[:2] > 0)):
+            raise Cad2SurfError(f"cannot evaluate section curvature on {face}")
+        return n2 / length, kap
 
     face_edges = None
     pts, segs, faces, nrm, crv = [], [], [], [], []
@@ -157,31 +164,25 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
                     raise Cad2SurfError("discretising a section edge failed")
                 us.extend(ua.Parameter(i) for i in range(2, n + 1))
             us.append(b)
-        P, N, K, centers, tangents = [], [], [], [], []
+        P, N, K, tangents = [], [], [], []
         poles = list(fd.poles(k))
         for u in us:
-            props = BRepLProp_CLProps(c, u, 2, 1e-12)
-            x = np.array(props.Value().Coord())
+            x = np.array(c.Value(u).Coord())
             at_pole = any(np.linalg.norm(x - point) <= tol for point, tol in poles)
-            n2 = None if at_pole else section_normal(k, x)
-            tangent, center, kap = None, None, 0.0
-            if props.IsTangentDefined():
-                if n2 is None:
+            tangent = None
+            if at_pole:
+                n2, kap = None, None
+                props = BRepLProp_CLProps(c, u, 1, 1e-12)
+                if props.IsTangentDefined():
                     direction = gp_Dir()
                     props.Tangent(direction)
                     t3 = np.array(direction.Coord())
                     tangent = np.array([t3 @ xdir, t3 @ ydir])
-                kk = props.Curvature()
-                if kk > 1e-12:
-                    cc = gp_Pnt()
-                    props.CentreOfCurvature(cc)
-                    offset = np.array(cc.Coord()) - x
-                    center = np.array([offset @ xdir, offset @ ydir])
-                    kap = kk
+            else:
+                n2, kap = section_props(k, x)
             P.append(to2(x))
             N.append(n2)
             K.append(kap)
-            centers.append(center)
             tangents.append(tangent)
         for i, (a, b) in enumerate(zip(P, P[1:])):
             d = b - a
@@ -191,27 +192,35 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
             dot = right @ sum(known) if known else 0.0
             if dot == 0:
                 x = np.array(c.Value((us[i] + us[i + 1]) / 2).Coord())
-                mid = section_normal(k, x)
-                if mid is None or right @ mid == 0:
-                    raise Cad2SurfError(f"cannot orient a section segment on CAD face {k + 1}: no outward normal")
+                mid, _ = section_props(k, x)
                 dot = right @ mid
+                if dot == 0:
+                    raise Cad2SurfError(f"cannot orient a section segment on CAD face {k + 1}: no outward normal")
             if dot < 0:
                 ends = ends[::-1]
             normals, curvatures = [], []
             for j in ends:
-                n2 = N[j]
+                n2, kap = N[j], K[j]
                 if n2 is None:
-                    # Use this edge's one-sided tangent at the pole. If OCC has
-                    # no tangent there, the incident chord gives its approximation.
+                    # At a parametric pole use the one-sided tangent for orientation
+                    # and sample the original face just inside this segment for curvature.
                     tangent = tangents[j] if tangents[j] is not None else d
                     n2 = np.array([tangent[1], -tangent[0]]) * np.sign(dot)
                     length = np.linalg.norm(n2)
                     if length == 0:
                         raise Cad2SurfError(f"the CAD face {k + 1} has an undefined section tangent at an endpoint")
                     n2 /= length
+                    other = 2 * i + 1 - j
+                    for fraction in (1e-4, 1e-3, 1e-2, 0.1, 0.5):
+                        u = us[j] + fraction * (us[other] - us[j])
+                        x = np.array(c.Value(u).Coord())
+                        if all(np.linalg.norm(x - point) > tol for point, tol in poles):
+                            _, kap = section_props(k, x)
+                            break
+                    if kap is None:
+                        raise Cad2SurfError(f"cannot evaluate one-sided section curvature on CAD face {k + 1}")
                 normals.append(n2)
-                center = centers[j]
-                curvatures.append(K[j] if center is None or center @ n2 < 0 else -K[j])
+                curvatures.append(kap)
             segs.append(tuple(len(pts) + j for j in ends))
             nrm.append(normals)
             crv.append(curvatures)

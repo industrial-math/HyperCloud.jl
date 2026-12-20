@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import ExitStack, contextmanager
 from itertools import combinations
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from . import __version__
-from .geometry import UNITS, Cad2SurfError, Model, _source_to_model, bbox, load, metres_per_unit, sha256
+from .geometry import UNITS, Cad2SurfError, Model, _source_to_model, bbox, load, metres_per_unit, sha256, unit_name
 from .msh import validate_digits, write_msh
 
 
@@ -47,6 +49,37 @@ def _check_paths(**paths):
             raise Cad2SurfError(f"path collision: {a} ({paths[a]}) and {b} ({paths[b]}) refer to the same file")
 
 
+@contextmanager
+def _cad_operation(message):
+    try:
+        yield
+    except Exception as e:
+        # OCP's translated Standard_* exceptions are separate Python classes.
+        if type(e).__module__.startswith("OCP."):
+            raise Cad2SurfError(f"{message}: OpenCASCADE {type(e).__name__}: {e}") from None
+        raise
+
+
+@contextmanager
+def _stage_outputs(*outputs):
+    """Complete every write before publishing any destination."""
+    with ExitStack() as cleanup:
+        staged = {}
+        try:
+            for path in outputs:
+                if path is not None:
+                    dest = os.path.realpath(path)
+                    if os.path.exists(dest) and not os.path.isfile(dest):
+                        raise Cad2SurfError(f"output path {path!s} must be a regular file")
+                    folder = cleanup.enter_context(TemporaryDirectory(prefix=".cad2surf-", dir=os.path.dirname(dest)))
+                    staged[path] = (os.path.join(folder, os.path.basename(path)), dest)
+            yield [staged[path][0] if path is not None else None for path in outputs]
+            for temporary, dest in staged.values():
+                os.replace(temporary, dest)
+        except OSError as e:
+            raise Cad2SurfError(f"cannot write conversion outputs: {e}") from None
+
+
 def convert(src: str, out: str, h: float, *, units: str | None = None, out_units: str | None = None,
             names=None, section: str | None = None, deflection: float | None = None, angle: float = 18.0,
             split: str = "curved", cad_data: bool = True, preview: str | None = None, digits: int = 10,
@@ -60,32 +93,50 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
     sidecar = os.path.splitext(out)[0] + ".json"
     _check_paths(input=src, mapping=names if isinstance(names, (str, os.PathLike)) else None,
                  MSH=out, sidecar=sidecar, preview=preview)
-    model = load(src, units=units, names=names)
+    if preview is not None and os.path.splitext(preview)[1].lower() != ".png":
+        raise Cad2SurfError("--preview requires a .png path")
+    if not (np.isfinite(h) and h > 0):
+        raise Cad2SurfError("--h must be finite and positive")
+    defl = h / 50 if deflection is None else deflection
+    if not (np.isfinite(defl) and defl > 0):
+        raise Cad2SurfError("--deflection must be finite and positive")
+    if not 0 < angle <= 180:
+        raise Cad2SurfError("--angle must be in (0, 180]")
+    with _cad_operation(f"{src}: loading CAD geometry"):
+        model = load(src, units=units, names=names)
     ou = out_units or model.source_unit
     if ou not in UNITS:
         raise Cad2SurfError(f"the input's unit {model.source_unit!r} has no name; give --out-units")
     scale = model.model_unit_m / metres_per_unit(ou)                 # model units -> output units
-    if not h > 0:
-        raise Cad2SurfError("--h must be positive")
-    defl = h / 50 if deflection is None else deflection
-    if not (np.isfinite(h) and np.isfinite(defl) and defl > 0 and 0 < angle <= 180):
-        raise Cad2SurfError("--h and --deflection must be finite and positive, and --angle in (0, 180]")
+    model_unit = unit_name(model.model_unit_m) or f"{model.model_unit_m:g} m"
+    h_model, defl_model = h / scale, defl / scale
+    setting = f"--deflection {defl:g} {ou} ({defl_model:g} {model_unit} in CAD model units)"
+    if model.kind != "stl" and section is None:
+        from OCP.Precision import Precision
+
+        minimum = Precision.Confusion_s()
+        if defl_model < minimum:
+            raise Cad2SurfError(f"{setting} is below OpenCASCADE's minimum of {minimum:g} {model_unit} for 3-D meshing")
     meta = dict(tool="cad2surf", version=__version__, source=os.path.basename(src), source_sha256=sha256(src),
                 input=model.kind, units=dict(source=model.source_unit, output=ou, metres_per_output_unit=UNITS[ou],
                                              scale_model_to_output=scale),
                 h=h, deflection=defl, angle_deg=angle, split=split, name_origin=model.name_origin)
-    if model.kind == "stl":
-        if section is not None:
-            raise Cad2SurfError("--section needs a B-rep input (STEP, IGES, BREP, part script), not STL")
-        meta.update(_stl(model, out, scale, preview))
-    elif section is not None:
-        meta.update(_section(model, out, section, h / scale, defl / scale, angle, scale, cad_data, preview, digits))
-    else:
-        meta.update(_surface(model, out, h / scale, defl / scale, angle, split, scale, cad_data, preview, digits,
-                             check_normals))
-    meta["time_s"] = round(time.time() - t0, 3)
-    with open(sidecar, "w") as f:
-        json.dump(meta, f, indent=1)
+    with _stage_outputs(out, sidecar, preview) as (mesh_tmp, json_tmp, preview_tmp):
+        operation = "cutting the CAD section" if section is not None else "meshing CAD geometry"
+        with _cad_operation(f"{src}: {operation} with {setting}, --h {h:g} {ou} and --angle {angle:g}"):
+            if model.kind == "stl":
+                if section is not None:
+                    raise Cad2SurfError("--section needs a B-rep input (STEP, IGES, BREP, part script), not STL")
+                meta.update(_stl(model, mesh_tmp, scale, preview_tmp))
+            elif section is not None:
+                meta.update(_section(model, mesh_tmp, section, h_model, defl_model, angle, scale,
+                                     cad_data, preview_tmp, digits))
+            else:
+                meta.update(_surface(model, mesh_tmp, h_model, defl_model, angle, split, scale,
+                                     cad_data, preview_tmp, digits, check_normals))
+        meta["time_s"] = round(time.time() - t0, 3)
+        with open(json_tmp, "w") as f:
+            json.dump(meta, f, indent=1)
     return meta
 
 

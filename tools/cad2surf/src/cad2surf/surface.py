@@ -10,7 +10,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import combinations_with_replacement
 
 import numpy as np
 
@@ -190,6 +190,13 @@ def _split(X, tris, tags, fd, hmax, curved_only, uvcache):
     if bad:
         raise Cad2SurfError(f"the BRepMesh triangulation is not closed ({len(bad)} edges without exactly two "
                             "triangles); the solid's faces do not share their edges (sew the model in the CAD program)")
+    for edge, (t1, t2) in edge_tris.items():
+        a, b = edge
+        A, B = tris[t1], tris[t2]
+        forward_a = A[(A.index(a) + 1) % 3] == b
+        forward_b = B[(B.index(a) + 1) % 3] == b
+        if forward_a == forward_b:
+            raise Cad2SurfError(f"the BRepMesh triangulation has inconsistent orientation at edge {a + 1}–{b + 1}")
     heap = [(-np.linalg.norm(X[i] - X[j]), i, j) for e in edge_tris for i, j in [tuple(e)]]
     heapq.heapify(heap)
     n_split = 0
@@ -266,7 +273,10 @@ def _flip(e, X, tris, tags, edge_tris):
         c = A.index(p)
     r = A[(c + 2) % 3]                                  # t1 = (p, q, r)
     B = tris[t2]
-    s = next(v for v in B if v != p and v != q)          # t2 = (q, p, s)
+    c = B.index(q)
+    if B[(c + 1) % 3] != p:
+        return None
+    s = B[(c + 2) % 3]                                 # t2 = (q, p, s)
     if r == s or frozenset((r, s)) in edge_tris:
         return None
 
@@ -423,8 +433,7 @@ def check_closed_outward(X, tris, source="mesh"):
     next_corner = opposite - opposite % 3 + (opposite + 1) % 3
     _check_vertex_fans(X, tris.ravel(), next_corner, source)
     shells = _shells((opposite // 3).reshape(-1, 3))
-    if len(shells) > 1:
-        _check_shell_intersections(X, tris, shells, source)
+    _check_shell_intersections(X, tris, shells, source)
     volumes = _check_shell_orientation(X, tris, shells, source)
     rep.update(closed=True, oriented=True, outward=True, n_shells=len(shells), signed_volume=math.fsum(volumes))
     return rep
@@ -478,7 +487,7 @@ def _check_shell_intersections(X, tris, shells, source):
     lo, hi = triangles.min(1), triangles.max(1)
     centers = lo + (hi - lo) / 2
     trees = [_triangle_tree(lo, hi, centers, np.asarray(shell)) for shell in shells]
-    for i, j in combinations(range(len(trees)), 2):
+    for i, j in combinations_with_replacement(range(len(trees)), 2):
         stack = [(trees[i], trees[j])]
         while stack:
             a, b = stack.pop()
@@ -486,20 +495,31 @@ def _check_shell_intersections(X, tris, shells, source):
             blo, bhi, bi, bc = b
             if (ahi < blo).any() or (bhi < alo).any():
                 continue
-            if ac and (not bc or len(ai) >= len(bi)):
+            if a is b and ac:
+                left, right = ac
+                stack.extend(((left, left), (left, right), (right, right)))
+            elif ac and (not bc or (ahi - alo).max() >= (bhi - blo).max()):
                 stack.extend((child, b) for child in ac)
             elif bc:
                 stack.extend((a, child) for child in bc)
             else:
                 overlaps = ((lo[ai, None] <= hi[bi]).all(2) & (lo[bi] <= hi[ai, None]).all(2))
+                if a is b:
+                    overlaps = np.triu(overlaps, k=1)
                 rows, cols = np.nonzero(overlaps)
-                if len(rows):
-                    hits = _triangles_intersect(triangles[ai[rows]], triangles[bi[cols]])
+                ta, tb = ai[rows], bi[cols]
+                if i == j:
+                    # Neighbours are allowed to meet at their shared vertices or edge.
+                    separate = ~(tris[ta, :, None] == tris[tb, None, :]).any(axis=(1, 2))
+                    ta, tb = ta[separate], tb[separate]
+                if len(ta):
+                    hits = _triangles_intersect(triangles[ta], triangles[tb])
                     if hits.any():
                         k = np.argmax(hits)
-                        raise Cad2SurfError(f"{source}: shells {i + 1} and {j + 1} intersect or touch "
-                                            f"(triangles {ai[rows[k]] + 1} and {bi[cols[k]] + 1}); "
-                                            "try a finer deflection or repair the geometry")
+                        pair = f"triangles {ta[k] + 1} and {tb[k] + 1}"
+                        where = f"shell {i + 1} self-intersects or touches" if i == j else (
+                            f"shells {i + 1} and {j + 1} intersect or touch")
+                        raise Cad2SurfError(f"{source}: {where} ({pair}). Try a finer deflection or repair the geometry")
 
 
 def _triangles_intersect(a, b):

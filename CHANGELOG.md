@@ -86,6 +86,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Fixed
 
+- `cad2surf` measures section curvature on the original CAD surface, detects crossings within a shell, and welds
+  STL facets using their original coordinates. It refuses ambiguous or conflicting face mappings and inconsistent
+  triangle winding before refinement, reports invalid meshing settings with their units, and stages the mesh,
+  sidecar and PNG before replacing existing outputs.
+
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
 - `:Kinetic_epsilon` is checked after its conversion to `:T`: a negative value (anti-relaxation), NaN, and a positive

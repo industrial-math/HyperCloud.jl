@@ -688,3 +688,270 @@ def test_section_sidecar_describes_section_data(tmp_path):
     assert "faces" not in report and "normal_err_deg_facet" not in report["checks"]
     assert report["cut_faces"] == sorted(report["patch_lengths"])
     assert "one-sided section tangent at singular endpoints" in report["cad_data"]
+
+
+def torus_section_curvature(points, origin, axis, plane_normal, major_radius, minor_radius):
+    """Implicit torus F = (rho - R)^2 + z^2 - r^2, differentiated in world coordinates."""
+    rel = points - origin
+    z = rel @ axis
+    radial = rel - z[:, None] * axis
+    rho = np.linalg.norm(radial, axis=1)
+    radial /= rho[:, None]
+    azimuth = np.cross(axis, radial)
+    # The sampled OCC section is approximate. Snap to the analytic meridian
+    # circle so the reference evaluates at the corresponding point on the torus.
+    radial_offset = rho - major_radius
+    factor = minor_radius / np.hypot(radial_offset, z)
+    rho = major_radius + factor * radial_offset
+    z *= factor
+    gradient = 2 * ((rho - major_radius)[:, None] * radial + z[:, None] * axis)
+    in_plane = gradient - (gradient @ plane_normal)[:, None] * plane_normal
+    length = np.linalg.norm(in_plane, axis=1)
+    tangent = np.cross(plane_normal, in_plane) / length[:, None]
+    rad = np.einsum("ij,ij->i", radial, tangent)
+    azi = np.einsum("ij,ij->i", azimuth, tangent)
+    return 2 * (rad ** 2 + (rho - major_radius) / rho * azi ** 2 + (tangent @ axis) ** 2) / length
+
+
+def section_world_points(mesh, report, rows):
+    frame = report["plane"]
+    basis = np.array([frame["xdir"], frame["ydir"]])
+    return mesh["X"][mesh["elems"][rows], :2].reshape(-1, 2) @ basis + frame["origin"]
+
+
+def test_offset_knuckle_curvature(tmp_path):
+    out = tmp_path / "knuckle.msh"
+    report = convert(VESSEL, out, h=0.1, section="y=0.1")
+    mesh = read_msh(out)
+    for name, x in [("knuckle_right", 0.5), ("knuckle_left", -0.5)]:
+        rows = mesh["tags"] == tag_of(report, name)
+        points = section_world_points(mesh, report, rows)
+        expected = torus_section_curvature(points, [x, 0, 0], np.array([1, 0, 0]), [0, 1, 0], 0.35, 0.15)
+        assert len(expected) and expected.min() > 6
+        actual = mesh["data"]["cad_principal_curvatures"][rows].ravel()
+        assert actual == pytest.approx(expected, rel=2e-6)
+
+
+@pytest.mark.parametrize(("section", "hole"), [
+    ("x=0.2", False),
+    ("point=(0,0,0) normal=(0.2,0,1)", True),
+], ids=["offset", "oblique-with-hole"])
+def test_torus_section_curvature(tmp_path, section, hole):
+    from build123d import Torus
+
+    src, out = tmp_path / "torus.step", tmp_path / "torus.msh"
+    write_step(Torus(2, 1), str(src))
+    report = convert(str(src), out, h=0.1, section=section)
+    mesh = read_msh(out)
+    points = section_world_points(mesh, report, slice(None))
+    expected = torus_section_curvature(points, [0, 0, 0], np.array([0, 0, 1]), report["plane"]["normal"], 2, 1)
+    assert report["checks"]["loops"] == 2
+    assert np.any(expected < 0) == hole
+    assert mesh["data"]["cad_principal_curvatures"].ravel() == pytest.approx(expected, rel=2e-6)
+
+
+def test_missing_cad_section_curvature_is_refused(tmp_path, monkeypatch):
+    from cad2surf.surface import _Faces
+
+    props = _Faces.props
+
+    def normal_only(self, k, uv):
+        n, principal = props(self, k, uv)
+        return n, principal if self.planar[k] else None
+
+    monkeypatch.setattr(_Faces, "props", normal_only)
+    with pytest.raises(Cad2SurfError, match="cannot evaluate section curvature.*cylinder"):
+        convert(CHANNEL, tmp_path / "section.msh", h=0.1, section="z=0")
+
+
+def test_thin_cup_rejects_crossing_triangles_in_one_shell(tmp_path):
+    from build123d import Axis, Box, Pos, Sphere
+
+    cup = Sphere(1) - Sphere(0.999).rotate(Axis.Z, 4.5) - Pos(0, 0, 1.8) * Box(4, 4, 2)
+    src, out = tmp_path / "cup.step", tmp_path / "cup.msh"
+    write_step(cup, str(src))
+    with pytest.raises(Cad2SurfError, match=r"shell 1 self-intersects.*\(triangles \d+ and \d+\)"):
+        convert(str(src), out, h=0.1)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("shift", [0, 1_000_000])
+@pytest.mark.parametrize("encoding", ["ascii", "binary"])
+def test_stl_exact_welding_is_translation_invariant(tmp_path, shift, encoding):
+    import struct
+
+    src, out = tmp_path / "tetra.stl", tmp_path / "tetra.msh"
+    facets = TET_POINTS[TET_FACES] + [shift, 0, 0]
+
+    def write_facets():
+        if encoding == "ascii":
+            blocks = ["solid tetra"]
+            for tri in facets:
+                blocks.extend(["facet normal 0 0 0", "outer loop"])
+                blocks.extend(f"vertex {x:.17g} {y:.17g} {z:.17g}" for x, y, z in tri)
+                blocks.extend(["endloop", "endfacet"])
+            src.write_text("\n".join([*blocks, "endsolid tetra", ""]))
+        else:
+            # Binary headers may begin with 'solid'. Its record length identifies it.
+            records = [struct.pack("<12fH", 0, 0, 0, *tri.ravel(), 0) for tri in facets]
+            src.write_bytes(b"solid tetra".ljust(80, b" ") + struct.pack("<I", len(facets)) + b"".join(records))
+
+    write_facets()
+    assert convert(str(src), out, units="mm", h=1)["mesh_volume"] == pytest.approx(1 / 6)
+    facets[0, 0, 0] += 0.03 if encoding == "ascii" else 0.0625  # representable in binary float32 at 1e6
+    write_facets()
+    with pytest.raises(Cad2SurfError, match="4 open"):
+        convert(str(src), out, units="mm", h=1)
+
+
+@pytest.mark.parametrize(("names", "diagnostic"), [
+    ({"inlet": [0, 0, 0.1], "floor": [0, 0, 0.2]}, r"ambiguous point.*CAD faces(?=.*inlet)(?=.*bottom)"),
+    ({"left": [0, 0.2, 0.1], "right": [0, 0.3, 0.2]}, r"conflicting selections.*left.*right"),
+])
+def test_mapping_refuses_ambiguous_or_conflicting_points(tmp_path, names, diagnostic):
+    with pytest.raises(Cad2SurfError, match=diagnostic):
+        convert(CHANNEL, tmp_path / "channel.msh", h=0.2, names=names)
+
+
+def test_mapping_refuses_generated_name_collision(tmp_path):
+    from build123d import Box
+
+    src, out = tmp_path / "box.step", tmp_path / "box.msh"
+    write_step(Box(2, 2, 2), str(src))
+    with pytest.raises(Cad2SurfError, match="explicit patch name 'face2' collides with the generated name"):
+        convert(str(src), out, h=1, names={"1": "face2"})
+    report = convert(str(src), out, h=1, names={"1": "face2", "2": "face2"})
+    assert [face["tag"] for face in report["faces"][:2]] == [1, 1]
+
+
+def test_preview_format_is_validated_early(tmp_path, monkeypatch, capsys):
+    import importlib
+
+    conversion = importlib.import_module("cad2surf.convert")
+    monkeypatch.setattr(conversion, "load", lambda *args, **kwargs: pytest.fail("loaded CAD before validating preview"))
+    out, preview = tmp_path / "old.msh", tmp_path / "image.bad"
+    for path in (out, out.with_suffix(".json"), preview):
+        path.write_text("original")
+    assert main([CHANNEL, str(out), "--h", "0.1", "--section", "z=0", "--preview", str(preview)]) == 2
+    assert "--preview requires a .png path" in capsys.readouterr().err
+    assert all(path.read_text() == "original" for path in (out, out.with_suffix(".json"), preview))
+
+
+@pytest.mark.parametrize("failure", ["preview", "sidecar"])
+def test_failed_output_write_preserves_the_output_set(tmp_path, monkeypatch, failure):
+    from cad2surf import preview
+
+    out, png = tmp_path / "old.msh", tmp_path / "old.png"
+    files = (out, out.with_suffix(".json"), png)
+    for path in files:
+        path.write_text("original")
+
+    def fail_preview(path, *_):
+        Path(path).write_text("partial")
+        raise OSError("preview writer failed")
+
+    def fail_sidecar(report, stream, **kwargs):
+        stream.write("partial")
+        raise OSError("sidecar writer failed")
+
+    if failure == "preview":
+        monkeypatch.setattr(preview, "preview_2d", fail_preview)
+    else:
+        monkeypatch.setattr(json, "dump", fail_sidecar)
+    try:
+        with pytest.raises(Cad2SurfError, match=f"{failure} writer failed"):
+            convert(CHANNEL, out, h=0.1, section="z=0", preview=png)
+    finally:
+        assert all(path.read_text() == "original" for path in files)
+        assert set(tmp_path.iterdir()) == set(files)
+
+
+def test_deflection_below_occt_minimum(tmp_path, capsys):
+    from build123d import Box
+
+    src, out = tmp_path / "box.step", tmp_path / "box.msh"
+    write_step(Box(1, 1, 1), str(src))
+    assert main([str(src), str(out), "--h", "1", "--deflection", "1e-8"]) == 2
+    diagnostic = capsys.readouterr().err
+    assert "--deflection 1e-08 mm (1e-08 mm in CAD model units)" in diagnostic
+    assert "below OpenCASCADE's minimum" in diagnostic
+    assert not out.exists()
+
+
+def test_occ_errors_include_meshing_settings(tmp_path, monkeypatch, capsys):
+    from OCP import BRepMesh
+    from OCP.Standard import Standard_NumericError
+
+    def fail(*args):
+        raise Standard_NumericError("test OCCT diagnostic")
+
+    out = tmp_path / "channel.msh"
+    monkeypatch.setattr(BRepMesh, "BRepMesh_IncrementalMesh", fail)
+    assert main([CHANNEL, str(out), "--h", "0.1", "--deflection", "0.001"]) == 2
+    diagnostic = capsys.readouterr().err
+    assert "--deflection 0.001 m (1 mm in CAD model units)" in diagnostic
+    assert "OpenCASCADE Standard_NumericError: test OCCT diagnostic" in diagnostic
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("deflection", [float("nan"), -1])
+def test_invalid_deflection_is_rejected_before_loading(tmp_path, deflection):
+    with pytest.raises(Cad2SurfError, match="--deflection must be finite and positive"):
+        convert(tmp_path / "missing.step", tmp_path / "out.msh", h=1, deflection=deflection)
+
+
+def triangle_adjacency(tris):
+    adjacency = {}
+    for ti, tri in enumerate(tris):
+        for a, b in zip(tri, tri[1:] + tri[:1]):
+            adjacency.setdefault(frozenset((a, b)), []).append(ti)
+    return adjacency
+
+
+def test_flip_reconstructs_adjacency_and_preserves_winding():
+    from cad2surf.surface import _flip
+
+    points = np.array([[-1, 0, 0], [1, 0, 0], [0, 0.1, 0], [0, -0.2, 0], [0, 0.3, 0]])
+    tris = [[0, 1, 2], [1, 0, 3], [2, 1, 4]]
+    adjacency = triangle_adjacency(tris)
+    edge = frozenset((0, 1))
+    result = _flip(edge, points, tris, [0, 0, 0], adjacency)
+    assert result is not None
+    diagonal, outer = result
+    assert diagonal == frozenset((2, 3))
+    assert set(outer) == {frozenset((i, j)) for i in (0, 1) for j in (2, 3)}
+    assert edge not in adjacency
+    assert {e: set(ids) for e, ids in adjacency.items()} == {
+        e: set(ids) for e, ids in triangle_adjacency(tris).items()
+    }
+    assert np.all(facet_normals(points, np.array(tris))[:, 2] > 0)
+
+
+@pytest.mark.parametrize("reason", ["winding", "tags", "existing-diagonal", "fold"])
+def test_flip_refuses_invalid_quad(reason):
+    from cad2surf.surface import _flip
+
+    points = np.array([[-1, 0, 0], [1, 0, 0], [0, 0.1, 0], [0, -0.2, 0], [0, 0, 1]])
+    tris, tags = [[0, 1, 2], [1, 0, 3]], [0, 0]
+    if reason == "winding":
+        tris[1] = [0, 1, 3]
+    elif reason == "tags":
+        tags[1] = 1
+    elif reason == "existing-diagonal":
+        tris.append([2, 3, 4])
+        tags.append(0)
+    else:
+        points[3, 2] = 0.2
+    adjacency = triangle_adjacency(tris)
+    original = [t.copy() for t in tris]
+    assert _flip(frozenset((0, 1)), points, tris, tags, adjacency) is None
+    assert tris == original and adjacency == triangle_adjacency(original)
+
+
+def test_refinement_rejects_inconsistently_wound_input():
+    from cad2surf.surface import _split
+
+    tris = TET_FACES.copy()
+    tris[0] = tris[0, ::-1]
+    with pytest.raises(Cad2SurfError, match="BRepMesh triangulation has inconsistent orientation"):
+        _split(TET_POINTS, tris, [0] * len(tris), None, 2, False, {})

@@ -228,15 +228,52 @@ def _read_script(path):
 
 
 def _read_stl(path):
-    from OCP.RWStl import RWStl
-
-    with quiet():
-        tri = RWStl.ReadFile_s(path)
-    if tri is None or tri.NbTriangles() == 0:
+    # Read the facet soup directly: OCC's STL reader merges close vertices.
+    with open(path, "rb") as stream:
+        data = stream.read()
+    count = int.from_bytes(data[80:84], "little")
+    if len(data) == 84 + 50 * count:
+        record = np.dtype({"names": ["vertices"], "formats": [("<f4", (3, 3))], "offsets": [12], "itemsize": 50})
+        X = np.frombuffer(data, dtype=record, offset=84)["vertices"].astype(float).reshape(-1, 3)
+    else:
+        X = _ascii_stl_vertices(data, path)
+    if not len(X):
         raise Cad2SurfError(f"{path}: no triangles read")
-    X = np.array([[tri.Node(i).X(), tri.Node(i).Y(), tri.Node(i).Z()] for i in range(1, tri.NbNodes() + 1)])
-    T = np.array([tri.Triangle(j).Get() for j in range(1, tri.NbTriangles() + 1)], dtype=np.int64) - 1
-    return X, T
+    if not np.isfinite(X).all():
+        raise Cad2SurfError(f"{path}: STL facet coordinates must be finite")
+    return X, np.arange(len(X), dtype=np.int64).reshape(-1, 3)
+
+
+def _ascii_stl_vertices(data, path):
+    lines = ((i, line.lower().split()) for i, line in enumerate(data.splitlines(), 1) if line.strip())
+    points = []
+    number = 1
+
+    def read(prefix, size):
+        nonlocal number
+        number, words = next(lines)
+        if words[:len(prefix)] != prefix or len(words) != size:
+            raise ValueError
+        return words
+
+    try:
+        for number, words in lines:
+            if words[0] != b"solid":
+                raise ValueError
+            while True:
+                number, words = next(lines)
+                if words[0] == b"endsolid":
+                    break
+                if len(words) != 5 or words[:2] != [b"facet", b"normal"]:
+                    raise ValueError
+                read([b"outer", b"loop"], 2)
+                for _ in range(3):
+                    points.append([float(v) for v in read([b"vertex"], 4)[1:]])
+                read([b"endloop"], 1)
+                read([b"endfacet"], 1)
+    except (StopIteration, ValueError):
+        raise Cad2SurfError(f"{path}:{number}: malformed ASCII STL facet or invalid binary STL size") from None
+    return np.asarray(points, dtype=float)
 
 
 def load(path: str, units: str | None = None, names: str | dict | None = None) -> Model:
@@ -291,7 +328,14 @@ def load(path: str, units: str | None = None, names: str | dict | None = None) -
         m.face_names = [""] * len(m.faces)
     if names is not None:
         assign_names(m, names)
-    m.face_names = [n or f"face{k + 1}" for k, n in enumerate(m.face_names)]
+    explicit = set(m.face_names) - {""}
+    for k, name in enumerate(m.face_names):
+        if not name:
+            generated = f"face{k + 1}"
+            if generated in explicit:
+                raise Cad2SurfError(f"{path}: explicit patch name {generated!r} collides with the generated name "
+                                    f"for CAD face {k + 1}. Name that face explicitly or use another patch name")
+            m.face_names[k] = generated
     return m
 
 
@@ -308,7 +352,13 @@ def assign_names(m: Model, names):
             raise Cad2SurfError(f"--names: cannot read mapping {path!s}: {e}") from None
     if not isinstance(names, dict) or not names:
         raise Cad2SurfError("--names must be a non-empty JSON object")
-    out = list(m.face_names)
+    selected = {}
+
+    def select(k, name):
+        if k in selected and selected[k] != name:
+            raise Cad2SurfError(f"--names: conflicting selections for CAD face {k + 1}: {selected[k]!r} and {name!r}")
+        selected[k] = name
+
     by_index = all(isinstance(v, str) for v in names.values())
     if by_index:
         for k, v in names.items():
@@ -319,10 +369,13 @@ def assign_names(m: Model, names):
                                     "1-based face numbers)") from None
             if not 1 <= i <= len(m.faces):
                 raise Cad2SurfError(f"--names: face {i} does not exist (the part has {len(m.faces)} faces)")
-            out[i - 1] = v
+            select(i - 1, v)
     else:
+        from OCP.Precision import Precision
+
         to_model = _source_to_model(m)
         diag = bbox_diagonal(m.shape)
+        tie_tol = max(Precision.Confusion_s(), 1e-9 * diag)
         for name, pts in names.items():
             error = f"--names: {name!r} needs a finite point [x, y, z] or a list of points"
             try:
@@ -334,12 +387,19 @@ def assign_names(m: Model, names):
             if pts.ndim != 2 or pts.shape[1] != 3 or not len(pts) or not np.isfinite(pts).all():
                 raise Cad2SurfError(error)
             for p in pts:
-                k, d = nearest_face(m.faces, p * to_model)
+                distances = _face_distances(m.faces, p * to_model)
+                d = distances.min()
                 if d > 1e-6 * diag:
                     raise Cad2SurfError(f"--names: the point {list(p)} for {name!r} is {d / to_model:g} away from the "
                                         "nearest face; give a point on the face")
-                out[k] = name
-    m.face_names = out
+                candidates = np.flatnonzero(distances <= d + tie_tol)
+                if len(candidates) != 1:
+                    labels = ", ".join(f"{k + 1} ({m.face_names[k] or f'face{k + 1}'})" for k in candidates)
+                    raise Cad2SurfError(f"--names: ambiguous point {list(p)} for {name!r} matches CAD faces "
+                                        f"{labels}. Give a point in the interior of a single face")
+                select(candidates[0], name)
+    for k, name in selected.items():
+        m.face_names[k] = name
     m.name_origin = "mapping"
 
 
@@ -348,18 +408,26 @@ def _source_to_model(m: Model) -> float:
 
 
 def nearest_face(faces, p):
+    distances = _face_distances(faces, p)
+    if not np.isfinite(distances).any():
+        return None, np.inf
+    k = int(distances.argmin())
+    return k, distances[k]
+
+
+def _face_distances(faces, p):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.gp import gp_Pnt
 
     v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
-    best = (None, np.inf)
+    distances = np.full(len(faces), np.inf)
     for k, f in enumerate(faces):
         d = BRepExtrema_DistShapeShape(v, f)
         d.Perform()
-        if d.IsDone() and d.Value() < best[1]:
-            best = (k, d.Value())
-    return best
+        if d.IsDone():
+            distances[k] = d.Value()
+    return distances
 
 
 def bbox(shape):
