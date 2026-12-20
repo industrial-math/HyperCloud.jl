@@ -54,6 +54,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Changed
 
+- Docs: the page "Geometry from CAD Files" points to the external converter
+  [cad2surf](https://github.com/industrial-math/cad2surf) (its own repository, installed with uv) and states the
+  MSH format contract HyperCloud's readers rely on: MSH 2.2/4.1 ASCII surface elements, physical groups as named
+  CAD faces, optional `cad_normal`/`cad_principal_curvatures` blocks, units through `scale`, outward orientation;
+  the JSON sidecar is not read.
 - Docs: the Walls page documents a known limit and two optional fixes. A moving diffusive conservative wall on
   a jittered cloud with the pairwise closure drives the adjacent gas to about 0.70 of the wall speed.
   `:Flux_shared_wall_tags` fixes the speed, and `:Scheme_conservative_plain_weights` brings the mass drift to

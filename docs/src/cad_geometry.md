@@ -130,6 +130,70 @@ only when every boundary with that tag belongs to the selection. For example, af
 key to assign one condition to all of them. Use explicit tag keys with callable `Tagged` or custom shapes whose tag
 ownership HyperCloud cannot determine.
 
+## Converting CAD files: `cad2surf`
+
+[cad2surf](https://github.com/industrial-math/cad2surf) is a separate command-line program (Python, run with
+[uv](https://docs.astral.sh/uv/)) in its own repository. It turns a CAD solid (STEP, IGES, BREP, a build123d part
+script) into a tagged MSH file for [`read_surface_mesh`](@ref) and `:Grid_surfaces`. HyperCloud never loads it, and
+its Python dependencies are not Julia dependencies. Install it from the repository (it is to be published on PyPI
+once released):
+
+```bash
+uvx --from git+https://github.com/industrial-math/cad2surf cad2surf part.step part.msh --h 2    # 3-D surface
+uvx --from git+https://github.com/industrial-math/cad2surf cad2surf part.step part_2d.msh --h 1 --section z=0   # 2-D section
+# or in a clone of the repository: uv run cad2surf …
+```
+
+The options (edge length, units, face names, sections, previews), the checks it runs and its limits are described
+in the [cad2surf README](https://github.com/industrial-math/cad2surf#readme). The repository has two example parts
+with their generated meshes:
+
+- a channel `[0, 4] × [0, 1] × [-0.5, 0.5]` minus a cylinder of diameter 0.25 through `(1, 0.5)` along `z`, as the
+  fluid region, with the faces `inlet`, `outlet`, `bottom`, `top`, `back`, `front`, `cylinder`
+  (`cad2surf cylinder_channel.step cylinder_channel.msh --h 0.1` for the surface,
+  `cad2surf cylinder_channel.step cylinder_channel_2d.msh --h 0.02 --section z=0` for the rectangle with a circular
+  hole);
+- a closed vessel (fluid inside) with torispherical heads, faces `shell`, `knuckle_left/right`,
+  `crown_left/right` (`cad2surf vessel.step vessel.msh --h 0.05`).
+
+```julia
+params = Dict{Symbol, Any}(
+    :Grid_domain   => :shape,
+    :Grid_surfaces => Dict("channel" => SurfaceFile("cylinder_channel_2d.msh")),
+    :Grid_shape    => "surface_mesh(\"channel\")",
+    :Grid_Ns       => (160, 40),
+    :Grid_bc       => Dict{String, AbstractBoundaryCondition}("channel/inlet" => FixedDirichlet(),
+                          "channel/outlet" => ExtrapolationBC(1), "channel/top" => slip_wall(),
+                          "channel/bottom" => slip_wall(), "channel/cylinder" => slip_wall()),
+    # … the other namespaces as usual
+)
+```
+
+### What HyperCloud relies on
+
+HyperCloud reads only the MSH file, through the reader described above. Any tool that writes files with these
+properties works; this is what cad2surf produces:
+
+- **Format:** Gmsh MSH 2.2 or 4.1, ASCII (cad2surf writes 2.2). Surface elements only: 3-node triangles in 3-D,
+  2-node lines in the plane `z = 0` in 2-D.
+- **Patches:** one physical group per named CAD face, named in `$PhysicalNames`; every element belongs to exactly
+  one group. The patch numbers (and with `tag_offset` the tags) follow the order of the group tags, so
+  `"channel/inlet"` in `:Grid_bc` refers to the CAD face named `inlet`.
+- **CAD data (optional):** the `$ElementNodeData` blocks `"cad_normal"` (3 components per element corner) and
+  `"cad_principal_curvatures"` (`κ₁ κ₂ d₁ d₂`, 8 components, in 3-D; `κ`, 1 component, in 2-D), with `κ > 0` where
+  the region is convex. Without them the mesh is used on its own.
+- **The JSON sidecar** that cad2surf writes next to the mesh (units, settings, measures, checks) is for the user; HyperCloud
+  does not read it.
+- **Units:** the coordinates are in the file's units, nothing is guessed: `scale` in
+  [`surface_mesh`](@ref)`(…; scale)` converts them to the run's units (e.g. `scale = 1e-3` for millimetres in a run
+  in metres) and divides the curvatures.
+- **Orientation:** the mesh bounds the region it describes, and the normals point out of it, i.e. out of the fluid
+  when the solid is the fluid region. For flow around a body, either convert the fluid (the channel minus the body)
+  or subtract a body mesh in `:Grid_shape`.
+- **Known reader limit:** the reader averages the per-corner CAD curvatures per vertex. At a tangent seam (a plane
+  meeting a fillet) the vertex gets the mean of both sides; HyperCloudCore 0.12.2's per-corner input
+  (`corner_curvatures`) is not used by the reader yet.
+
 ## Reference
 
 ```@docs
