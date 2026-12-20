@@ -6,6 +6,34 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- Geometry from CAD files (page "Geometry from CAD Files"; needs HyperCloudCore 0.12 for the shapes). Readers
+  (standard library only) for Gmsh MSH 2.2 and 4.1 ASCII (3-node triangles in 3-D, 2-node lines in the plane `z = 0`
+  in 2-D; one patch per physical group, named by `$PhysicalNames`; optional `"cad_normal"` and
+  `"cad_principal_curvatures"` blocks become per-vertex CAD normals and curvatures) and STL, ASCII and binary (one
+  patch per `solid`, corners welded within `weld` × the bounding-box diagonal): `read_surface_mesh`. Binary MSH, other
+  versions (including 2.0 and 2.1), volume-only files, and quadrangle or higher-order boundary elements are refused.
+  When the mesh uses physical groups, each retained boundary element must belong to exactly one. The MSH reader
+  checks counts, IDs, coordinates and connectivity with file and line diagnostics, including references to missing
+  entities (including bounding entities) when an MSH 4.1 file supplies an entity table, and CAD normals or
+  curvatures that reference missing elements. STL uses a global welding tolerance
+  that can merge distinct close features. `surface_mesh(name; scale, tag_offset, …)` in a `:Grid_shape` string builds the
+  `TriangleSurface` / `PolylineShape` of a file named in the new key `:Grid_surfaces => Dict(name => SurfaceFile(path))`
+  (tags = `tag_offset` + patch number; units only through `scale`). Scripts pass a `SurfaceFile` explicitly. HyperCloudCore's mesh
+  checks are the load checks; their `MeshDefectError` names the file, the scale and the patches.
+- A `SurfaceFile` reads the file once and is identified in the parameters by the SHA-256 digest of its bytes and their
+  count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
+  (sweeps, results and checkpoints), a changed vertex another. A path containing a symlink is resolved before
+  reading. The run uses the immutable snapshot captured by `SurfaceFile`, and each shape caller gets its own copy.
+  Direct CAD calls are blocked process-wide during runs and domain builds, including in Polyester workers and
+  motion callbacks. Concurrent runs have separate registries. Resolve registered meshes before entering batch loops.
+  A checkpointed run resumes after the file moved when its content is identical.
+- Boundary conditions by name: `:Grid_bc` may be a `Dict` with `String` keys, `"bracket"` (every patch of a surface),
+  `"bracket/inlet"` (a patch by name), `"bracket/3"` (by number) and `"7"` (a tag), resolved to the tags when the
+  domain is built. An explicit tag overrides a patch, and a patch overrides a whole surface. Unknown and duplicate
+  names list the available names. Named conditions follow final tags, including integer `Tagged` wrappers, and reject
+  tags shared with boundaries outside the selection. Existing configurations without file reads or named boundary
+  conditions keep their hashes and results.
+
 - Parameter identities (PDEStudioCore's `param_identity`) for HyperCloudCore 0.12's `Cylinder`, `Extruded`,
   `PolylineShape` and `TriangleSurface`, so configurations with these shapes can be hashed, stored and cached
   (`@sim`, `run_all_simulations`, PDEStudio); before, `calculate_hash` refused them. `Cylinder` and `Extruded` are

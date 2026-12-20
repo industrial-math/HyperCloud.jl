@@ -7,6 +7,15 @@ release may break.
 
 ## Unreleased
 
+- **Geometry from CAD files** (HyperCloudCore 0.12): Gmsh MSH 2.2/4.1 ASCII and STL surface meshes become shapes with
+  `surface_mesh("name"; scale, tag_offset)` in `:Grid_shape`, the files named in the new key
+  `:Grid_surfaces => Dict("name" => SurfaceFile(path))`. A run is identified by the file's content, not its path.
+  Create `SurfaceFile` before starting simulations. Direct CAD calls are blocked across the Julia process during
+  a run or domain build. Resolve registered meshes before entering batch loops. In standalone scripts, call
+  `surface_mesh(SurfaceFile(path))`. `:Grid_bc` can name the mesh's patches (`"name"`,
+  `"name/patch"`, `"name/3"`), with explicit tags such as `"7"` taking precedence. A named condition requires
+  tags exclusive to its selection. The MSH reader accepts versions 2.2 and 4.1 only. New exports are
+  `SurfaceFile`, `surface_mesh` and `read_surface_mesh`.
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs

@@ -68,6 +68,7 @@ _namespaces(params::ParamDict) = NamedTuple{_NAMESPACES}(map(n -> extract_namesp
 
 function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Nothing}
     T = get(params, :T, Float64)
+    Threads.atomic_add!(_SURFACE_GUARDS, 1)
     try
         @info "--- Running $(_banner(physics)) ---"
         context = Dict{Symbol, Any}()
@@ -83,50 +84,53 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         run, IC = _setup!(context, physics, eq, conf, params)
 
         # 2. Geometry & Grid
-        geom = build_domain(conf.Grid, context)
-        _check_wall_ops(run.eq, geom)
-        context[:Domain] = geom
-        context[:WeightConf] = conf.Weight
-        pg = _build_grid(run, conf.Grid, context)         # also sets context[:Grid]
-        adaptivity = build_adaptivity(conf.Adapt, context)
+        return _build_run_domain(conf.Grid, context) do geom
+            _check_wall_ops(run.eq, geom)
+            context[:Domain] = geom
+            context[:WeightConf] = conf.Weight
+            pg = _build_grid(run, conf.Grid, context)    # also sets context[:Grid]
+            adaptivity = build_adaptivity(conf.Adapt, context)
 
-        # 3. Spatial Schemes
-        context[:Flux]    = _run_flux(conf.Flux, context)
-        context[:Limiter] = build_limiter(conf.Limiter, context)
-        context[:MOOD]    = build_mood(conf.MOOD, context)
-        context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
+            # 3. Spatial Schemes
+            context[:Flux]    = _run_flux(conf.Flux, context)
+            context[:Limiter] = build_limiter(conf.Limiter, context)
+            context[:MOOD]    = build_mood(conf.MOOD, context)
+            context[:Scheme]  = build_scheme(_scheme_conf(run, params), context)
 
-        # 4. Time Stepper and initial state
-        # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
-        # that they compile for the run's concrete types when called. Without it inference walked the few methods of
-        # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
-        # at the first run of a session, ~300 GiB allocated, whatever the run.)
-        stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
-        _log_memory(context)
+            # 4. Time Stepper and initial state
+            # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
+            # that they compile for the run's concrete types when called. Without it inference walked the few methods of
+            # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
+            # at the first run of a session, ~300 GiB allocated, whatever the run.)
+            stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
+            _log_memory(context)
 
-        # 5. Time Settings
-        is_cfl = haskey(conf.Time, :CFL)
-        dt = is_cfl ? T(conf.Time[:CFL]) : T(conf.Time[:dt])
-        tmax = T(_tmax(conf.Time, params))
-        is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
+            # 5. Time Settings
+            is_cfl = haskey(conf.Time, :CFL)
+            dt = is_cfl ? T(conf.Time[:CFL]) : T(conf.Time[:dt])
+            tmax = T(_tmax(conf.Time, params))
+            is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
 
-        # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
-        ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
-        sim_data = Base.inferencebarrier(_solve)(run, stepper, pg, adaptivity, tmax, dt;
-            is_cfl = is_cfl, snapshots = params[:snapshots],
-            remove_ghosts = get(params, :remove_ghosts, true),
-            show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
-            checkpoint = ck, params = params, xmins = geom.mins, xmaxs = geom.maxs)
-        @info "$(_finished(run)) finished in $(round(sim_data.stats[:Runtime][1], digits=2)) seconds."
-        record_memory!(sim_data, context)
+            # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
+            ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
+            sim_data = Base.inferencebarrier(_solve)(run, stepper, pg, adaptivity, tmax, dt;
+                is_cfl = is_cfl, snapshots = params[:snapshots],
+                remove_ghosts = get(params, :remove_ghosts, true),
+                show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
+                checkpoint = ck, params = params, xmins = geom.mins, xmaxs = geom.maxs)
+            @info "$(_finished(run)) finished in $(round(sim_data.stats[:Runtime][1], digits=2)) seconds."
+            record_memory!(sim_data, context)
 
-        remove_checkpoint(ck)                              # the run is done
-        return sim_data
+            remove_checkpoint(ck)                              # the run is done
+            return sim_data
+        end
 
     catch e
         e isa InterruptException && rethrow()             # Ctrl-C ends the session's work, it is not a failed run
         @error "Error during $(_label(physics)) Simulation!" exception=(e, catch_backtrace())
         return nothing
+    finally
+        Threads.atomic_sub!(_SURFACE_GUARDS, 1)
     end
 end
 
