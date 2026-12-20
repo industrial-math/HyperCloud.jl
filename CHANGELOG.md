@@ -47,7 +47,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   dependency: the standard library `SHA` (`[compat]` `0.7, 1`).
 - `tools/cad2surf/`: a separate converter (Python, run with uv; OpenCASCADE through cadquery-ocp, no gmsh) from STEP,
   IGES, BREP, build123d part scripts and STL to the tagged MSH files the readers take, with a JSON sidecar (units,
-  settings, CAD and mesh volume and face areas, checks) and an optional PNG preview (page "Geometry from CAD Files").
+  settings, CAD and mesh measures, checks) and an optional PNG preview (page "Geometry from CAD Files").
   3-D: OpenCASCADE's tessellator with the chordal deflection `h/50` and 18°, edges on curved faces split to `h`
   (vertices projected onto the CAD surface, Delaunay flips within a face), CAD normals and principal curvatures per
   triangle corner, one tag per face name (from the STEP file, a `--names` mapping or `face<k>`); refused unless
@@ -57,6 +57,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   Validates path aliases, patch names, section crossings, vertex fans and shell winding. Preserves adaptive samples
   in 2-D, derives the CAD reference section from the solid's bounds, and reads STEP and IGES units from the file.
   The sidecar reports corner-normal fallbacks at CAD poles and the longest edge by CAD face type.
+  Rejects intersecting shells, wrongly oriented section loops and shared-edge cuts with distinct patch names.
+  Uses the one-sided section tangent at poles, checks endpoint normals and validates section and precision
+  options before writing. Conversion uses only the single CAD solid, including its names and reference measures.
   Measured on the examples: volume error 4e-5 (channel, h = 0.1) and 1.2e-3 (vessel, h = 0.05), face areas within
   1.6e-3, interpolated CAD normals within 0.06° (p95). Nothing under `src/` changed; the tool's Python dependencies
   are not package dependencies.

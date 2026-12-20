@@ -42,7 +42,7 @@ def main(argv=None):
                     help="which edges are split to <= h: those touching a curved face (default), all, none")
     ap.add_argument("--no-cad-data", action="store_true", help="omit the cad_normal / cad_principal_curvatures blocks")
     ap.add_argument("--preview", help="write a PNG preview to this path")
-    ap.add_argument("--digits", type=int, default=10, help="significant digits of the CAD data blocks (default 10)")
+    ap.add_argument("--digits", type=int, default=10, help="positive number of significant digits for the CAD data blocks (default 10)")
     a = ap.parse_args(argv)
     from .convert import convert
 

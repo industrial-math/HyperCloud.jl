@@ -5,9 +5,16 @@ kappa1 kappa2 d1 d2 in 3-D, 1 component kappa in 2-D; kappa > 0 where the region
 
 from __future__ import annotations
 
+from numbers import Integral
+
 import numpy as np
 
 from .geometry import Cad2SurfError
+
+
+def validate_digits(digits):
+    if isinstance(digits, bool) or not isinstance(digits, Integral) or digits < 1:
+        raise Cad2SurfError("--digits must be a positive integer")
 
 
 def _fmt(v, digits):
@@ -17,6 +24,9 @@ def _fmt(v, digits):
 def write_msh(path, X, elems, tags, names, normals=None, curv=None, digits=10):
     """X: (n, 3) coordinates (output units); elems: (m, 3) triangles or (m, 2) lines (0-based); tags: (m,) physical tag
     per element; names: {tag: name}; normals: (m, c, 3) or None; curv: (m, c, w) or None (already in output units)."""
+    validate_digits(digits)
+    # Binary64 values have exact decimal expansions within this precision.
+    digits = min(digits, 1074)
     X = np.asarray(X, float)
     elems = np.asarray(elems)
     m, c = elems.shape

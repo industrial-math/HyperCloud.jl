@@ -14,6 +14,7 @@ from itertools import product
 import numpy as np
 
 from .geometry import Cad2SurfError, Model
+from .surface import _Faces
 
 
 @dataclass
@@ -32,9 +33,15 @@ def parse_plane(text: str, to_model: float = 1.0):
     model units by `to_model`). Returns (origin, normal, xdir) of a right-handed plane frame. For 'z=c' the plane
     coordinates are (x, y); for 'x=c' (y, z); for 'y=c' (z, x)."""
     s = text.replace(" ", "")
-    m = re.fullmatch(r"([xyz])=([-+0-9.eE]+)", s)
+    m = re.fullmatch(r"([xyz])=(.+)", s)
     if m:
-        ax, c = m.group(1), float(m.group(2)) * to_model
+        ax, value = m.groups()
+        try:
+            c = float(value) * to_model
+        except ValueError:
+            c = np.nan
+        if not np.isfinite(c):
+            raise Cad2SurfError(f"--section {text!r}: plane coordinate must be a finite number")
         i = "xyz".index(ax)
         o = np.zeros(3)
         o[i] = c
@@ -43,18 +50,26 @@ def parse_plane(text: str, to_model: float = 1.0):
         return o, n, xd
     m = re.fullmatch(r"point=\(([^)]*)\),?normal=\(([^)]*)\)", s)
     if m:
-        o = np.array([float(v) for v in m.group(1).split(",")]) * to_model
-        n = np.array([float(v) for v in m.group(2).split(",")])
-        if o.shape != (3,) or n.shape != (3,) or np.linalg.norm(n) == 0:
-            raise Cad2SurfError(f"--section {text!r}: point and normal need three numbers each")
-        n = n / np.linalg.norm(n)
+        error = f"--section {text!r}: point and normal need three finite numbers each and a nonzero normal"
+        try:
+            o = np.array([float(v) * to_model for v in m.group(1).split(",")])
+            n = np.array([float(v) for v in m.group(2).split(",")])
+        except ValueError:
+            raise Cad2SurfError(error) from None
+        if o.shape != (3,) or n.shape != (3,) or not np.isfinite(o).all() or not np.isfinite(n).all():
+            raise Cad2SurfError(error)
+        scale = np.abs(n).max()
+        if scale == 0:
+            raise Cad2SurfError(error)
+        n /= scale
+        n /= np.linalg.norm(n)
         a = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
         xd = a - (a @ n) * n
         return o, n, xd / np.linalg.norm(xd)
     raise Cad2SurfError(f"--section {text!r}: expected 'z=0' (or x=…, y=…) or 'point=(x,y,z) normal=(a,b,c)'")
 
 
-def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_deg: float = 18.0) -> Polyline:
+def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_deg: float = 18.0) -> tuple[Polyline, _Faces]:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepLProp import BRepLProp_CLProps
@@ -64,8 +79,7 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     from OCP.TopoDS import TopoDS, TopoDS_Shape
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt
 
-    from .geometry import bbox_diagonal, nearest_face, unique_subshapes
-    from .surface import _Faces
+    from .geometry import bbox_diagonal, unique_subshapes
 
     origin, normal, xdir = (np.asarray(v, float) for v in (origin, normal, xdir))
     ydir = np.cross(normal, xdir)
@@ -90,20 +104,40 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     diag = bbox_diagonal(model.shape)
     to2 = lambda x: np.array([(x - origin) @ xdir, (x - origin) @ ydir])   # noqa: E731
 
+    def section_normal(k, point):
+        uv, _ = fd.project(k, point)
+        n3, _ = fd.props(k, uv) if uv is not None else (None, None)
+        if n3 is None:
+            return None
+        n2 = np.array([n3 @ xdir, n3 @ ydir])
+        length = np.linalg.norm(n2)
+        if length < 1e-9:
+            raise Cad2SurfError(f"the CAD face {k + 1} is tangent to the section plane")
+        return n2 / length
+
+    face_edges = None
     pts, segs, faces, nrm, crv = [], [], [], [], []
     for e in edges:
-        F = TopoDS_Shape()
+        ancestor = TopoDS_Shape()
         k = None
-        if sec.HasAncestorFaceOn1(e, F):
-            k = next((i for i, f in enumerate(model.faces) if f.IsSame(F)), None)
+        if sec.HasAncestorFaceOn1(e, ancestor):
+            k = next((i for i, f in enumerate(model.faces) if f.IsSame(ancestor)), None)
         if k is None:
-            # the edge is an edge of the solid lying in the plane (e.g. the seam of a revolved face): the face whose
-            # surface contains its midpoint
-            c = BRepAdaptor_Curve(e)
-            pm = c.Value((c.FirstParameter() + c.LastParameter()) / 2)
-            k, d = nearest_face(model.faces, (pm.X(), pm.Y(), pm.Z()))
-            if k is None or d > 1e-7 * diag:
+            # An edge already on the solid can survive the section as-is or be split
+            # by OCC. Recover all of its incident faces, including a seam on one face.
+            if face_edges is None:
+                face_edges = []
+                for f in model.faces:
+                    originals = unique_subshapes(f, TopAbs_EDGE)
+                    face_edges.append(originals + [new for old in originals for new in sec.Modified(old)])
+            incident = [i for i, candidates in enumerate(face_edges) if any(e.IsSame(old) for old in candidates)]
+            if not incident:
                 raise Cad2SurfError("a section edge belongs to no face of the solid")
+            if len({model.face_names[i] for i in incident}) > 1:
+                labels = ", ".join(f"{i + 1} ({model.face_names[i]})" for i in incident)
+                raise Cad2SurfError(f"ambiguous section edge along CAD faces {labels}; move the section plane "
+                                    "off the shared edge or give the incident faces the same patch name")
+            k = incident[0]
         c = BRepAdaptor_Curve(e)
         u0, u1 = c.FirstParameter(), c.LastParameter()
         L = GCPnts_AbscissaPoint.Length_s(c, u0, u1)
@@ -123,43 +157,64 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
                     raise Cad2SurfError("discretising a section edge failed")
                 us.extend(ua.Parameter(i) for i in range(2, n + 1))
             us.append(b)
-        P, N, K = [], [], []
+        P, N, K, centers, tangents = [], [], [], [], []
+        poles = list(fd.poles(k))
         for u in us:
             props = BRepLProp_CLProps(c, u, 2, 1e-12)
-            p = props.Value()
-            x = np.array([p.X(), p.Y(), p.Z()])
-            uv, _ = fd.project(k, x)
-            n3, _ = fd.props(k, uv)
-            n2 = np.array([n3 @ xdir, n3 @ ydir])
-            if np.linalg.norm(n2) < 1e-9:
-                raise Cad2SurfError(f"the CAD face {k + 1} is tangent to the section plane")
-            n2 /= np.linalg.norm(n2)
-            kap = 0.0
+            x = np.array(props.Value().Coord())
+            at_pole = any(np.linalg.norm(x - point) <= tol for point, tol in poles)
+            n2 = None if at_pole else section_normal(k, x)
+            tangent, center, kap = None, None, 0.0
             if props.IsTangentDefined():
+                if n2 is None:
+                    direction = gp_Dir()
+                    props.Tangent(direction)
+                    t3 = np.array(direction.Coord())
+                    tangent = np.array([t3 @ xdir, t3 @ ydir])
                 kk = props.Curvature()
                 if kk > 1e-12:
                     cc = gp_Pnt()
                     props.CentreOfCurvature(cc)
-                    offset = np.array([cc.X(), cc.Y(), cc.Z()]) - x
-                    toc = np.array([offset @ xdir, offset @ ydir])
-                    kap = kk if toc @ n2 < 0 else -kk      # centre on the inner side: convex region
+                    offset = np.array(cc.Coord()) - x
+                    center = np.array([offset @ xdir, offset @ ydir])
+                    kap = kk
             P.append(to2(x))
             N.append(n2)
             K.append(kap)
-        for i in range(len(us) - 1):
-            a, b = P[i], P[i + 1]
+            centers.append(center)
+            tangents.append(tangent)
+        for i, (a, b) in enumerate(zip(P, P[1:])):
             d = b - a
             right = np.array([d[1], -d[0]])
-            nm = N[i] + N[i + 1]
-            ia, ib = len(pts) + i, len(pts) + i + 1
-            if right @ nm >= 0:
-                segs.append((ia, ib))
-                nrm.append((N[i], N[i + 1]))
-                crv.append((K[i], K[i + 1]))
-            else:
-                segs.append((ib, ia))
-                nrm.append((N[i + 1], N[i]))
-                crv.append((K[i + 1], K[i]))
+            ends = (i, i + 1)
+            known = [N[j] for j in ends if N[j] is not None]
+            dot = right @ sum(known) if known else 0.0
+            if dot == 0:
+                x = np.array(c.Value((us[i] + us[i + 1]) / 2).Coord())
+                mid = section_normal(k, x)
+                if mid is None or right @ mid == 0:
+                    raise Cad2SurfError(f"cannot orient a section segment on CAD face {k + 1}: no outward normal")
+                dot = right @ mid
+            if dot < 0:
+                ends = ends[::-1]
+            normals, curvatures = [], []
+            for j in ends:
+                n2 = N[j]
+                if n2 is None:
+                    # Use this edge's one-sided tangent at the pole. If OCC has
+                    # no tangent there, the incident chord gives its approximation.
+                    tangent = tangents[j] if tangents[j] is not None else d
+                    n2 = np.array([tangent[1], -tangent[0]]) * np.sign(dot)
+                    length = np.linalg.norm(n2)
+                    if length == 0:
+                        raise Cad2SurfError(f"the CAD face {k + 1} has an undefined section tangent at an endpoint")
+                    n2 /= length
+                normals.append(n2)
+                center = centers[j]
+                curvatures.append(K[j] if center is None or center @ n2 < 0 else -K[j])
+            segs.append(tuple(len(pts) + j for j in ends))
+            nrm.append(normals)
+            crv.append(curvatures)
             faces.append(k)
         pts.extend(P)
     X, segs = _weld2(np.array(pts), np.array(segs), 1e-9 * diag)
@@ -194,7 +249,7 @@ def _weld2(X, segs, tol):
 
 
 def check_polyline(X, segs, source="section"):
-    """Check that the segments form closed, noncrossing loops with positive total area."""
+    """Check for closed, noncrossing loops with orientation alternating at each nesting depth."""
     n = len(X)
     starts = np.bincount(segs[:, 0], minlength=n)
     ends = np.bincount(segs[:, 1], minlength=n)
@@ -203,11 +258,23 @@ def check_polyline(X, segs, source="section"):
         raise Cad2SurfError(f"{source}: not a set of closed, consistently oriented loops ({bad} vertices do not start "
                             "and end exactly one segment)")
     _check_segment_intersections(X, segs, source)
+    loops = _loops(segs, n)
+    polygons = [X[loop] for loop in loops]
+    bounds = [(poly.min(0), poly.max(0)) for poly in polygons]
+    for i, (lo, hi) in enumerate(bounds):
+        poly = polygons[i]
+        depth = sum(_inside_loop(poly[0], parent) for j, parent in enumerate(polygons)
+                    if i != j and (bounds[j][0] <= lo).all() and (hi <= bounds[j][1]).all())
+        edges = np.c_[np.arange(len(poly)), np.roll(np.arange(len(poly)), -1)]
+        signed_area = polyline_area(poly, edges)
+        if (depth % 2 == 0 and signed_area <= 0) or (depth % 2 == 1 and signed_area >= 0):
+            direction = "clockwise" if depth % 2 else "counter-clockwise"
+            raise Cad2SurfError(f"{source}: loop {i + 1} at nesting depth {depth} must run {direction} "
+                                f"(signed area {signed_area:g})")
     area = polyline_area(X, segs)
     if area <= 0:
         raise Cad2SurfError(f"{source}: the polyline points inward (area {area:g} <= 0)")
-    loops = _count_loops(segs, n)
-    return dict(n_vertices=int(n), n_segments=int(len(segs)), area=float(area), loops=loops, closed=True,
+    return dict(n_vertices=int(n), n_segments=int(len(segs)), area=float(area), loops=len(loops), closed=True,
                 oriented=True, outward=True)
 
 
@@ -258,20 +325,32 @@ def _check_segment_intersections(X, segs, source):
                 raise Cad2SurfError(f"{source}: section segments {i + 1} and {j + 1} cross, touch or overlap")
 
 
-def _count_loops(segs, n):
+def _loops(segs, n):
     nxt = -np.ones(n, dtype=np.int64)
     nxt[segs[:, 0]] = segs[:, 1]
     seen = np.zeros(n, bool)
-    loops = 0
-    for s in segs[:, 0]:
-        if seen[s]:
+    loops = []
+    for v in segs[:, 0]:
+        if seen[v]:
             continue
-        loops += 1
-        v = s
+        loop = []
         while not seen[v]:
+            loop.append(v)
             seen[v] = True
             v = nxt[v]
+        loops.append(loop)
     return loops
+
+
+def _inside_loop(point, polygon):
+    # With intersections ruled out, a single vertex determines containment.
+    # Count ray crossings using a half-open y interval to count shared corners once.
+    a = polygon - point
+    b = np.roll(a, -1, axis=0)
+    crosses = (a[:, 1] > 0) != (b[:, 1] > 0)
+    a, b = a[crosses], b[crosses]
+    x = a[:, 0] - a[:, 1] * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return np.count_nonzero(x > 0) % 2
 
 
 def cad_section_area(model: Model, origin, normal, xdir):

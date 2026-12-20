@@ -150,6 +150,8 @@ def test_sections(tmp_path):
     assert np.allclose(k, -1 / r, atol=1e-6)            # concave from the fluid
     n = m["data"]["cad_normal"][m["tags"] == tag]
     assert np.all(n[:, :, 2] == 0) and np.allclose(np.linalg.norm(n, axis=2), 1)
+    inward = ([1, 0.5] - m["X"][seg, :2]) / r
+    assert np.einsum("ijk,ijk->ij", n[:, :, :2], inward) == pytest.approx(1, abs=1e-8)
 
     out = str(tmp_path / "vessel_2d.msh")
     meta = convert(VESSEL, out, h=0.02, section="z=0")
@@ -513,3 +515,176 @@ def test_default_split_reports_longest_edge_by_face_type(tmp_path):
     assert report["checks"]["max_edge_by_face_type"] == pytest.approx({
         "Cylinder": lengths[curved].max(), "Plane": lengths[~curved].max(),
     })
+
+
+def test_intersecting_cavity_shell_is_refused(tmp_path):
+    from build123d import Axis, Sphere
+
+    src = str(tmp_path / "thin_shell.step")
+    out = tmp_path / "thin_shell.msh"
+    write_step(Sphere(1) - Sphere(0.999).rotate(Axis.Z, 4.5), src)
+    with pytest.raises(Cad2SurfError, match=r"shells 1 and 2 intersect or touch .*finer deflection"):
+        convert(src, out, h=0.2)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("coplanar", [False, True])
+def test_intersecting_shells_without_containing_bounds(coplanar):
+    if coplanar:
+        other = TET_POINTS * [1, 1, -1] + [0.1, 0.1, 0]
+        other_faces = TET_FACES[:, ::-1]
+    else:
+        other = TET_POINTS + [0.6, 0.1, 0.1]
+        other_faces = TET_FACES
+    faces = np.vstack([TET_FACES, other_faces + 4])
+    with pytest.raises(Cad2SurfError, match="shells 1 and 2 intersect or touch"):
+        check_closed_outward(np.vstack([TET_POINTS, other]), faces)
+    # The boxes still overlap but the triangles are separated by a diagonal plane.
+    report = check_closed_outward(np.vstack([TET_POINTS, other + [0.2, 0.65, 0]]), faces)
+    assert report["n_shells"] == 2
+
+
+@pytest.mark.parametrize("radii", [(1, 0), (0, 1)])
+def test_section_apex_normals_follow_each_side(tmp_path, radii):
+    from build123d import Cone
+
+    src, out = str(tmp_path / "cone.step"), tmp_path / "cone.msh"
+    write_step(Cone(*radii, 2), src)
+    convert(src, out, h=0.1, section="y=0")
+    mesh = read_msh(out)
+    points = mesh["X"][mesh["elems"], :2]
+    side = points[:, 1] - points[:, 0]
+    right = np.c_[side[:, 1], -side[:, 0]] / np.linalg.norm(side, axis=1)[:, None]
+    apex = np.isclose(points[:, :, 0], radii[0] - radii[1])
+    rows, ends = np.nonzero(apex)
+    assert len(rows) == 2
+    assert mesh["data"]["cad_normal"][rows, ends, :2] == pytest.approx(right[rows], abs=1e-8)
+
+
+def test_one_opposing_section_endpoint_is_refused(tmp_path, monkeypatch):
+    from cad2surf import section
+
+    cut = section.cut
+
+    def bad_endpoint(*args, **kwargs):
+        polyline, fd = cut(*args, **kwargs)
+        polyline.normals[0, 0] *= -1
+        return polyline, fd
+
+    monkeypatch.setattr(section, "cut", bad_endpoint)
+    with pytest.raises(Cad2SurfError, match="endpoint normal.*oppose.*directed segment"):
+        convert(CHANNEL, tmp_path / "section.msh", h=0.2, section="z=0")
+
+
+@pytest.mark.parametrize("section", [None, "z=0"], ids=["surface", "section"])
+@pytest.mark.parametrize("extension", ["brep", "step"])
+def test_loose_shell_does_not_contribute(tmp_path, section, extension):
+    from build123d import Box, Compound, Location
+    from OCP.BRepTools import BRepTools
+
+    src = str(tmp_path / f"loose.{extension}")
+    solid = Box(2, 2, 2).solids()[0]
+    loose = Box(1, 1, 1).moved(Location((4, 0, 0))).shells()[0]
+    if extension == "step":
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.STEPConstruct import STEPConstruct
+        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+        from OCP.TCollection import TCollection_HAsciiString
+
+        from cad2surf.geometry import _faces, nearest_face, quiet
+
+        # Transfer as independent roots to retain the STEP names of both shapes.
+        writer = STEPControl_Writer()
+        with quiet():
+            for shape, point, name in [(solid, [-1, 0, 0], "inlet"), (loose, [4.5, 0, 0], "extra")]:
+                assert writer.Transfer(shape.wrapped, STEPControl_AsIs) == IFSelect_RetDone
+                faces = _faces(shape.wrapped)
+                k, _ = nearest_face(faces, point)
+                fp = writer.WS().TransferWriter().FinderProcess()
+                STEPConstruct.FindEntity_s(fp, faces[k]).SetName(TCollection_HAsciiString(name))
+            assert writer.Write(src) == IFSelect_RetDone
+    else:
+        part = Compound(children=[solid, loose])
+        assert BRepTools.Write_s(part.wrapped, src)
+    report = convert(src, tmp_path / "solid.msh", h=0.2, units="mm", section=section)
+    if extension == "step":
+        assert "inlet" in report["patches"].values() and "extra" not in report["patches"].values()
+    if section is None:
+        assert report["cad_volume"] == pytest.approx(8)
+        assert report["mesh_volume"] == pytest.approx(8)
+        assert len(report["faces"]) == 6 and report["checks"]["n_shells"] == 1
+        assert report["bbox"] == pytest.approx([-1, -1, -1, 1, 1, 1])
+    else:
+        assert report["cad_section_area"] == pytest.approx(4)
+        assert report["checks"]["area"] == pytest.approx(4)
+        assert len(report["cut_faces"]) == 4 and report["checks"]["loops"] == 1
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_section_rejects_shared_edge_with_distinct_tags(tmp_path, rotation):
+    from build123d import Axis, Box
+
+    src = str(tmp_path / "box.step")
+    labels = {"xmin": [-1, 0, 0], "xmax": [1, 0, 0], "ymin": [0, -1, 0], "ymax": [0, 1, 0]}
+    write_step(Box(2, 2, 2).rotate(Axis.Z, rotation), src, face_names=labels)
+    plane = "point=(0,0,0) normal=(1,1,0)"
+    out = tmp_path / "box.msh"
+    with pytest.raises(Cad2SurfError, match="ambiguous section edge") as error:
+        convert(src, out, h=0.2, section=plane)
+    message = str(error.value)
+    assert (("xmin" in message and "ymax" in message) or ("xmax" in message and "ymin" in message))
+    assert not out.exists()
+
+    # With one name for all four lateral faces, choosing one of the two faces preserves the patch.
+    report = convert(src, out, h=0.2, section=plane, names={"wall": list(labels.values())})
+    assert report["checks"]["area"] == pytest.approx(4 * math.sqrt(2))
+    assert report["patch_lengths"]["wall"] == pytest.approx(4)
+
+
+def test_section_allows_single_face_periodic_seam(tmp_path):
+    from build123d import Cylinder
+
+    src = str(tmp_path / "cylinder.step")
+    write_step(Cylinder(1, 2), src, face_names={"wall": [1, 0, 0]})
+    report = convert(src, tmp_path / "cylinder.msh", h=0.2, section="y=0")
+    assert report["patch_lengths"]["wall"] == pytest.approx(4)
+
+
+def test_section_checks_nested_loop_orientation():
+    points = np.array([[0, 0], [4, 0], [4, 4], [0, 4], [1, 1], [2, 1], [2, 2], [1, 2]])
+    segments = np.array([[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4]])
+    with pytest.raises(Cad2SurfError, match="loop 2 at nesting depth 1 must run clockwise"):
+        check_polyline(points, segments)
+    segments[4:] = segments[4:, ::-1]
+    assert check_polyline(points, segments)["area"] == pytest.approx(15)
+
+
+@pytest.mark.parametrize(("option", "value"), [
+    ("--section", "z=."),
+    ("--section", ""),
+    ("--section", "z=1e999"),
+    ("--section", "point=(0,0,0) normal=(1,q,0)"),
+    ("--section", "point=(0,0,0) normal=(inf,1,0)"),
+    ("--digits", "-1"),
+])
+def test_invalid_options_preserve_output_files(tmp_path, capsys, option, value):
+    out = tmp_path / "out.msh"
+    sidecar = out.with_suffix(".json")
+    preview = tmp_path / "preview.png"
+    for path in (out, sidecar, preview):
+        path.write_bytes(b"existing output")
+    try:
+        assert main([CHANNEL, str(out), "--h", "0.2", "--preview", str(preview), option, value]) == 2
+        assert f"cad2surf: error: {option}" in capsys.readouterr().err
+    finally:
+        for path in (out, sidecar, preview):
+            assert path.read_bytes() == b"existing output"
+
+
+def test_section_sidecar_describes_section_data(tmp_path):
+    out = tmp_path / "channel.msh"
+    report = convert(CHANNEL, out, h=0.2, section="z=0")
+    assert report == json.loads(out.with_suffix(".json").read_text())
+    assert "faces" not in report and "normal_err_deg_facet" not in report["checks"]
+    assert report["cut_faces"] == sorted(report["patch_lengths"])
+    assert "one-sided section tangent at singular endpoints" in report["cad_data"]

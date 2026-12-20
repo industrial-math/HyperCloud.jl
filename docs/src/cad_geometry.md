@@ -157,22 +157,28 @@ the bound to every edge. The sidecar reports `checks.max_edge_by_face_type` in o
 | `--split` | `curved` (default: edges touching a curved face), `all` (every edge, also on planes), `none` (BRepMesh as it is) |
 | `--units` | the input's length unit. Required for BREP, STL and part scripts without `units`. For STEP and IGES, cad2surf reads the file's declaration and rejects a conflicting `--units` |
 | `--out-units` | the unit of the written coordinates (default: the input's); the run's `scale` in [`surface_mesh`](@ref) then does the rest |
-| `--names` | face names: a JSON object `{"1": "inlet", …}` (CAD face numbers, as in the sidecar) or `{"inlet": [x, y, z], "walls": [[…], […]]}` (a point on each face, in the input's units). Default: the face names of the STEP file (`ADVANCED_FACE('inlet', …)`), else `face<k>`. One patch (tag) per distinct name, numbered in the order of the CAD faces |
+| `--names` | face names: a JSON object `{"1": "inlet", …}` (CAD face numbers from a 3-D sidecar) or `{"inlet": [x, y, z], "walls": [[…], […]]}` (a point on each face, in the input's units). Default: the face names of the STEP file (`ADVANCED_FACE('inlet', …)`), else `face<k>`. One patch (tag) per distinct name, numbered in the order of the CAD faces |
 | `--section` | 2-D mode: `z=0`, `x=…`, `y=…` or `point=(x,y,z) normal=(a,b,c)`. The plane point uses input units. The cut becomes 2-node lines in `z = 0` (plane coordinates `(x, y)` for `z=c`, `(y, z)` for `x=c`, `(z, x)` for `y=c`), each segment tagged with the CAD face it comes from |
 | `--preview` | a PNG of the result (patches coloured, with the names) |
-| `--no-cad-data`, `--digits` | omit the CAD blocks; significant digits of the CAD blocks (default 10) |
+| `--no-cad-data`, `--digits` | omit the CAD blocks; positive number of significant digits for the CAD blocks (default 10) |
 
-The output is MSH 2.2 ASCII with one physical group per name and the blocks `"cad_normal"` and
-`"cad_principal_curvatures"`, evaluated on each corner's CAD face (`κ > 0` where the region is convex).
-At singular CAD poles the exported normal is estimated from incident facets. The JSON sidecar records those
-fallbacks and any opposing raw CAD normals under `checks.corner_normal_fallback`, alongside the interpolated and
-facet normal errors. It also records the source and SHA-256, units and scale, meshing settings, bounding box, CAD and
-mesh volume or section area, and a table of CAD faces with names, tags, surface types, areas and element counts.
+The output is MSH 2.2 ASCII with one physical group per name. The optional `"cad_normal"` and
+`"cad_principal_curvatures"` blocks store the normal and curvature at each triangle corner in 3-D and each segment
+endpoint in 2-D. Positive curvature indicates a convex boundary. At singular CAD poles, the 3-D surface estimates
+the normal from incident facets, and a section uses the one-sided section tangent.
 
-The converter refuses crossing section segments, nonmanifold edges and vertex fans, and incorrectly oriented shells.
-Outer shells must point outward, while cavity shells must point into the cavity. Input CAD, mapping, MSH, sidecar
-and preview paths must refer to distinct files. Patch names must fit on one line and may contain apostrophes.
-Double quotes are rejected.
+Both JSON sidecars record the source and SHA-256, units and scale, meshing settings, bounding box, and CAD and mesh
+measures. The 3-D CAD sidecar gives volumes, areas, and a numbered face table with names, tags, surface types, areas
+and element counts. Its checks also report CAD normal diagnostics when CAD data are enabled, including pole
+fallbacks in `checks.corner_normal_fallback`. The 2-D sidecar gives section areas, the distinct cut-face names
+(`cut_faces`), and the mesh length per patch (`patch_lengths`). Run a 3-D conversion to look up CAD face numbers
+for a `--names` mapping.
+
+The converter refuses crossing section segments, section loops with incorrect orientation, intersecting or
+touching mesh shells, and nonmanifold edges and vertex fans. Outer shells must point outward, while cavity shells
+must point into the cavity. A cut along a shared CAD edge requires the incident faces to have the same patch name.
+Input CAD, mapping, MSH, sidecar and preview paths must refer to distinct files. Patch names must fit on one line
+and may contain apostrophes. Double quotes are rejected.
 
 The region is the solid itself, and the normals point out of it. For flow around a body, model the **fluid** as the
 solid (the channel minus the body), or subtract a body mesh in `:Grid_shape`.
@@ -203,7 +209,7 @@ params = Dict{Symbol, Any}(
 **Limits.**
 
 - One solid per file: no assemblies, no multi-body parts (fuse them in the CAD program); the solid must be valid
-  (`BRepCheck_Analyzer`) and its faces must share their edges.
+  (`BRepCheck_Analyzer`) and its faces must share their edges. Only faces belonging to that solid are converted.
 - On a ball of radius `r`, the volume error is about `1.4 δ/r` for deflection `δ`. With the default `δ = h/50`,
   aiming below `5e-3` needs `h ≲ r/6` on doubly curved faces.
 - The example helper `write_step` supports `mm`, `m`, `cm`, `um`, `in` and `ft`. OpenCASCADE's writer

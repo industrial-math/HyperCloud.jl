@@ -10,6 +10,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass, field
+from itertools import combinations
 
 import numpy as np
 
@@ -56,6 +57,20 @@ class _Faces:
         u, v = pr.LowerDistanceParameters()
         q = pr.NearestPoint()
         return (u, v), np.array([q.X(), q.Y(), q.Z()])
+
+    def poles(self, k):
+        """Points and tolerances of degenerate edges at parametric poles."""
+        from OCP.BRep import BRep_Tool
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
+        from OCP.TopoDS import TopoDS
+
+        from .geometry import unique_subshapes
+
+        for edge in unique_subshapes(self.faces[k], TopAbs_EDGE):
+            if BRep_Tool.Degenerated_s(TopoDS.Edge(edge)):
+                for v in unique_subshapes(edge, TopAbs_VERTEX):
+                    vertex = TopoDS.Vertex(v)
+                    yield BRep_Tool.Pnt_s(vertex).Coord(), BRep_Tool.Tolerance_s(vertex)
 
     def props(self, k, uv):
         """Outward unit normal and (kappa1, kappa2, d1, d2) with kappa > 0 where the solid is convex, i.e. the Hessian
@@ -287,12 +302,6 @@ def _flip(e, X, tris, tags, edge_tris):
 
 def _cad_corner_data(mesh: TriMesh, fd: _Faces, uvcache):
     """CAD normal and curvature at every triangle corner, evaluated on the triangle's own CAD face."""
-    from OCP.BRep import BRep_Tool
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
-    from OCP.TopoDS import TopoDS
-
-    from .geometry import unique_subshapes
-
     cache = {}
     m = len(mesh.tris)
     N = np.zeros((m, 3, 3))
@@ -313,16 +322,10 @@ def _cad_corner_data(mesh: TriMesh, fd: _Faces, uvcache):
     # A degenerate CAD edge collapses to a vertex at a parametric pole. OCC can return
     # a defined, inward normal there (e.g. on a revolved face).
     singular = np.isnan(N[:, :, 0])
-    for k, face in enumerate(fd.faces):
-        for edge in unique_subshapes(face, TopAbs_EDGE):
-            if not BRep_Tool.Degenerated_s(TopoDS.Edge(edge)):
-                continue
+    for k in range(len(fd.faces)):
+        for point, tol in fd.poles(k):
             rows = mesh.face == k
-            for v in unique_subshapes(edge, TopAbs_VERTEX):
-                vertex = TopoDS.Vertex(v)
-                point = BRep_Tool.Pnt_s(vertex).Coord()
-                tol = BRep_Tool.Tolerance_s(vertex)
-                singular[rows] |= np.linalg.norm(mesh.X[mesh.tris[rows]] - point, axis=2) <= tol
+            singular[rows] |= np.linalg.norm(mesh.X[mesh.tris[rows]] - point, axis=2) <= tol
     raw_facet = facet_normals(mesh.X, mesh.tris, unit=False)
     fn = raw_facet / np.linalg.norm(raw_facet, axis=1)[:, None]
     raw_dot = np.einsum("ij,icj->ic", fn, N)
@@ -373,7 +376,7 @@ def facet_normals(X, tris, unit=True):
 
 # --- checks -------------------------------------------------------------------------------------------------------
 def check_closed_outward(X, tris, source="mesh"):
-    """Check edge incidences, vertex links, and the orientation of every shell."""
+    """Check edge incidences, vertex links, shell intersections and shell orientation."""
     tris = np.asarray(tris)
     m = len(tris)
     if not m:
@@ -420,6 +423,8 @@ def check_closed_outward(X, tris, source="mesh"):
     next_corner = opposite - opposite % 3 + (opposite + 1) % 3
     _check_vertex_fans(X, tris.ravel(), next_corner, source)
     shells = _shells((opposite // 3).reshape(-1, 3))
+    if len(shells) > 1:
+        _check_shell_intersections(X, tris, shells, source)
     volumes = _check_shell_orientation(X, tris, shells, source)
     rep.update(closed=True, oriented=True, outward=True, n_shells=len(shells), signed_volume=math.fsum(volumes))
     return rep
@@ -455,6 +460,63 @@ def _shells(neighbours):
                     shell.append(adj)
         shells.append(shell)
     return shells
+
+
+def _triangle_tree(lo, hi, centers, ids):
+    lower, upper = lo[ids].min(0), hi[ids].max(0)
+    if len(ids) <= 8:
+        return lower, upper, ids, ()
+    axis = np.argmax(np.ptp(centers[ids], axis=0))
+    mid = len(ids) // 2
+    order = ids[np.argpartition(centers[ids, axis], mid)]
+    children = (_triangle_tree(lo, hi, centers, order[:mid]), _triangle_tree(lo, hi, centers, order[mid:]))
+    return lower, upper, ids, children
+
+
+def _check_shell_intersections(X, tris, shells, source):
+    triangles = X[tris]
+    lo, hi = triangles.min(1), triangles.max(1)
+    centers = lo + (hi - lo) / 2
+    trees = [_triangle_tree(lo, hi, centers, np.asarray(shell)) for shell in shells]
+    for i, j in combinations(range(len(trees)), 2):
+        stack = [(trees[i], trees[j])]
+        while stack:
+            a, b = stack.pop()
+            alo, ahi, ai, ac = a
+            blo, bhi, bi, bc = b
+            if (ahi < blo).any() or (bhi < alo).any():
+                continue
+            if ac and (not bc or len(ai) >= len(bi)):
+                stack.extend((child, b) for child in ac)
+            elif bc:
+                stack.extend((a, child) for child in bc)
+            else:
+                overlaps = ((lo[ai, None] <= hi[bi]).all(2) & (lo[bi] <= hi[ai, None]).all(2))
+                rows, cols = np.nonzero(overlaps)
+                if len(rows):
+                    hits = _triangles_intersect(triangles[ai[rows]], triangles[bi[cols]])
+                    if hits.any():
+                        k = np.argmax(hits)
+                        raise Cad2SurfError(f"{source}: shells {i + 1} and {j + 1} intersect or touch "
+                                            f"(triangles {ai[rows[k]] + 1} and {bi[cols[k]] + 1}); "
+                                            "try a finer deflection or repair the geometry")
+
+
+def _triangles_intersect(a, b):
+    # Separating-axis test for pairs of triangles. Face normals and all pairs of
+    # edge cross products handle noncoplanar triangles. The in-plane edge normals
+    # also give separating axes for coplanar triangles.
+    origin = a[:, :1]
+    a, b = a - origin, b - origin
+    ea, eb = (np.roll(p, -1, axis=1) - p for p in (a, b))
+    na, nb = (np.cross(e[:, 0], e[:, 1])[:, None, :] for e in (ea, eb))
+    cross_edges = np.cross(ea[:, :, None], eb[:, None, :]).reshape(-1, 9, 3)
+    axes = np.concatenate((na, nb, cross_edges, np.cross(na, ea), np.cross(nb, eb)), axis=1)
+    pa, pb = (p @ axes.transpose(0, 2, 1) for p in (a, b))
+    scale = np.maximum(np.abs(a).max(axis=(1, 2)), np.abs(b).max(axis=(1, 2)))
+    tol = 32 * np.finfo(float).eps * scale[:, None] * np.linalg.norm(axes, axis=2)
+    separated = (pa.max(1) + tol < pb.min(1)) | (pb.max(1) + tol < pa.min(1))
+    return ~separated.any(1)
 
 
 def _check_shell_orientation(X, tris, shells, source):

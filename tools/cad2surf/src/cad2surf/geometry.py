@@ -118,7 +118,7 @@ def _check_one_solid(shape, source):
             f"{source}: {len(solids)} solids ({len(shells)} shells); cad2surf converts exactly one solid. Assemblies "
             "and multi-body parts are not supported: fuse the bodies into one solid in the CAD program, or export "
             "the fluid region as one solid")
-    if not BRepCheck_Analyzer(shape).IsValid():
+    if not BRepCheck_Analyzer(solids[0]).IsValid():
         raise Cad2SurfError(f"{source}: the solid is not valid (BRepCheck_Analyzer); repair it in the CAD program")
     return solids[0]
 
@@ -137,6 +137,7 @@ def _read_step(path):
     shape = rd.OneShape()
     if rd.SystemLengthUnit() != 1.0:
         raise Cad2SurfError(f"{path}: unexpected OpenCASCADE system unit {rd.SystemLengthUnit()} mm")
+    shape = _check_one_solid(shape, path)
     tr = rd.WS().TransferReader()
     # (while the reader is alive: its transfer map is gone with it)
     return shape, file_m, [_entity_name(tr.EntityFromShapeResult(f, 1)) for f in _faces(shape)]
@@ -279,7 +280,8 @@ def load(path: str, units: str | None = None, names: str | dict | None = None) -
     else:
         raise Cad2SurfError(f"{path}: unknown input type {ext!r}; expected .step/.stp, .iges/.igs, .brep, .py "
                             "(build123d part script) or .stl")
-    _check_one_solid(m.shape, path)
+    if m.kind != "step":
+        m.shape = _check_one_solid(m.shape, path)
     m.faces = _faces(m.shape)
     if step_names is not None:
         got = step_names

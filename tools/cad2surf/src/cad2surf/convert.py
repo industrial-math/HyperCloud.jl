@@ -11,7 +11,7 @@ import numpy as np
 
 from . import __version__
 from .geometry import UNITS, Cad2SurfError, Model, _source_to_model, bbox, load, metres_per_unit, sha256
-from .msh import write_msh
+from .msh import validate_digits, write_msh
 
 
 def _patches(names_per_face):
@@ -56,6 +56,7 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
     units (`out_units`, default the unit of the input). `section` ('z=0', ...) writes the 2-D cut instead of the
     surface. Returns the sidecar dict; raises Cad2SurfError if the input or the mesh fails a check."""
     t0 = time.time()
+    validate_digits(digits)
     sidecar = os.path.splitext(out)[0] + ".json"
     _check_paths(input=src, mapping=names if isinstance(names, (str, os.PathLike)) else None,
                  MSH=out, sidecar=sidecar, preview=preview)
@@ -74,10 +75,10 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
                                              scale_model_to_output=scale),
                 h=h, deflection=defl, angle_deg=angle, split=split, name_origin=model.name_origin)
     if model.kind == "stl":
-        if section:
+        if section is not None:
             raise Cad2SurfError("--section needs a B-rep input (STEP, IGES, BREP, part script), not STL")
         meta.update(_stl(model, out, scale, preview))
-    elif section:
+    elif section is not None:
         meta.update(_section(model, out, section, h / scale, defl / scale, angle, scale, cad_data, preview, digits))
     else:
         meta.update(_surface(model, out, h / scale, defl / scale, angle, split, scale, cad_data, preview, digits,
@@ -169,7 +170,16 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
     tag_of_face, all_names = _patches(model.face_names)
     tags = np.array([tag_of_face[k] for k in pl.face])
     names = {t: all_names[t] for t in sorted(set(tags.tolist()))}
-    seglen = np.linalg.norm(pl.X[pl.segs[:, 1]] - pl.X[pl.segs[:, 0]], axis=1)
+    delta = pl.X[pl.segs[:, 1]] - pl.X[pl.segs[:, 0]]
+    right = np.c_[delta[:, 1], -delta[:, 0]]
+    dots = np.einsum("ij,icj->ic", right, pl.normals)
+    bad = ~(np.isfinite(dots) & (dots > 0))
+    if bad.any():
+        i, end = np.argwhere(bad)[0]
+        k = pl.face[i]
+        raise Cad2SurfError(f"{model.source}: endpoint normal undefined or opposes its directed segment "
+                            f"(segment {i + 1}, endpoint {end + 1}, face {k + 1} ({model.face_names[k]}))")
+    seglen = np.linalg.norm(delta, axis=1)
     area_cad = cad_section_area(model, origin, normal, xdir)
     checks.update(area_rel_err=abs(checks["area"] - area_cad) / area_cad, max_edge_over_h=float(seglen.max() / h))
     checks["area"] *= scale ** 2
@@ -192,7 +202,8 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
                 patches={str(t): n for t, n in names.items()}, patch_lengths=lengths,
                 cut_faces=sorted({model.face_names[int(k)] for k in pl.face}),
                 cad_data=("cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, "
-                          "from the cut CAD face" if cad_data else "none"),
+                          "from the cut CAD face. Normals use the one-sided section tangent at singular endpoints"
+                          if cad_data else "none"),
                 checks=checks)
 
 
