@@ -33,6 +33,34 @@ In 1-D what is left at a moving wall is first order and bounded. In the lid-driv
 
 Ghosts behind the corners and edges of a box are reflected in the face whose tag they carry (HyperCloudCore's ghost geometry), so a uniform flow along slip walls survives the corners with an inflow and an outflow exactly. All of them need a shape-based domain (`:Grid_domain => :rectangular`, `:spherical` or `:shape`); the walls of a box are tagged `2d − 1` / `2d` per axis, so `:Grid_bc => Dict(1 => FixedDirichlet(), 2 => slip_wall())` is a tube with an inflow on the left and a wall on the right. `degree` and `bounded` of the underlying `MirrorBC` are keyword arguments of both constructors.
 
+## Shared wall density and conservative interior weights
+
+`:Flux_shared_wall_tags` selects faces that share one normal emission density per particle, face and species.
+Use a fixed 2-D or 3-D box, a static cloud and fully accommodating conservative diffuse walls at a prescribed
+wall temperature. On selected faces the velocity must be tangential. With standard face tags, `(3, 4)` selects
+the bottom and top of a 2-D Couette channel. Use MUSCL without active first-order moment correction on one device.
+Other conservative diffuse faces close their ghost pairs individually.
+
+`:Scheme_conservative_plain_weights => true` projects the cached linear divergence weights so each pair of
+plain interior particles exchanges equal and opposite volume-weighted fluxes. Use a static cloud with particle
+adaptivity disabled and streamed MUSCL of order 1 or 2. Set `:Scheme_streamed => true` for the standard BGK form.
+Use `:Grid_volumes => :mls` to measure mass with the same volumes. A fixed Couette box can use these settings.
+
+```julia
+params[:Flux_shared_wall_tags] = (3, 4)
+params[:Scheme_streamed] = true
+params[:Scheme_conservative_plain_weights] = true
+```
+
+In the Couette measurements, sharing the density brought the near-lid gas speed from `0.703` to `0.980` times
+the lid speed. Adding the projected weights reduced the relative mass drift from `−2.6e−2` to `−1.6e−11` on a
+16 × 64 channel. With both options, the drift in a jittered 32 × 32 cavity with MOODk went from `+2.0e−6`
+to `−1.4e−13`.
+
+Omit the keys to keep the pairwise wall closure, the original interior weights and the existing configuration
+hash. PDEStudioCore includes explicitly supplied parameter entries in the hash, including `()` and `false`.
+Using either option requires a HyperCloudCore release that includes both features.
+
 ## Moving walls
 
 A `Moving` piece of the shape carries its ghosts along and the cloud makes way for it (HyperCloudCore places the ghosts at every stage time and sweeps the interior after every step). The wall velocity, acceleration, spin and curvature reach the operators through the `WallPoint`: the slip wall reflects the normal velocity relative to the wall, and at an accelerating, rotating or curved wall gives the mirrored state the normal momentum of the fluid along the wall, `∂p/∂n = −ρ (n·a + 2 n·Ω(u − w) − u_t·H u_t)`, with the tangential velocity of an irrotational flow (see [`SlipWall`](@ref); the even mirror, `∂p/∂n = 0`, left a first-order error next to an oscillating piston and at static curved walls, and the material acceleration alone stirred a gas at rest around a spinning disc); the diffuse wall emits at the wall velocity. A piston driven into a gas at rest:

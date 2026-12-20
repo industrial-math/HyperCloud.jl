@@ -11,6 +11,9 @@ release may break.
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs
   64-bit Julia). New dependency: the standard library `SHA`. Hashes of existing configurations are unchanged.
+- Use `:Flux_shared_wall_tags` to improve near-lid speeds on fixed conservative diffuse boxes and
+  `:Scheme_conservative_plain_weights` to conserve interior fluxes with streamed MUSCL and a linear divergence
+  fit on static clouds. The options require a HyperCloudCore release carrying both features.
 - Split BGK runs exchange compact per-ghost sums for fully diffuse walls at prescribed temperatures with
   bits-type precisions. Gas-temperature walls keep the row exchange to preserve cold-fit decisions.
   Split runs also support moving pieces and free bodies. Needs HyperCloudCore >= 0.11.2.

@@ -18,6 +18,12 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   configuration hash needs a 64-bit Julia. Hashes of configurations without these shapes are unchanged. New
   dependency: the standard library `SHA` (`[compat]` `0.7, 1`).
 
+- `:Flux_shared_wall_tags` selects conservative diffuse box faces that share an emission density, bringing the
+  near-lid Couette speed from `0.703` to `0.980` times the lid speed. `:Scheme_conservative_plain_weights` projects
+  the cached linear divergence weights for streamed MUSCL on static, non-adaptive clouds, conserving the flux
+  across plain interior pairs. Existing configurations retain their hashes. The options require a HyperCloudCore
+  release carrying both features.
+
 ### Changed
 
 - Fully diffuse walls at a prescribed temperature on split BGK states exchange sums of the incident mass
