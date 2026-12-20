@@ -4,7 +4,7 @@
 <img alt="HyperCloud.jl" src="logos/svg/logo-dark.svg#gh-dark-mode-only" width="480">
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23266176.svg)](https://doi.org/10.5281/zenodo.23266176)
-[![Build Status](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/CI.yml)
+[![Build Status](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/julia-ci.yml/badge.svg)](https://github.com/industrial-math/HyperCloud.jl/actions/workflows/julia-ci.yml)
 [![Coverage](https://codecov.io/gh/industrial-math/HyperCloud.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/industrial-math/HyperCloud.jl)
 [![Dev Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://www.industrial-mathematics.org/HyperCloud.jl/dev/)
 [![Stable Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://www.industrial-mathematics.org/HyperCloud.jl/stable/)
