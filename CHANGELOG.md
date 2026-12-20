@@ -45,6 +45,18 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   so a `BigFloat` angle can differ at the same identity). Supported precisions are `Float32` and `Float64`, and the
   configuration hash needs a 64-bit Julia. Hashes of configurations without these shapes are unchanged. New
   dependency: the standard library `SHA` (`[compat]` `0.7, 1`).
+- `tools/cad2surf/`: a separate converter (Python, run with uv; OpenCASCADE through cadquery-ocp, no gmsh) from STEP,
+  IGES, BREP, build123d part scripts and STL to the tagged MSH files the readers take, with a JSON sidecar (units,
+  settings, CAD and mesh volume and face areas, checks) and an optional PNG preview (page "Geometry from CAD Files").
+  3-D: OpenCASCADE's tessellator with the chordal deflection `h/50` and 18°, edges on curved faces split to `h`
+  (vertices projected onto the CAD surface, Delaunay flips within a face), CAD normals and principal curvatures per
+  triangle corner, one tag per face name (from the STEP file, a `--names` mapping or `face<k>`); refused unless
+  closed, consistently oriented and outward. 2-D: `--section z=0` cuts the solid into a closed polyline of 2-node
+  lines tagged by the cut faces. Examples: a cylinder in a channel (fluid region) and a closed vessel with
+  torispherical heads, with `check.jl` (readers, particle grids, named boundary conditions, a 2-D Euler smoke run).
+  Measured on the examples: volume error 4e-5 (channel, h = 0.1) and 1.2e-3 (vessel, h = 0.05), face areas within
+  1.6e-3, interpolated CAD normals within 0.06° (p95). Nothing under `src/` changed; the tool's Python dependencies
+  are not package dependencies.
 
 - `:Flux_shared_wall_tags` selects conservative diffuse box faces that share an emission density, bringing the
   near-lid Couette speed from `0.703` to `0.980` times the lid speed. `:Scheme_conservative_plain_weights` projects
