@@ -14,7 +14,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   versions (including 2.0 and 2.1), volume-only files, and quadrangle or higher-order boundary elements are refused.
   When the mesh uses physical groups, each retained boundary element must belong to exactly one. The MSH reader
   checks counts, IDs, coordinates and connectivity with file and line diagnostics, including references to missing
-  entities when an MSH 4.1 file supplies an entity table. STL uses a global welding tolerance
+  entities (including bounding entities) when an MSH 4.1 file supplies an entity table, and CAD normals or
+  curvatures that reference missing elements. STL uses a global welding tolerance
   that can merge distinct close features. `surface_mesh(name; scale, tag_offset, …)` in a `:Grid_shape` string builds the
   `TriangleSurface` / `PolylineShape` of a file named in the new key `:Grid_surfaces => Dict(name => SurfaceFile(path))`
   (tags = `tag_offset` + patch number; units only through `scale`). Scripts pass a `SurfaceFile` explicitly. HyperCloudCore's mesh
@@ -23,7 +24,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
   (sweeps, results and checkpoints), a changed vertex another. A path containing a symlink is resolved before
   reading. The run uses the immutable snapshot captured by `SurfaceFile`, and each shape caller gets its own copy.
-  Registry lookups require an active run registry. Resolve meshes before creating callbacks or entering batch loops.
+  Direct CAD calls are blocked process-wide during runs and domain builds, including in Polyester workers and
+  motion callbacks. Concurrent runs have separate registries. Resolve registered meshes before entering batch loops.
   A checkpointed run resumes after the file moved when its content is identical.
 - Boundary conditions by name: `:Grid_bc` may be a `Dict` with `String` keys, `"bracket"` (every patch of a surface),
   `"bracket/inlet"` (a patch by name), `"bracket/3"` (by number) and `"7"` (a tag), resolved to the tags when the

@@ -81,7 +81,7 @@ content:
   times the diagonal of the bounding box are one vertex (`weld = 0`: only equal coordinates). This global
   tolerance can merge distinct close features.
 
-Call this reader in a script or while preparing the configuration. In a shape expression use
+Call this reader while preparing the configuration or from a script with no active HyperCloud runs. In a run use
 [`surface_mesh(name)`](@ref surface_mesh) with a file in `:Grid_surfaces`.
 
 The result (`SurfaceMesh{D}`) has the fields `vertices`, `elements`, `patches` (the patch index of each element),
@@ -99,26 +99,29 @@ function read_surface_mesh(path::AbstractString; kwargs...)
 end
 
 # --- The surfaces of the run being built ------------------------------------------------------------------------------
-# While HyperCloud builds a run's domain, `surface_mesh(name)` looks the name up in the run's `:Grid_surfaces` (a scoped
-# value, so concurrent runs on other tasks don't see each other's) and records the tags it gave every patch, for the
-# names in `:Grid_bc`.
+# Each run has its own registry. Track returned tag vectors only while building a domain with named BCs.
 struct _SurfacePatches
     name::String
     names::Vector{String}
     indices::Vector{Int32}
 end
 
-struct _SurfaceScope
+mutable struct _SurfaceScope
     files::Dict{String, SurfaceFile}
     T::Type
-    used::IdDict{Vector{Int32}, _SurfacePatches} # identify each returned mesh by its own tag vector
+    used::Union{Nothing, IdDict{Vector{Int32}, _SurfacePatches}}
     lock::ReentrantLock
 end
 const _SURFACE_SCOPE = Base.ScopedValues.ScopedValue{Union{Nothing, _SurfaceScope}}(nothing)
 
+# Polyester workers reuse tasks that do not inherit scoped values. Count overlapping runs and standalone
+# domain builds so the last one to exit releases the process-wide guard.
+const _SURFACE_GUARDS = Threads.Atomic{Int}(0)
+
 function _require_surface_config(reader)
-    _SURFACE_SCOPE[] === nothing || throw(ArgumentError(
-        "$reader: inside a domain build, use surface_mesh(name) with a SurfaceFile in :Grid_surfaces"))
+    iszero(_SURFACE_GUARDS[]) || throw(ArgumentError(
+        "$reader: direct CAD reads are disabled during a HyperCloud run or domain build. " *
+        "Register the file under :Grid_surfaces and use surface_mesh(name)."))
 end
 
 # Meshes and shapes made in this session, by content digest and options (a sweep builds the same mesh once)
@@ -143,12 +146,12 @@ The region bounded by a surface mesh file as a HyperCloudCore shape: a `Triangle
 - In a `:Grid_shape` string, `name` is a key of the run's `:Grid_surfaces` (the file of that [`SurfaceFile`](@ref)),
   and `T` is the run's precision. Resolve the name before creating callbacks or entering a batch loop, and use
   the resulting shape there. A string argument always looks up a registry name and requires an active registry.
-  In scripts, use `surface_mesh(SurfaceFile(path))`; `T` defaults to `Float64`.
+  In scripts with no active HyperCloud runs, use `surface_mesh(SurfaceFile(path))`. The precision defaults to `Float64`.
 - `scale` multiplies the coordinates (and divides CAD curvatures): the file's units are not guessed (`scale = 1e-3`
   for a file in millimetres and a run in metres).
 - Tags: patch `k` (see [`read_surface_mesh`](@ref): the physical groups of an MSH file in the order of their tags, the
   solids of an STL file in file order) gets the tag `tag_offset + k`. Names in `:Grid_bc` follow the final
-  tags, provided they identify only the selected patches. Prefer separate offsets when combining shapes.
+  tags, provided they identify only the selected patches. Use small, non-overlapping offsets when combining shapes.
 - `crease_angle`, `smooth_normals`: passed to the shape's constructor; `weld`, `cad_data`: to the reader.
 
 The constructor checks the mesh (closed, consistently oriented, no degenerate or duplicate elements, positive tags)
@@ -166,7 +169,8 @@ function surface_mesh(name::AbstractString; T::Union{Nothing, Type} = nothing, k
         ". Inside a run, surface_mesh takes the name of a :Grid_surfaces entry, not a path"))
     shape, mesh = _surface_shape(scope.files[name], T === nothing ? scope.T : T; kwargs...)
     lock(scope.lock) do
-        scope.used[shape.tags] = _SurfacePatches(String(name), mesh.patch_names, mesh.patches)
+        used = scope.used
+        used === nothing || (used[shape.tags] = _SurfacePatches(String(name), mesh.patch_names, mesh.patches))
     end
     return shape
 end
@@ -214,15 +218,16 @@ end
 
 # --- Building a run's domain ------------------------------------------------------------------------------------------
 # HyperCloudCore's `build_domain`, with the run's `:Grid_surfaces` in scope for `surface_mesh` and the names in
-# `:Grid_bc` resolved to the final shape's tags. An empty scope still prevents untracked file reads and
-# keeps nested builds independent. Keep the scope while generating the grid, where Core can invoke shape callbacks.
+# `:Grid_bc` resolved to the final shape's tags. An empty registry keeps nested builds independent.
+# The continuation runs with the same registry through grid generation and stepping.
 _build_run_domain(grid_conf::Dict, context::Dict) = _build_run_domain(identity, grid_conf, context)
 function _build_run_domain(f, grid_conf::Dict, context::Dict)
     bc_key = haskey(grid_conf, :bc) ? :bc : :bc_map
     raw = get(grid_conf, bc_key, nothing)
     named = raw isa AbstractDict && any(k -> !(k isa Integer), keys(raw))
+    used = named ? IdDict{Vector{Int32}, _SurfacePatches}() : nothing
     scope = _SurfaceScope(_surface_files(get(grid_conf, :surfaces, Dict{String, SurfaceFile}())),
-                          real_type(context), IdDict{Vector{Int32}, _SurfacePatches}(), ReentrantLock())
+                          real_type(context), used, ReentrantLock())
     conf = grid_conf
     if named
         any(v -> v isa HyperCloudCore.GeometricDomain, values(grid_conf)) &&
@@ -230,16 +235,25 @@ function _build_run_domain(f, grid_conf::Dict, context::Dict)
         conf = copy(grid_conf)
         conf[bc_key] = Dict{Int, AbstractBoundaryCondition}()
     end
-    return Base.ScopedValues.with(_SURFACE_SCOPE => scope) do
-        geom = build_domain(conf, context)
-        if named
-            owners, patches, opaque = lock(scope.lock) do
-                _boundary_owners(geom.shape, scope.used)
+    Threads.atomic_add!(_SURFACE_GUARDS, 1)
+    try
+        return Base.ScopedValues.with(_SURFACE_SCOPE => scope) do
+            geom = try
+                build_domain(conf, context)
+            finally
+                lock(scope.lock) do
+                    scope.used = nothing
+                end
             end
-            resolved = _resolve_bc_names(raw, owners, patches, opaque)
-            merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
+            if named
+                owners, patches, opaque = _boundary_owners(geom.shape, used)
+                resolved = _resolve_bc_names(raw, owners, patches, opaque)
+                merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
+            end
+            f(geom)
         end
-        f(geom)
+    finally
+        Threads.atomic_sub!(_SURFACE_GUARDS, 1)
     end
 end
 

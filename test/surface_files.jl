@@ -178,6 +178,33 @@ function cad_batch_lookup()
     return nothing
 end
 
+function cad_batch_direct_reads(path, snapshot)
+    calls = (() -> SurfaceFile(path), () -> surface_mesh(snapshot),
+             () -> read_surface_mesh(path), () -> read_surface_mesh(snapshot))
+    outcomes = Vector{Any}(undef, 12)
+    HyperCloudCore.@batch for i in eachindex(outcomes)
+        outcomes[i] = map(calls) do call
+            try
+                call()
+            catch err
+                err
+            end
+        end
+    end
+    @test all(outcomes) do batch
+        all(err -> err isa ArgumentError && occursin(":Grid_surfaces", sprint(showerror, err)), batch)
+    end
+    return nothing
+end
+
+const CAD_RUN_READY = Ref{Channel{Nothing}}()
+const CAD_RUN_RELEASE = Ref{Channel{Nothing}}()
+function cad_hold_analytic_shape()
+    put!(CAD_RUN_READY[], nothing)
+    take!(CAD_RUN_RELEASE[])
+    return Cuboid((0.0, 0.0), (1.0, 1.0))
+end
+
 @testset "Boundary keys without CAD meshes" begin
     conf = Dict{Symbol, Any}(:domain => :shape, :shape => "Cuboid((T(0), T(0)), (T(1), T(1)))",
                              :bc => Dict("1" => OutflowBC()))
@@ -206,6 +233,12 @@ end
             @test read_surface_mesh(path).patch_names == fill("", 4)
             write(path, replace(original, r"(?s)\$Entities\n.*?\$EndEntities\n" => "\$Entities\n0 0 0 0\n\$EndEntities\n"))
             @test_throws r"block references entity 21 .* not in" read_surface_mesh(path)
+            missing_point = replace(original, "\n21 0 0 0 1 1 1 1 6 0\n" =>
+                "\n21 0 0 0 1 1 1 1 6 1 -999\n")
+            write(path, missing_point)
+            @test_throws r"entities.msh: line \d+: entity 21 references bounding entity -999 of dimension 0" read_surface_mesh(path)
+            write(path, replace(missing_point, "\n0 4 0 0\n" => "\n1 4 0 0\n999 0 0 0 0\n"))
+            @test read_surface_mesh(path).patch_names == ["left", "right", "bottom", "top"]
         end
 
         @testset "Readers: MSH 2.2 / 4.1, STL ASCII / binary give the same mesh" begin
@@ -264,6 +297,15 @@ end
             m41 = read_surface_mesh(write_msh41(f("disc41.msh"), V, E, P, names; cad))
             @test Set(m41.vertices) == Set(m.vertices) && m41.patches == sort(P)
             @test m41.normals !== nothing && read_surface_mesh(path; cad_data = false).normals === nothing
+            src = read(path, String)
+            # ID 1 is a point element. CAD data for an ignored but declared element is allowed.
+            point_record = replace(src, "\n1\n64\n2 2.0\n" => "\n1\n65\n1 0.0\n2 2.0\n")
+            invalid = f("cad-reference.msh")
+            write(invalid, point_record)
+            @test read_surface_mesh(invalid).curvatures == m.curvatures
+            write(invalid, replace(point_record, "\n1 0.0\n2 2.0\n" => "\n999 0.0\n2 2.0\n"))
+            @test_throws r"cad-reference.msh: line \d+: \"cad_principal_curvatures\" references element 999" read_surface_mesh(invalid)
+            @test read_surface_mesh(invalid; cad_data = false).curvatures === nothing
         end
 
         @testset "3-D: an icosphere with CAD normals and principal curvatures (MSH 2.2, per corner)" begin
@@ -494,12 +536,48 @@ end
             if Threads.nthreads() > 1
                 write_msh22(f("lookup"), square_mesh((0.0, 0.0), (2.0, 2.0))...)
                 conf = Dict{Symbol, Any}(:domain => :shape, :surfaces => Dict("lookup" => sq),
-                    :shape => """cad_batch_lookup(); surface_mesh("lookup")""")
+                    :shape => """cad_batch_lookup();
+                        cad_batch_direct_reads($(repr(f("lookup"))), HyperCloud._SURFACE_SCOPE[].files["lookup"]);
+                        surface_mesh("lookup")""")
                 ctx = Dict{Symbol, Any}(:T => Float64, :D => 2)
                 cd(dir) do
                     @test shape_volume(HC._build_run_domain(conf, ctx).shape) ≈ 1
                 end
             end
+        end
+
+        @testset "Overlapping runs keep standalone CAD reads guarded" begin
+            CAD_RUN_READY[] = Channel{Nothing}(1)
+            CAD_RUN_RELEASE[] = Channel{Nothing}(1)
+            analytic = merge(cuboid_params, Dict(:Grid_shape => "cad_hold_analytic_shape()"))
+            held = Threads.@spawn run_sim(analytic)
+            bind(CAD_RUN_READY[], held)
+            try
+                take!(CAD_RUN_READY[])
+                @test_throws r":Grid_surfaces" read_surface_mesh(sq)
+                @test fetch(Threads.@spawn run_sim(mesh_params)) !== nothing
+                @test_throws r":Grid_surfaces" read_surface_mesh(sq)
+            finally
+                put!(CAD_RUN_RELEASE[], nothing)
+                wait(held)
+            end
+            @test fetch(held) !== nothing
+            @test shape_volume(surface_mesh(sq)) ≈ 1
+        end
+
+        @testset "A child task retains its registered snapshots" begin
+            release = Channel{Nothing}(1)
+            ctx = Dict{Symbol, Any}(:T => Float64, :D => 2)
+            conf = HC.extract_namespace(mesh_params, :Grid)
+            child = HC._build_run_domain(conf, ctx) do _
+                Threads.@spawn begin
+                    take!(release)
+                    shape_volume(surface_mesh("box"))
+                end
+            end
+            put!(release, nothing)
+            @test fetch(child) ≈ 1
+            @test_throws r"no active :Grid_surfaces registry" surface_mesh("box")
         end
 
         @testset "Deferred CAD callbacks" begin
@@ -523,12 +601,40 @@ end
                 logs, result = Test.collect_test_logs(() -> run_sim(p))
                 @test result === nothing
                 @test any(log -> haskey(log.kwargs, :exception) &&
-                    occursin(r"read_surface_mesh: inside a domain build.*:Grid_surfaces", sprint(showerror, log.kwargs[:exception][1])), logs)
+                    occursin(r"read_surface_mesh: .*:Grid_surfaces", sprint(showerror, log.kwargs[:exception][1])), logs)
                 @test isempty(readdir(ckdir))
             finally
                 HC._INTERRUPT_AT_STEP[] = 0
                 set_checkpointing!(nothing)
             end
+        end
+
+        @testset "Motion callbacks cannot checkpoint unregistered CAD reads" begin
+            path = f("motion.msh")
+            motion = """Moving(surface_mesh("box"), t -> translating((iszero(t) ? 0.0 :
+                0.01 * shape_volume(surface_mesh(SurfaceFile($(repr(path))))), 0.0))(t))"""
+            p = merge(mesh_params, Dict(:Grid_shape => motion, :tmax => 0.1, :snapshots => 2))
+            ckdir = mkpath(f("motion-checkpoints"))
+            set_checkpointing!(ckdir; every = 1e-9)
+            try
+                for (side, interrupt_at) in ((1.0, 3), (2.0, 0))
+                    write_msh41(path, square_mesh((0.0, 0.0), (side, side))...)
+                    HC._INTERRUPT_AT_STEP[] = interrupt_at
+                    logs, result = Test.collect_test_logs(() -> run_sim(p))
+                    @test result === nothing
+                    @test any(log -> haskey(log.kwargs, :exception) &&
+                        occursin(r"SurfaceFile: .*:Grid_surfaces", sprint(showerror, log.kwargs[:exception][1])), logs)
+                    @test isempty(readdir(ckdir))
+                end
+            finally
+                HC._INTERRUPT_AT_STEP[] = 0
+                set_checkpointing!(nothing)
+            end
+            # The same callback can use a registered snapshot, even after its source disappears.
+            files = merge(p[:Grid_surfaces], Dict("motion" => SurfaceFile(path)))
+            rm(path)
+            registered = replace(motion, "SurfaceFile($(repr(path)))" => "\"motion\"")
+            @test run_sim(merge(p, Dict(:Grid_shape => registered, :Grid_surfaces => files))) !== nothing
         end
 
         @testset "A mesh square against the Cuboid: grid and run" begin
@@ -634,7 +740,7 @@ end
                              "read_surface_mesh($(repr(path)))", "read_surface_mesh(HyperCloud._SURFACE_SCOPE[].files[\"box\"])")
                     conf = Dict{Symbol, Any}(:domain => :shape, :surfaces => Dict("box" => sq), :shape => call *
                         "; Cuboid((T(0),T(0)), (T(1),T(1)))")
-                    @test_throws r"inside a domain build.*:Grid_surfaces" HC._build_run_domain(conf, context)
+                    @test_throws r":Grid_surfaces" HC._build_run_domain(conf, context)
                 end
             finally
                 HC._INTERRUPT_AT_STEP[] = 0

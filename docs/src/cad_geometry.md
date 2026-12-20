@@ -65,13 +65,19 @@ a file in millimetres in a run in metres.
 - Run `using HyperCloud` in `Main` before building a run from a shape string that calls `surface_mesh`.
   HyperCloudCore first evaluates the string in `Main`, so imports in the module that defines the configuration
   do not bring names into that evaluation scope.
-- In scripts, use `surface_mesh(SurfaceFile("geometry/bracket.msh"))` to build a standalone shape, in `Float64`
-  unless `T` is given. A prebuilt mesh shape in `:Grid_shape` is identified by the digest of the mesh it holds.
-- Look up meshes before entering a Polyester batch loop or creating a deferred callback such as a callable
-  `Tagged`. For example, `"let mesh = surface_mesh(\"bracket\"); shift = length(mesh.tags); Tagged(mesh, t -> t + shift); end"`
-  resolves the mesh before creating the callback. A registry lookup without an active registry errors. Create
-  `SurfaceFile` and call `read_surface_mesh` while preparing the configuration. Arbitrary Julia callbacks
-  must declare their external inputs in the parameters and capture the values they will use.
+- In standalone scripts, use `surface_mesh(SurfaceFile("geometry/bracket.msh"))` in `Float64` unless `T` is given.
+  A prebuilt mesh shape in `:Grid_shape` is identified by the digest of the mesh it holds.
+- Create `SurfaceFile` values before starting the run and register them under `:Grid_surfaces`.
+  HyperCloud rejects direct CAD calls (`SurfaceFile(path)`, `read_surface_mesh` and `surface_mesh(file::SurfaceFile)`)
+  across the Julia process while any HyperCloud run or domain build is active, even in unrelated tasks.
+  This covers Polyester workers and runs without registered CAD files. Concurrent runs can each use their
+  own registry. Finish active runs before using the standalone readers or preparing another CAD configuration.
+- The registry is available from the domain build through time stepping in the run task. Julia child tasks
+  spawned in that scope inherit the registry and can use those snapshots even after the parent returns.
+  Polyester workers may lack the registry. Resolve meshes before entering batch loops and capture the resulting
+  shape in callbacks, for example
+  `"let mesh = surface_mesh(\"bracket\"); shift = length(mesh.tags); Tagged(mesh, t -> t + shift); end"`.
+  Declare other external callback inputs in the parameters and capture their values.
 
 ### What identifies a run
 
@@ -100,7 +106,8 @@ checkpoint does not hold the mesh: a configuration whose file is gone can't be b
 The tags of a surface are its patch numbers plus `tag_offset`: patch `k` has the tag `tag_offset + k`. The patch
 numbers are the order of the physical groups' tags in an MSH file (not the group tags themselves) and the order of
 the solids in an STL file; `read_surface_mesh(file)` prints the table. Choose `tag_offset` so that the mesh's tags
-don't collide with those of the other pieces (a box has the tags 1 to `2D`).
+don't collide with those of the other pieces (a box has the tags 1 to `2D`). Keep offsets small and tags
+compact. HyperCloudCore sizes its moving-piece arrays by the maximum tag, so sparse, high tags can use substantial memory.
 
 `:Grid_bc` accepts a dictionary with `String` keys for named boundaries (PDEStudioCore wants the keys of one dictionary
 to have one type). Supply the dictionary directly in the parameters.

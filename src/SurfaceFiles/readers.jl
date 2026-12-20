@@ -231,6 +231,18 @@ function _read_msh(bytes::Vector{UInt8}, source::AbstractString; cad_data::Bool 
     for e in elements, n in e.nodes
         haskey(nodes, n) || _surface_error(source, "line $(e.line): element $(e.id) uses the node $n, which is not in \$Nodes")
     end
+    cad_blocks = ("cad_normal", "cad_principal_curvatures")
+    if any(name -> haskey(data, name), cad_blocks)
+        element_ids = Set(e.id for e in elements)
+        for name in cad_blocks
+            haskey(data, name) || continue
+            block = data[name]
+            for id in keys(block.values)
+                id in element_ids || _surface_error(source,
+                    "line $(block.line): $(repr(name)) references element $id, which is not in \$Elements")
+            end
+        end
+    end
     return _msh_surface(elements, nodes, names, entity_physicals, data, "MSH $(format[1])", source)
 end
 
@@ -255,7 +267,11 @@ function _read_msh_entities!(r, entity_physicals)
         else
             rest >= 1 && _int(r, t[k+np+1]) == rest - 1 || _fail(r, "invalid bounding entity count for entity $tag")
             for j in k+np+2:length(t)
-                _int(r, t[j]) != 0 || _fail(r, "bounding entity tags must be nonzero")
+                bound = _int(r, t[j])
+                bound != 0 || _fail(r, "bounding entity tags must be nonzero")
+                # The table lists dimensions in ascending order. The sign gives the orientation.
+                bound != typemin(Int) && haskey(entity_physicals, (dim - 2, abs(bound))) ||
+                    _fail(r, "entity $tag references bounding entity $bound of dimension $(dim - 2), which is not in \$Entities")
             end
         end
         entity_physicals[key] = phys
