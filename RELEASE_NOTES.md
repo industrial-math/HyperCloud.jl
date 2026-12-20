@@ -16,6 +16,9 @@ release may break.
   `"name/patch"`, `"name/3"`), with explicit tags such as `"7"` taking precedence. A named condition requires
   tags exclusive to its selection. The MSH reader accepts versions 2.2 and 4.1 only. New exports are
   `SurfaceFile`, `surface_mesh` and `read_surface_mesh`.
+- With HyperCloudCore 0.12.2 or later, Gmsh per-corner CAD curvature stays on its own side of a tangent seam.
+  The digest of a constructed mesh shape includes the corner curvatures when present. File-based keys still
+  identify the captured bytes, so recompute cached runs that used averaged corner curvature.
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs

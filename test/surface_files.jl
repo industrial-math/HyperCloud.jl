@@ -26,9 +26,7 @@ function write_msh22(path, V, E, P, names; cad = nothing, curv = nothing, curv_n
         println(io, "\$EndElements")
         print(io, extra)
         cad === nothing || _write_data(io, "ElementNodeData", "cad_normal", 3, cad, length(E[1]))
-        curv === nothing || _write_data(io, curv_nodal ? "ElementNodeData" : "ElementData", "cad_principal_curvatures",
-                                        curv_nodal ? length(curv[1]) ÷ length(E[1]) : length(curv[1]), curv,
-                                        curv_nodal ? length(E[1]) : 0)
+        curv === nothing || _write_curvatures(io, curv, curv_nodal ? length(E[1]) : 0; first_id = 2)
     end
     return path
 end
@@ -39,8 +37,13 @@ function _write_data(io, section, name, nc, values, nodes; first_id = 2)
     end
     println(io, "\$End$section")
 end
+function _write_curvatures(io, values, corners; first_id)
+    section = corners > 0 ? "ElementNodeData" : "ElementData"
+    _write_data(io, section, "cad_principal_curvatures", length(first(values)) ÷ max(1, corners),
+                values, corners; first_id)
+end
 
-function write_msh41(path, V, E, P, names; cad = nothing, entity_physicals = nothing)
+function write_msh41(path, V, E, P, names; cad = nothing, curv = nothing, curv_nodal = false, entity_physicals = nothing)
     edim = length(E[1]) - 1
     etype = edim == 2 ? 2 : 1
     np = length(names)
@@ -60,7 +63,6 @@ function write_msh41(path, V, E, P, names; cad = nothing, entity_physicals = not
         foreach(i -> println(io, i), 1:length(V))
         foreach(v -> println(io, "$(v[1]) $(v[2]) $(v[3])"), V)
         println(io, "\$EndNodes\n\$Elements\n$np $(length(E)) 1 $(length(E))")
-        id = 0
         for k in 1:np
             idx = findall(==(k), P)
             println(io, "$edim $(k + 20) $etype $(length(idx))")
@@ -70,6 +72,7 @@ function write_msh41(path, V, E, P, names; cad = nothing, entity_physicals = not
         end
         println(io, "\$EndElements")
         cad === nothing || _write_data(io, "ElementNodeData", "cad_normal", 3, cad, length(E[1]); first_id = 1)
+        curv === nothing || _write_curvatures(io, curv, curv_nodal ? length(E[1]) : 0; first_id = 1)
     end
     return path
 end
@@ -140,6 +143,37 @@ function disc_mesh(n, r = 1.0)
     E = [(k, mod1(k + 1, n)) for k in 1:n]
     P = [k <= n ÷ 2 ? 1 : 2 for k in 1:n]
     return V, E, P, ["upper", "lower"]
+end
+
+# A flat wall meets a semicircle tangentially. The middle layer of the extrusion lets us probe the seam away from
+# the caps. Reversing the extrusion inside a box models a concave cylindrical wall bounding the fluid.
+function fillet_mesh(r, dim; cavity = false)
+    V = [(-1.0, -r, 0.0); [(r * cospi(t), r * sinpi(t), 0.0) for t in -0.5:0.125:0.5]; (-1.0, r, 0.0)]
+    n = length(V)
+    lines = [(i, mod1(i + 1, n)) for i in 1:n]
+    patches = [i in (1, n - 1) ? 1 : i == n ? 3 : 2 for i in 1:n]
+    names = ["flat", "fillet", "back"]
+    dim == 2 && return V, lines, patches, names
+
+    vertices = [(x, y, z) for z in (0.0, 0.5, 1.0) for (x, y, _) in V]
+    append!(vertices, [(-0.25, 0.0, 0.0), (-0.25, 0.0, 1.0)])
+    F, tags = NTuple{3, Int}[], Int[]
+    for offset in (0, n), (k, (i, j)) in enumerate(lines)
+        a, b = i + offset, j + offset
+        append!(F, [(a, b, b + n), (a, b + n, a + n)])
+        append!(tags, fill(patches[k], 2))
+    end
+    for (a, b) in lines
+        append!(F, [(3n + 1, b, a), (3n + 2, a + 2n, b + 2n)])
+        append!(tags, [4, 5])
+    end
+    append!(names, ["base", "lid"])
+    if cavity
+        outer_v, outer_f, outer_p, outer_names = box_mesh((-2.0, -2.0, -1.0), (2.0, 2.0, 2.0))
+        return [vertices; outer_v], [reverse.(F); [f .+ length(vertices) for f in outer_f]],
+               [tags; outer_p .+ length(names)], [names; outer_names]
+    end
+    return vertices, F, tags, names
 end
 
 # An icosphere of radius r (`levels` subdivisions), one patch per hemisphere (by the triangle centroid)
@@ -297,6 +331,8 @@ end
             m41 = read_surface_mesh(write_msh41(f("disc41.msh"), V, E, P, names; cad))
             @test Set(m41.vertices) == Set(m.vertices) && m41.patches == sort(P)
             @test m41.normals !== nothing && read_surface_mesh(path; cad_data = false).normals === nothing
+            @test m.corner_normals !== nothing && m.corner_curvatures === nothing
+            @test read_surface_mesh(path; cad_data = false).corner_normals === nothing
             src = read(path, String)
             # ID 1 is a point element. CAD data for an ignored but declared element is allowed.
             point_record = replace(src, "\n1\n64\n2 2.0\n" => "\n1\n65\n1 0.0\n2 2.0\n")
@@ -318,7 +354,18 @@ end
             path = write_msh22(f("sphere.msh"), V, F, P, names; cad, curv, curv_nodal = true)
             s = surface_mesh(SurfaceFile(path))
             @test s isa HCC.TriangleSurface{Float64} && length(s.triangles) == 320 && sort!(unique(s.tags)) == [1, 2]
-            @test all(k -> s.curvatures[k] ≈ (I - s.normals[k] * s.normals[k]') / r, eachindex(s.vertices))
+            if hasfield(typeof(s), :corner_curvatures)
+                @test s.curvatures === nothing
+                @test all(eachindex(s.triangles)) do e
+                    t = s.triangles[e]
+                    expected = [(I - s.normals[v] * s.normals[v]') / r for v in t]
+                    x = sum(s.vertices[v] for v in t) / 3
+                    all(c -> s.corner_curvatures[3(e - 1) + c] ≈ expected[c], 1:3) &&
+                        boundary_hessian(s, x) ≈ sum(expected) / 3
+                end
+            else
+                @test all(k -> s.curvatures[k] ≈ (I - s.normals[k] * s.normals[k]') / r, eachindex(s.vertices))
+            end
             @test isapprox(shape_volume(s), 4π * r^3 / 3; rtol = 0.05)
             # per element (8 values) works too; 2 values (no directions) are refused, unless the CAD data is ignored
             pe = write_msh22(f("sphere_el.msh"), V, F, P, names; curv = [[1 / r, 1 / r, tangents(nrm(t[1]))[1]..., tangents(nrm(t[1]))[2]...] for t in F])
@@ -326,6 +373,85 @@ end
             p2 = write_msh22(f("sphere_k2.msh"), V, F, P, names; curv = [[1 / r, 1 / r] for _ in F])
             @test_throws r"needs 8 \(κ₁ κ₂ and the principal directions" read_surface_mesh(p2)
             @test read_surface_mesh(p2; cad_data = false).curvatures === nothing
+        end
+
+        @testset "CAD corner data at a tangent seam" begin
+            r = 0.5
+            for writer in (write_msh22, write_msh41), (D, cavity) in ((2, false), (3, false), (3, true))
+                V, E, P, names = fillet_mesh(r, D; cavity)
+                outward = cavity ? -1 : 1
+                Z = SVector(0.0, 0.0, 1.0)
+                cad, curv = Vector{Float64}[], Vector{Float64}[]
+                for (e, ids) in enumerate(E)
+                    a, b = SVector.(V[collect(ids[1:2])])
+                    facet = D == 3 ? normalize(cross(b - a, SVector(V[ids[3]]) - a)) :
+                                     normalize(cross(b - a, Z))
+                    radial(i) = SVector(V[i][1] / r, V[i][2] / r, 0.0)
+                    ns = [P[e] == 2 ? outward * radial(i) : facet for i in ids]
+                    push!(cad, reduce(vcat, collect.(ns)))
+                    κ = P[e] == 2 ? outward / r : 0.0
+                    # The fillet is curved around its axis only. Use non-axis-aligned directions on the arc.
+                    push!(curv, D == 2 ? fill(κ, 2) :
+                          reduce(vcat, [[κ, 0.0, cross(Z, radial(i))..., Z...] for i in ids]))
+                end
+                file = SurfaceFile(writer(f("fillet.msh"), V, E, P, names; cad, curv, curv_nodal = true))
+                m = read_surface_mesh(file)
+                bare = read_surface_mesh(file; cad_data = false)
+                @test bare.corner_normals === bare.corner_curvatures === nothing
+                # MSH 4.1 groups elements by entity, so resolve samples by element ID, not data-row order.
+                lookup = Dict(Tuple(V[i][1:D] for i in ids) => e for (e, ids) in enumerate(E))
+                for (e, ids) in enumerate(m.elements)
+                    original = lookup[Tuple(Tuple(m.vertices[i]) for i in ids)]
+                    for c in 1:D
+                        n = SVector{D}(ntuple(i -> cad[original][3(c - 1) + i], D))
+                        @test m.corner_normals[D * (e - 1) + c] ≈ n
+                    end
+                end
+
+                s = surface_mesh(file)
+                if hasfield(typeof(s), :corner_curvatures)
+                    @test s.curvatures === nothing && s.corner_curvatures == m.corner_curvatures
+                    Shape = D == 3 ? HCC.TriangleSurface : HCC.PolylineShape
+                    averaged = Shape(m.vertices, m.elements; tags = m.patches, m.normals, m.curvatures)
+                    flat = D == 2 ? SVector(-0.05, -r) : SVector(-0.05, -r, 0.46)
+                    @test boundary_tag(s, flat) == 1
+                    @test iszero(boundary_hessian(s, flat))
+                    @test outward * tr(boundary_hessian(averaged, flat)) > 0.2 / r
+
+                    scaled = surface_mesh(file; scale = 2, T = Float32, tag_offset = 10)
+                    for e in findall(==(2), m.patches)
+                        ids = m.elements[e]
+                        x = sum(m.vertices[i] for i in ids) / D
+                        @test boundary_tag(s, x) == 2
+                        @test tr(boundary_hessian(s, x)) ≈ outward / r
+                        if D == 3
+                            ds = [cross(Z, m.vertices[i]) / r for i in ids]
+                            @test boundary_hessian(s, x) ≈ sum(d * d' for d in ds) * (outward / (D * r))
+                        end
+                        x32 = SVector{D, Float32}(2x)
+                        @test boundary_tag(scaled, x32) == 12
+                        @test tr(boundary_hessian(scaled, x32)) ≈ Float32(outward / (2r))
+                    end
+                else
+                    @test s.curvatures == m.curvatures
+                end
+            end
+        end
+
+        @testset "Distinct CAD curvatures at each segment end" begin
+            for writer in (write_msh22, write_msh41)
+                V, E, P, names = square_mesh()
+                curv = [[Float64(2e - 1), Float64(2e)] for e in eachindex(E)]
+                file = SurfaceFile(writer(f("ends.msh"), V, E, P, names; curv, curv_nodal = true))
+                m, s = read_surface_mesh(file), surface_mesh(file)
+                # The bottom segment has patch 3 and curvatures 1 and 2, starting at (0, 0).
+                e = findfirst(==(3), m.patches)
+                @test m.corner_curvatures[2e - 1:2e] == [1, 2]
+                if hasfield(typeof(s), :corner_curvatures)
+                    @test tr(boundary_hessian(s, SVector(0.25, 0.0))) ≈ 1.25
+                    @test tr(boundary_hessian(s, SVector(0.75, 0.0))) ≈ 1.75
+                end
+            end
         end
 
         @testset "Refused files" begin

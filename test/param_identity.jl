@@ -115,6 +115,18 @@
                 @test hash_of(tet(normals = tn)) != hash_of(tet(normals = [tn[1:3]; [(-1.0, -1.0, 1.1)]]))
                 @test hash_of(tet(curvatures = tk)) == hash_of(tet(curvatures = [zeros(3, 3) for _ in 1:4]))
                 @test hash_of(tet(curvatures = tk)) != hash_of(tet(curvatures = [tk[1:3]; [0.5id3]]))
+                if hasfield(typeof(square()), :corner_curvatures)
+                    for (make, vertex, corner) in ((square, zeros(4), zeros(8)),
+                                                   (tet, tk, fill(0id3, 12)))
+                        a = make(corner_curvatures = corner)
+                        changed = copy(corner)
+                        changed[end] = oneunit(changed[end])
+                        @test hash_of(a) != hash_of(make())
+                        @test hash_of(a) != hash_of(make(curvatures = vertex))
+                        @test hash_of(a) == hash_of(make(corner_curvatures = reshape(corner, length(corner) ÷ 4, :)))
+                        @test hash_of(a) != hash_of(make(corner_curvatures = changed))
+                    end
+                end
                 @test hash_of(tet(curvatures = tk)) != hash_of(tet(curvatures = [tk[1:3]; [[0.0 0.1 0.0; 0.1 0.0 0.0; 0.0 0.0 0.0]]]))
                 @test hash_of(tet(normals = tn, curvatures = tk)) == hash_of(tet(normals = [2.0 .* n for n in tn], curvatures = copy(tk)))
                 @test hash_of(tet(normals = tn, curvatures = tk)) != hash_of(tet(normals = tn, curvatures = [tk[1:3]; [0.5id3]]))

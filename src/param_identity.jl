@@ -95,5 +95,9 @@ function _mesh_digest(m::HyperCloudCore.AbstractShape{D, T}) where {D, T}
     _digest_write(io, m.curvatures, Val(:optional))
     _digest_write(io, Float64(m.crease_angle))
     _digest_write(io, m.smooth_normals)
+    # Extend the byte stream only for shapes that use per-corner curvatures.
+    if hasfield(typeof(m), :corner_curvatures) && m.corner_curvatures !== nothing
+        _digest_write(io, m.corner_curvatures)
+    end
     return bytes2hex(SHA.sha256(take!(io)))
 end
