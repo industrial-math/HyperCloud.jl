@@ -1,0 +1,83 @@
+{
+ "tool": "cad2surf",
+ "version": "0.1.0",
+ "source": "cylinder_channel.step",
+ "source_sha256": "31e7a27bb92b8a3fbde5e9479ff45610e4e8ec04bd246c69d9dac2500040579d",
+ "input": "step",
+ "units": {
+  "source": "m",
+  "output": "m",
+  "metres_per_output_unit": 1.0,
+  "scale_model_to_output": 0.001
+ },
+ "h": 0.02,
+ "deflection": 0.0004,
+ "angle_deg": 18.0,
+ "split": "curved",
+ "name_origin": "step",
+ "mode": "2d",
+ "section": "z=0",
+ "plane": {
+  "origin": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "normal": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "xdir": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "ydir": [
+   0.0,
+   1.0,
+   0.0
+  ]
+ },
+ "bbox": [
+  0.0,
+  0.0,
+  4.0,
+  1.0
+ ],
+ "cad_section_area": 3.9509126147876583,
+ "patches": {
+  "1": "inlet",
+  "2": "bottom",
+  "4": "top",
+  "6": "outlet",
+  "7": "cylinder"
+ },
+ "patch_lengths": {
+  "inlet": 1.0000000000000004,
+  "top": 4.000000000000003,
+  "bottom": 4.000000000000003,
+  "outlet": 1.0000000000000004,
+  "cylinder": 0.7845909572784495
+ },
+ "cut_faces": [
+  "bottom",
+  "cylinder",
+  "inlet",
+  "outlet",
+  "top"
+ ],
+ "cad_data": "cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, from the cut CAD face",
+ "checks": {
+  "n_vertices": 540,
+  "n_segments": 540,
+  "area": 3.9511142296749275,
+  "loops": 2,
+  "closed": true,
+  "oriented": true,
+  "outward": true,
+  "area_rel_err": 5.1029953564298095e-05,
+  "max_edge_over_h": 1.0
+ },
+ "time_s": 0.345
+}

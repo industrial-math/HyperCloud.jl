@@ -1,0 +1,123 @@
+{
+ "tool": "cad2surf",
+ "version": "0.1.0",
+ "source": "vessel.step",
+ "source_sha256": "0a9d9c931760d8b304e4057f0ae7ec86b47b1c18fbf5b79f378ccf1cf2f8ecf2",
+ "input": "step",
+ "units": {
+  "source": "m",
+  "output": "m",
+  "metres_per_output_unit": 1.0,
+  "scale_model_to_output": 0.001
+ },
+ "h": 0.05,
+ "deflection": 0.001,
+ "angle_deg": 18.0,
+ "split": "curved",
+ "name_origin": "step",
+ "mode": "3d",
+ "bbox": [
+  -0.7254033307590001,
+  -0.5,
+  -0.5,
+  0.7254033307590001,
+  0.5,
+  0.5
+ ],
+ "cad_volume": 1.0278591111018645,
+ "mesh_volume": 1.0266080731762968,
+ "cad_area": 5.27033807031341,
+ "mesh_area": 5.2668607238494,
+ "patches": {
+  "1": "crown_right",
+  "2": "knuckle_right",
+  "3": "shell",
+  "4": "knuckle_left",
+  "5": "crown_left"
+ },
+ "faces": [
+  {
+   "face": 1,
+   "name": "crown_right",
+   "tag": 1,
+   "type": "Sphere",
+   "cad_area": 0.557380117569386,
+   "mesh_area": 0.5564868756016632,
+   "area_rel_err": 0.0016025723551425096,
+   "n_elements": 2468
+  },
+  {
+   "face": 2,
+   "name": "knuckle_right",
+   "tag": 2,
+   "type": "Torus",
+   "cad_area": 0.5069925907922552,
+   "mesh_area": 0.5064577216815725,
+   "area_rel_err": 0.0010549840774731283,
+   "n_elements": 1619
+  },
+  {
+   "face": 3,
+   "name": "shell",
+   "tag": 3,
+   "type": "Cylinder",
+   "cad_area": 3.1415926535899996,
+   "mesh_area": 3.1409713478102232,
+   "area_rel_err": 0.00019776777204593497,
+   "n_elements": 5282
+  },
+  {
+   "face": 4,
+   "name": "knuckle_left",
+   "tag": 4,
+   "type": "Torus",
+   "cad_area": 0.5069925907926995,
+   "mesh_area": 0.5064577217657343,
+   "area_rel_err": 0.0010549839123465612,
+   "n_elements": 1619
+  },
+  {
+   "face": 5,
+   "name": "crown_left",
+   "tag": 5,
+   "type": "Sphere",
+   "cad_area": 0.5573801175690696,
+   "mesh_area": 0.5564870569901761,
+   "area_rel_err": 0.0016022469240353253,
+   "n_elements": 2462
+  }
+ ],
+ "cad_data": "cad_normal and cad_principal_curvatures per triangle corner (kappa1 kappa2 d1 d2, kappa > 0 convex), evaluated on the corner's own CAD face",
+ "checks": {
+  "n_vertices": 6727,
+  "n_triangles": 13450,
+  "open_edges": 0,
+  "nonmanifold_edges": 0,
+  "misoriented_edges": 0,
+  "degenerate_triangles": 0,
+  "unused_vertices": 0,
+  "duplicate_vertices": 0,
+  "closed": true,
+  "oriented": true,
+  "outward": true,
+  "triangles_against_cad_normal": 0,
+  "volume_rel_err": 0.0012171297720236709,
+  "area_rel_err_max": 0.0016025723551424983,
+  "max_edge_over_h_curved": 0.999169205835941,
+  "max_edge_over_h_planar": null,
+  "n_split": 3809,
+  "normal_err_deg_interpolated": {
+   "p50": 0.0,
+   "p95": 0.05609078008230543,
+   "max": 179.21745834677697,
+   "n": 4000
+  },
+  "normal_err_deg_facet": {
+   "p50": 0.5990657070748212,
+   "p95": 1.5342160358141532,
+   "max": 4.569193470955403,
+   "n": 4000
+  }
+ },
+ "time_s": 2.202
+}

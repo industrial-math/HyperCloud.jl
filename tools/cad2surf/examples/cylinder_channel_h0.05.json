@@ -1,0 +1,145 @@
+{
+ "tool": "cad2surf",
+ "version": "0.1.0",
+ "source": "cylinder_channel.step",
+ "source_sha256": "31e7a27bb92b8a3fbde5e9479ff45610e4e8ec04bd246c69d9dac2500040579d",
+ "input": "step",
+ "units": {
+  "source": "m",
+  "output": "m",
+  "metres_per_output_unit": 1.0,
+  "scale_model_to_output": 0.001
+ },
+ "h": 0.05,
+ "deflection": 0.001,
+ "angle_deg": 18.0,
+ "split": "curved",
+ "name_origin": "step",
+ "mode": "3d",
+ "bbox": [
+  0.0,
+  0.0,
+  -0.5,
+  4.0,
+  1.0,
+  0.5
+ ],
+ "cad_volume": 3.950912614787671,
+ "mesh_volume": 3.9510679410457894,
+ "cad_area": 18.68722339297281,
+ "mesh_area": 18.68688019150383,
+ "patches": {
+  "1": "inlet",
+  "2": "bottom",
+  "3": "front",
+  "4": "top",
+  "5": "back",
+  "6": "outlet",
+  "7": "cylinder"
+ },
+ "faces": [
+  {
+   "face": 1,
+   "name": "inlet",
+   "tag": 1,
+   "type": "Plane",
+   "cad_area": 0.9999999999999997,
+   "mesh_area": 1.0,
+   "area_rel_err": 3.3306690738754706e-16,
+   "n_elements": 2
+  },
+  {
+   "face": 2,
+   "name": "bottom",
+   "tag": 2,
+   "type": "Plane",
+   "cad_area": 3.9999999999999987,
+   "mesh_area": 4.0,
+   "area_rel_err": 3.3306690738754706e-16,
+   "n_elements": 2
+  },
+  {
+   "face": 3,
+   "name": "front",
+   "tag": 3,
+   "type": "Plane",
+   "cad_area": 3.9509126147876583,
+   "mesh_area": 3.9511142296749275,
+   "area_rel_err": 5.1029953564299464e-05,
+   "n_elements": 44
+  },
+  {
+   "face": 4,
+   "name": "top",
+   "tag": 4,
+   "type": "Plane",
+   "cad_area": 3.9999999999999987,
+   "mesh_area": 4.0,
+   "area_rel_err": 3.3306690738754706e-16,
+   "n_elements": 2
+  },
+  {
+   "face": 5,
+   "name": "back",
+   "tag": 5,
+   "type": "Plane",
+   "cad_area": 3.9509126147876583,
+   "mesh_area": 3.9511142296749275,
+   "area_rel_err": 5.1029953564299464e-05,
+   "n_elements": 44
+  },
+  {
+   "face": 6,
+   "name": "outlet",
+   "tag": 6,
+   "type": "Plane",
+   "cad_area": 0.9999999999999997,
+   "mesh_area": 1.0,
+   "area_rel_err": 3.3306690738754706e-16,
+   "n_elements": 2
+  },
+  {
+   "face": 7,
+   "name": "cylinder",
+   "tag": 7,
+   "type": "Cylinder",
+   "cad_area": 0.7853981633974999,
+   "mesh_area": 0.7846517321539924,
+   "area_rel_err": 0.0009503857766595076,
+   "n_elements": 2664
+  }
+ ],
+ "cad_data": "cad_normal and cad_principal_curvatures per triangle corner (kappa1 kappa2 d1 d2, kappa > 0 convex), evaluated on the corner's own CAD face",
+ "checks": {
+  "n_vertices": 1380,
+  "n_triangles": 2760,
+  "open_edges": 0,
+  "nonmanifold_edges": 0,
+  "misoriented_edges": 0,
+  "degenerate_triangles": 0,
+  "unused_vertices": 0,
+  "duplicate_vertices": 0,
+  "closed": true,
+  "oriented": true,
+  "outward": true,
+  "triangles_against_cad_normal": 0,
+  "volume_rel_err": 3.93140201422805e-05,
+  "area_rel_err_max": 0.0009503857766595801,
+  "max_edge_over_h_curved": 0.7580596745232107,
+  "max_edge_over_h_planar": 82.46211251235322,
+  "n_split": 1292,
+  "normal_err_deg_interpolated": {
+   "p50": 0.0,
+   "p95": 8.537736462515939e-07,
+   "max": 1.2074182697257333e-06,
+   "n": 2760
+  },
+  "normal_err_deg_facet": {
+   "p50": 0.7918000260471666,
+   "p95": 1.1710505441528785,
+   "max": 1.9608988211961969,
+   "n": 2760
+  }
+ },
+ "time_s": 0.932
+}
