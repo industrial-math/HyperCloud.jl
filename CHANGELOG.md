@@ -54,6 +54,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Changed
 
+- Docs: the Walls page documents a known limit and two optional fixes. A moving diffusive conservative wall on
+  a jittered cloud with the pairwise closure drives the adjacent gas to about 0.70 of the wall speed.
+  `:Flux_shared_wall_tags` fixes the speed, and `:Scheme_conservative_plain_weights` brings the mass drift to
+  round-off. The page gives their measured costs and when to enable them. Defaults are unchanged: both options
+  are off.
 - Fully diffuse walls at a prescribed temperature on split BGK states exchange sums of the incident mass
   flux per ghost and species for bits-type precisions. Gas-temperature walls keep the row exchange because
   regrouping gas moments can switch a cold fit between Maxwellian emission and mirroring.
