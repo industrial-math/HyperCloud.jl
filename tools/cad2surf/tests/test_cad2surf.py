@@ -6,6 +6,7 @@ Run from tools/cad2surf: `uv run pytest`.
 import json
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,7 +14,8 @@ import pytest
 from cad2surf import Cad2SurfError, convert, write_step
 from cad2surf.cli import main
 from cad2surf.msh import read_msh
-from cad2surf.surface import check_closed_outward
+from cad2surf.section import check_polyline
+from cad2surf.surface import check_closed_outward, facet_normals
 
 EX = os.path.join(os.path.dirname(__file__), "..", "examples")
 CHANNEL = os.path.join(EX, "cylinder_channel.step")
@@ -44,6 +46,7 @@ def assert_common_3d(meta, out):
     n = m["data"]["cad_normal"]
     assert n.shape == (len(m["elems"]), 3, 3)
     assert np.allclose(np.linalg.norm(n, axis=2), 1, atol=1e-7)
+    assert np.all(np.einsum("ij,icj->ic", facet_normals(m["X"], m["elems"]), n) > 0)
     assert m["data"]["cad_principal_curvatures"].shape == (len(m["elems"]), 3, 8)
     return m
 
@@ -77,8 +80,21 @@ def test_channel_3d(tmp_path):
     nrm = m["data"]["cad_normal"][m["tags"] == tag].reshape(-1, 3)
     radial = (x - [1, 0.5, 0]) * [1, 1, 0]
     assert np.all(np.einsum("ij,ij->i", nrm, radial) < 0)
+    assert_channel_principal_directions(m, tag)
     # the flat faces: zero curvature
     assert np.all(kappas(m, tag_of(meta, "top")) == 0)
+
+
+def assert_channel_principal_directions(mesh, tag):
+    data = mesh["data"]["cad_principal_curvatures"][mesh["tags"] == tag].reshape(-1, 8)
+    order = np.argsort(data[:, :2], axis=1)
+    dirs = data[:, 2:].reshape(-1, 2, 3)[np.arange(len(data))[:, None], order]
+    points = mesh["X"][mesh["elems"][mesh["tags"] == tag]].reshape(-1, 3)
+    around = np.cross([0, 0, 1], points - [1, 0.5, 0]) / 0.125
+    assert data[np.arange(len(data)), order[:, 0]] == pytest.approx(-8)
+    assert data[np.arange(len(data)), order[:, 1]] == pytest.approx(0)
+    assert np.abs(np.einsum("ij,ij->i", dirs[:, 0], around)) == pytest.approx(1, abs=1e-6)
+    assert np.abs(dirs[:, 1, 2]) == pytest.approx(1, abs=1e-6)
 
 
 def tag_of(meta, name):
@@ -89,6 +105,15 @@ def test_vessel_3d(tmp_path):
     out = str(tmp_path / "vessel.msh")
     meta = convert(VESSEL, out, h=0.05)
     m = assert_common_3d(meta, out)
+    for sign in (-1, 1):
+        pole = np.argmax(sign * m["X"][:, 0])
+        normals = m["data"]["cad_normal"][m["elems"] == pole]
+        assert len(normals) > 0 and np.all(sign * normals[:, 0] > 0.99)
+    report = meta["checks"]["corner_normal_fallback"]
+    assert report["n_vertices"] == 2 and report["n_raw_opposing_corners"] > 0
+    assert report["raw_max_angle_deg_against_facet"] > 170
+    assert "incident facets" in report["method"]
+    assert meta["checks"]["normal_err_deg_interpolated"]["max"] < 1.0
     f = faces_by_name(meta)
     assert set(f) == {"shell", "knuckle_left", "knuckle_right", "crown_left", "crown_right"}
     assert f["shell"]["cad_area"] == pytest.approx(2 * math.pi * 0.5 * 1.0)
@@ -153,20 +178,40 @@ def test_sphere_signs_and_script_input(tmp_path):
     assert np.allclose(m["data"]["cad_principal_curvatures"][:, :, :2], 500, rtol=1e-6)
 
 
-def test_units_read_from_step(tmp_path):
+@pytest.mark.parametrize(("unit", "mm"), [("mm", 1.0), ("m", 1000.0), ("in", 25.4), ("ft", 304.8)])
+def test_units_read_from_step(tmp_path, unit, mm):
     from build123d import Box
 
-    b = Box(4, 2, 1)
-    for u, scale in (("mm", 1.0), ("m", 1.0)):
-        p = str(tmp_path / f"box_{u}.step")
-        write_step(b, p, units=u)
-        meta = convert(p, str(tmp_path / f"box_{u}.msh"), h=1.0)
-        assert meta["units"]["source"] == u
-        assert meta["cad_volume"] == pytest.approx(8.0)                 # the numbers in the file's own unit
+    p = str(tmp_path / "box.step")
+    write_step(Box(4, 2, 1), p, units=unit)
+    meta = convert(p, tmp_path / "box.msh", h=1.0)
+    assert meta["units"]["source"] == unit
+    assert meta["cad_volume"] == pytest.approx(8.0)
+    meta = convert(p, tmp_path / "section.msh", h=mm, section="x=0.5", out_units="mm",
+                   names={"bottom": [0.5, 0, -0.5]})
+    assert meta["plane"]["origin"] == pytest.approx([0.5 * mm, 0, 0])
+    assert meta["cad_section_area"] == pytest.approx(2 * mm ** 2)
+    assert "bottom" in meta["patches"].values()
+
+
+def test_step_output_units(tmp_path):
+    from build123d import Box
+
+    p = str(tmp_path / "box_m.step")
+    write_step(Box(4, 2, 1), p, units="m")
     with pytest.raises(Cad2SurfError, match="contradicts"):
-        convert(str(tmp_path / "box_m.step"), str(tmp_path / "x.msh"), h=1.0, units="mm")
-    meta = convert(str(tmp_path / "box_m.step"), str(tmp_path / "x.msh"), h=100.0, out_units="cm")
+        convert(p, tmp_path / "x.msh", h=1.0, units="mm")
+    meta = convert(p, tmp_path / "x.msh", h=100.0, out_units="cm")
     assert meta["cad_volume"] == pytest.approx(8e6)
+
+
+def test_step_writer_refuses_decimetres(tmp_path):
+    from build123d import Box
+
+    p = tmp_path / "box_dm.step"
+    with pytest.raises(Cad2SurfError, match="unsupported STEP writer unit 'dm'"):
+        write_step(Box(4, 2, 1), str(p), units="dm")
+    assert not p.exists()
 
 
 def test_names_mapping(tmp_path):
@@ -267,3 +312,204 @@ def test_brep_and_iges_inputs(tmp_path):
     meta = convert(iges, str(tmp_path / "i.msh"), h=0.2)
     assert meta["input"] == "iges" and meta["units"]["source"] == "mm"
     assert meta["checks"]["volume_rel_err"] < TOL and meta["cad_volume"] == pytest.approx(2 * math.pi, rel=1e-6)
+
+
+@pytest.mark.parametrize("units", [None, "in"])
+def test_iges_inch_plane_and_names(tmp_path, units):
+    from build123d import Box
+    from OCP.IGESControl import IGESControl_Writer
+
+    from cad2surf.geometry import quiet
+
+    src, out = tmp_path / "box.igs", tmp_path / "box.msh"
+    with quiet():
+        writer = IGESControl_Writer("INCH", 1)
+        writer.AddShape(Box(50.8, 25.4, 25.4).wrapped)
+        writer.ComputeModel()
+        assert writer.Write(str(src))
+    report = convert(str(src), out, h=0.5, units=units, section="x=0.5", names={"wall": [0.5, 0, -0.5]})
+    assert report["units"]["source"] == report["units"]["output"] == "in"
+    assert report["plane"]["origin"] == pytest.approx([0.5, 0, 0])
+    assert report["cad_section_area"] == pytest.approx(1.0)
+    assert report["patch_lengths"]["wall"] == pytest.approx(1.0)
+    with pytest.raises(Cad2SurfError, match="contradicts"):
+        convert(str(src), out, h=1, units="mm")
+
+
+@pytest.mark.parametrize("collision", ["mapping_sidecar", "input_msh", "input_preview", "mapping_preview",
+                                      "preview_msh", "preview_sidecar", "msh_sidecar", "symlink", "hardlink"])
+def test_path_collision_preserves_files(tmp_path, capsys, collision):
+    src = tmp_path / "box.step"
+    src.write_bytes(Path(CHANNEL).read_bytes())
+    names = tmp_path / "names.json"
+    names.write_text('{"1": "wall"}')
+    out = tmp_path / "out.msh"
+    preview = tmp_path / "preview.png"
+    if collision == "mapping_sidecar":
+        out = names.with_suffix(".msh")
+    elif collision == "input_msh":
+        out = src
+    elif collision == "input_preview":
+        preview = src
+    elif collision == "mapping_preview":
+        preview = names
+    elif collision == "preview_msh":
+        preview = out
+    elif collision == "preview_sidecar":
+        preview = out.with_suffix(".json")
+    elif collision == "msh_sidecar":
+        out = out.with_suffix(".json")
+    elif collision == "symlink":
+        preview.symlink_to(out.with_suffix(".json"))
+    elif collision == "hardlink":
+        out.hardlink_to(src)
+    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    assert main([str(src), str(out), "--names", str(names), "--preview", str(preview), "--h", "1"]) == 2
+    assert "path collision" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+
+
+@pytest.mark.parametrize(("contents", "message"), [
+    (None, "cannot read mapping"), ("{", "cannot read mapping"), ('{"wall": 1}', "needs a finite point"),
+    ('{"wall": [[1, 2, 3], [4]]}', "needs a finite point"), ('{"wall": [1, 2, NaN]}', "needs a finite point"),
+    (json.dumps({"1": 'wall"left', "2": "wall'left"}), "invalid MSH patch name"),
+    (json.dumps({"1": "wall\nleft"}), "invalid MSH patch name"),
+])
+def test_cli_mapping_errors(tmp_path, capsys, contents, message):
+    names, out = tmp_path / "names.json", tmp_path / "out.msh"
+    if contents is not None:
+        names.write_text(contents)
+    assert main([CHANNEL, str(out), "--names", str(names), "--h", "0.5"]) == 2
+    assert message in capsys.readouterr().err
+    assert not out.exists() and not out.with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("x", [6.5, 10.0, 1e8])
+def test_translated_section(tmp_path, x):
+    from build123d import Box, Location
+
+    src = tmp_path / "translated.step"
+    write_step(Box(2, 2, 2).moved(Location((x, 0, 0))), str(src))
+    report = convert(str(src), tmp_path / "translated.msh", h=1, section="z=0")
+    assert report["cad_section_area"] == pytest.approx(4)
+    assert report["checks"]["area"] == pytest.approx(4)
+    assert report["bbox"] == pytest.approx([x - 1, -1, x + 1, 1])
+
+
+def test_coplanar_channel_outlet(tmp_path):
+    with pytest.raises(Cad2SurfError, match=r"contains the CAD face .*\(outlet\)"):
+        convert(CHANNEL, tmp_path / "outlet.msh", h=0.1, section="x=4")
+
+
+def test_reference_section_requires_positive_area():
+    from cad2surf.geometry import load
+    from cad2surf.section import cad_section_area, parse_plane
+
+    model = load(CHANNEL)
+    with pytest.raises(Cad2SurfError, match="no positive area"):
+        cad_section_area(model, *parse_plane("z=1000"))
+
+
+def test_adaptive_oblique_section(tmp_path):
+    from build123d import Cylinder
+
+    src, out = tmp_path / "cylinder.step", tmp_path / "ellipse.msh"
+    write_step(Cylinder(1, 30), str(src))
+    section = "point=(0,0,0) normal=(10,0,1)"
+    report = convert(str(src), out, h=0.5, section=section)
+    m = read_msh(out)
+    assert report["checks"]["max_edge_over_h"] <= 1 + 1e-9
+    semiaxes = np.array([1.0, math.sqrt(101)])
+    assert semiaxes[1] - np.abs(m["X"][:, 1]).max() <= 0.01
+    a, b = m["X"][m["elems"], :2].transpose(1, 0, 2)
+    mid = (a + b) / semiaxes
+    mid = semiaxes * mid / np.linalg.norm(mid, axis=1)[:, None]
+    d, q = b - a, mid - a
+    deviation = np.abs(d[:, 0] * q[:, 1] - d[:, 1] * q[:, 0]) / np.linalg.norm(d, axis=1)
+    assert deviation.max() <= 0.01
+    n = m["data"]["cad_normal"]
+    turning = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", n[:, 0], n[:, 1]), -1, 1)))
+    assert turning.max() <= 18
+
+
+def test_section_rejects_crossing_loops(tmp_path):
+    from build123d import Axis, Cylinder
+
+    src = tmp_path / "annulus.step"
+    write_step(Cylinder(1, 1) - Cylinder(0.999, 2).rotate(Axis.Z, 4.5), str(src))
+    with pytest.raises(Cad2SurfError, match="segments .* cross"):
+        convert(str(src), tmp_path / "annulus.msh", h=0.2, section="z=0")
+
+
+def test_section_rejects_self_crossing():
+    points = np.array([[0, 0], [3, 0], [0, 2], [1, -1]])
+    segments = np.array([[0, 1], [1, 2], [2, 3], [3, 0]])
+    with pytest.raises(Cad2SurfError, match="segments .* cross"):
+        check_polyline(points, segments)
+
+
+TET_POINTS = np.vstack([np.zeros((1, 3)), np.eye(3)])
+TET_FACES = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+
+
+def test_pinched_vertex():
+    points = np.vstack([TET_POINTS, -TET_POINTS[1:]])
+    faces = np.vstack([TET_FACES, np.array([0, 4, 5, 6])[TET_FACES[:, ::-1]]])
+    with pytest.raises(Cad2SurfError, match="pinched vertex .* disconnected triangle fan"):
+        check_closed_outward(points, faces)
+
+
+@pytest.mark.parametrize("cavity", [False, True], ids=["disjoint", "nested"])
+def test_shell_orientations(cavity):
+    offset = [0.1, 0.1, 0.1] if cavity else [3, 0, 0]
+    points = np.vstack([TET_POINTS, 0.5 * TET_POINTS + offset])
+    outward = np.vstack([TET_FACES, TET_FACES + 4])
+    inward = np.vstack([TET_FACES, TET_FACES[:, ::-1] + 4])
+    good, bad = (inward, outward) if cavity else (outward, inward)
+    message = "shell 2 at nesting depth 1 must point inward" if cavity else "shell 2 at nesting depth 0 points inward"
+    with pytest.raises(Cad2SurfError, match=message):
+        check_closed_outward(points, bad)
+    report = check_closed_outward(points, good)
+    assert report["n_shells"] == 2
+    assert report["signed_volume"] == pytest.approx((1 + (-1 if cavity else 1) / 8) / 6)
+
+
+def test_translated_cube_volume(tmp_path):
+    from build123d import Box, Location
+
+    src = tmp_path / "cube.step"
+    write_step(Box(2, 2, 2).moved(Location((1e8, 1e8, 1e8))), str(src))
+    report = convert(str(src), tmp_path / "cube.msh", h=1)
+    assert report["mesh_volume"] == pytest.approx(8)
+    assert report["cad_volume"] == pytest.approx(8)
+
+
+def test_one_opposing_corner_is_refused(tmp_path, monkeypatch):
+    from cad2surf import surface
+
+    tessellate = surface.tessellate
+
+    def bad_corner(*args, **kwargs):
+        mesh, fd = tessellate(*args, **kwargs)
+        mesh.normals[0, 0] *= -1
+        return mesh, fd
+
+    monkeypatch.setattr(surface, "tessellate", bad_corner)
+    with pytest.raises(Cad2SurfError, match="1 corner normals oppose"):
+        convert(CHANNEL, tmp_path / "corner.msh", h=0.2)
+
+
+def test_default_split_reports_longest_edge_by_face_type(tmp_path):
+    out = tmp_path / "channel.msh"
+    report = convert(CHANNEL, out, h=0.05)
+    assert report["split"] == "curved"
+    mesh = read_msh(out)
+    points = mesh["X"][mesh["elems"]]
+    lengths = np.linalg.norm(points - np.roll(points, 1, axis=1), axis=2).max(1)
+    by_tag = {f["tag"]: f["type"] for f in report["faces"]}
+    curved = np.array([by_tag[t] == "Cylinder" for t in mesh["tags"]])
+    assert lengths[curved].max() <= 0.05
+    assert lengths[~curved].max() > 4
+    assert report["checks"]["max_edge_by_face_type"] == pytest.approx({
+        "Cylinder": lengths[curved].max(), "Plane": lengths[~curved].max(),
+    })

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import product
 
 import numpy as np
 
@@ -58,6 +59,7 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepLProp import BRepLProp_CLProps
     from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_TangentialDeflection, GCPnts_UniformAbscissa
+    from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopoDS import TopoDS, TopoDS_Shape
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt
@@ -68,6 +70,14 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     origin, normal, xdir = (np.asarray(v, float) for v in (origin, normal, xdir))
     ydir = np.cross(normal, xdir)
     pln = gp_Pln(gp_Ax3(gp_Pnt(*origin), gp_Dir(*normal), gp_Dir(*xdir)))
+    fd = _Faces(model.faces)
+    for k, plane_face in enumerate(fd.planar):
+        if plane_face:
+            p = fd.adaptors[k].Plane()
+            if (p.Axis().Direction().IsParallel(pln.Axis().Direction(), Precision.Angular_s())
+                    and p.Distance(gp_Pnt(*origin)) <= Precision.Confusion_s()):
+                raise Cad2SurfError(f"the section plane contains the CAD face {k + 1} ({model.face_names[k]}); "
+                                    "move the plane off the face")
     sec = BRepAlgoAPI_Section(model.shape, pln, False)
     sec.ComputePCurveOn1(True)
     sec.Approximation(False)
@@ -77,7 +87,6 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     edges = [TopoDS.Edge(e) for e in unique_subshapes(sec.Shape(), TopAbs_EDGE)]
     if not edges:
         raise Cad2SurfError("the plane does not cut the solid")
-    fd = _Faces(model.faces)
     diag = bbox_diagonal(model.shape)
     to2 = lambda x: np.array([(x - origin) @ xdir, (x - origin) @ ydir])   # noqa: E731
 
@@ -95,23 +104,25 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
             k, d = nearest_face(model.faces, (pm.X(), pm.Y(), pm.Z()))
             if k is None or d > 1e-7 * diag:
                 raise Cad2SurfError("a section edge belongs to no face of the solid")
-        if fd.planar[k]:
-            uv, _ = fd.project(k, origin)
-            n_face, _ = fd.props(k, uv)
-            if abs(abs(n_face @ normal) - 1) < 1e-9:
-                raise Cad2SurfError(f"the section plane contains the CAD face {k + 1} ({model.face_names[k]}); "
-                                    "move the plane off the face")
         c = BRepAdaptor_Curve(e)
         u0, u1 = c.FirstParameter(), c.LastParameter()
         L = GCPnts_AbscissaPoint.Length_s(c, u0, u1)
         if L <= 1e-12 * diag:
             continue
-        td = GCPnts_TangentialDeflection(c, u0, u1, np.radians(angle_deg), deflection, 2)
-        nseg = max(int(np.ceil(L / h - 1e-9)), td.NbPoints() - 1, 1)
-        ua = GCPnts_UniformAbscissa(c, nseg + 1, u0, u1, 1e-12)
-        if not ua.IsDone() or ua.NbPoints() != nseg + 1:
-            raise Cad2SurfError("discretising a section edge failed")
-        us = [ua.Parameter(i) for i in range(1, nseg + 2)]
+        # OCC's angular test compares two half-chords. Use half the total turning budget and
+        # retain its adaptive breakpoints when imposing the arc-length limit.
+        td = GCPnts_TangentialDeflection(c, u0, u1, np.radians(angle_deg) / 2, deflection, 2)
+        params = [td.Parameter(i) for i in range(1, td.NbPoints() + 1)]
+        us = [params[0]]
+        for a, b in zip(params, params[1:]):
+            length = GCPnts_AbscissaPoint.Length_s(c, a, b)
+            n = int(np.ceil(length / h - 1e-9))
+            if n > 1:
+                ua = GCPnts_UniformAbscissa(c, n + 1, a, b, 1e-12)
+                if not ua.IsDone() or ua.NbPoints() != n + 1:
+                    raise Cad2SurfError("discretising a section edge failed")
+                us.extend(ua.Parameter(i) for i in range(2, n + 1))
+            us.append(b)
         P, N, K = [], [], []
         for u in us:
             props = BRepLProp_CLProps(c, u, 2, 1e-12)
@@ -119,7 +130,7 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
             x = np.array([p.X(), p.Y(), p.Z()])
             uv, _ = fd.project(k, x)
             n3, _ = fd.props(k, uv)
-            n2 = to2(origin + n3)
+            n2 = np.array([n3 @ xdir, n3 @ ydir])
             if np.linalg.norm(n2) < 1e-9:
                 raise Cad2SurfError(f"the CAD face {k + 1} is tangent to the section plane")
             n2 /= np.linalg.norm(n2)
@@ -129,12 +140,13 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
                 if kk > 1e-12:
                     cc = gp_Pnt()
                     props.CentreOfCurvature(cc)
-                    toc = to2(np.array([cc.X(), cc.Y(), cc.Z()])) - to2(x)
+                    offset = np.array([cc.X(), cc.Y(), cc.Z()]) - x
+                    toc = np.array([offset @ xdir, offset @ ydir])
                     kap = kk if toc @ n2 < 0 else -kk      # centre on the inner side: convex region
             P.append(to2(x))
             N.append(n2)
             K.append(kap)
-        for i in range(nseg):
+        for i in range(len(us) - 1):
             a, b = P[i], P[i + 1]
             d = b - a
             right = np.array([d[1], -d[0]])
@@ -182,15 +194,16 @@ def _weld2(X, segs, tol):
 
 
 def check_polyline(X, segs, source="section"):
-    """Every vertex starts one segment and ends one; outward (area > 0). Returns counts; raises otherwise."""
+    """Check that the segments form closed, noncrossing loops with positive total area."""
     n = len(X)
     starts = np.bincount(segs[:, 0], minlength=n)
     ends = np.bincount(segs[:, 1], minlength=n)
     bad = int(np.sum((starts != 1) | (ends != 1)))
-    area = polyline_area(X, segs)
     if bad:
         raise Cad2SurfError(f"{source}: not a set of closed, consistently oriented loops ({bad} vertices do not start "
                             "and end exactly one segment)")
+    _check_segment_intersections(X, segs, source)
+    area = polyline_area(X, segs)
     if area <= 0:
         raise Cad2SurfError(f"{source}: the polyline points inward (area {area:g} <= 0)")
     loops = _count_loops(segs, n)
@@ -199,8 +212,50 @@ def check_polyline(X, segs, source="section"):
 
 
 def polyline_area(X, segs):
-    a, b = X[segs[:, 0]], X[segs[:, 1]]
+    a, b = X[segs[:, 0]] - X[0], X[segs[:, 1]] - X[0]
     return 0.5 * float(np.sum(a[:, 0] * b[:, 1] - b[:, 0] * a[:, 1]))
+
+
+def _check_segment_intersections(X, segs, source):
+    a, b = X[segs[:, 0]], X[segs[:, 1]]
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    mid = a + (b - a) / 2
+    delta = b - a
+
+    def tree(ids):
+        lower, upper = lo[ids].min(0), hi[ids].max(0)
+        if len(ids) <= 8:
+            return lower, upper, ids, ()
+        axis = np.argmax(np.ptp(mid[ids], axis=0))
+        order = ids[np.argsort(mid[ids, axis])]
+        half = len(ids) // 2
+        return lower, upper, (), (tree(order[:half]), tree(order[half:]))
+
+    def orient(d, v):
+        return d[0] * v[1] - d[1] * v[0]
+
+    root = tree(np.arange(len(segs)))
+    for i in range(len(segs)):
+        stack = [root]
+        while stack:
+            lower, upper, ids, children = stack.pop()
+            if (hi[i] < lower).any() or (upper < lo[i]).any():
+                continue
+            stack.extend(children)
+            for j in ids:
+                if j <= i or (hi[i] < lo[j]).any() or (hi[j] < lo[i]).any():
+                    continue
+                p = orient(delta[i], a[j] - a[i])
+                q = orient(delta[i], b[j] - a[i])
+                r = orient(delta[j], a[i] - a[j])
+                s = orient(delta[j], b[i] - a[j])
+                if max(p, q) < 0 or min(p, q) > 0 or max(r, s) < 0 or min(r, s) > 0:
+                    continue
+                if set(segs[i]) & set(segs[j]):
+                    # Adjacent edges may meet at their shared endpoint, but cannot double back.
+                    if (p, q, r, s) != (0, 0, 0, 0) or not (np.minimum(hi[i], hi[j]) > np.maximum(lo[i], lo[j])).any():
+                        continue
+                raise Cad2SurfError(f"{source}: section segments {i + 1} and {j + 1} cross, touch or overlap")
 
 
 def _count_loops(segs, n):
@@ -220,19 +275,31 @@ def _count_loops(segs, n):
 
 
 def cad_section_area(model: Model, origin, normal, xdir):
-    """Exact area of the cut (the plane's face inside the solid), and its perimeter per CAD face."""
+    """Area of the plane's face inside the solid, computed independently of the polyline."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt
 
-    from .geometry import bbox_diagonal
+    from .geometry import bbox
 
-    B = 2 * bbox_diagonal(model.shape) + 2 * float(np.linalg.norm(origin))
-    pln = gp_Pln(gp_Ax3(gp_Pnt(*origin), gp_Dir(*normal), gp_Dir(*xdir)))
-    face = BRepBuilderAPI_MakeFace(pln, -B, B, -B, B).Face()
+    lo, hi = bbox(model.shape)
+    center = lo + (hi - lo) / 2
+    center -= ((center - origin) @ normal) * normal
+    corners = np.array(list(product(*zip(lo, hi)))) - center
+    xy = corners @ np.array([xdir, np.cross(normal, xdir)]).T
+    margin = np.linalg.norm(hi - lo)
+    xmin, ymin = xy.min(0) - margin
+    xmax, ymax = xy.max(0) + margin
+    pln = gp_Pln(gp_Ax3(gp_Pnt(*center), gp_Dir(*normal), gp_Dir(*xdir)))
+    face = BRepBuilderAPI_MakeFace(pln, xmin, xmax, ymin, ymax).Face()
     com = BRepAlgoAPI_Common(face, model.shape)
+    if not com.IsDone() or com.Shape().IsNull():
+        raise Cad2SurfError(f"{model.source}: failed to intersect the reference plane with the CAD solid")
     g = GProp_GProps()
     BRepGProp.SurfaceProperties_s(com.Shape(), g)
-    return g.Mass()
+    area = g.Mass()
+    if not np.isfinite(area) or area <= 0:
+        raise Cad2SurfError(f"{model.source}: the reference CAD section has no positive area")
+    return area

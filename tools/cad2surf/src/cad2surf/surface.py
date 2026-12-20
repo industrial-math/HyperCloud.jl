@@ -8,6 +8,7 @@ longest-edge split to the target size h on curved faces (new vertices projected 
 from __future__ import annotations
 
 import heapq
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -286,6 +287,12 @@ def _flip(e, X, tris, tags, edge_tris):
 
 def _cad_corner_data(mesh: TriMesh, fd: _Faces, uvcache):
     """CAD normal and curvature at every triangle corner, evaluated on the triangle's own CAD face."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
+    from OCP.TopoDS import TopoDS
+
+    from .geometry import unique_subshapes
+
     cache = {}
     m = len(mesh.tris)
     N = np.zeros((m, 3, 3))
@@ -303,16 +310,56 @@ def _cad_corner_data(mesh: TriMesh, fd: _Faces, uvcache):
                 cache[(v, k)] = r
             N[t, c] = np.nan if r[0] is None else r[0]
             K[t, c] = np.nan if r[1] is None else r[1]
-    # undefined corner normals (cone apex): the facet normal; undefined curvature (poles): another corner's value
-    fn = facet_normals(mesh.X, mesh.tris)
-    for t, c in zip(*np.nonzero(np.isnan(N[:, :, 0]))):
-        N[t, c] = fn[t]
-    for t, c in zip(*np.nonzero(np.isnan(K[:, :, 0]))):
-        ok = ~np.isnan(K[t, :, 0])
+    # A degenerate CAD edge collapses to a vertex at a parametric pole. OCC can return
+    # a defined, inward normal there (e.g. on a revolved face).
+    singular = np.isnan(N[:, :, 0])
+    for k, face in enumerate(fd.faces):
+        for edge in unique_subshapes(face, TopAbs_EDGE):
+            if not BRep_Tool.Degenerated_s(TopoDS.Edge(edge)):
+                continue
+            rows = mesh.face == k
+            for v in unique_subshapes(edge, TopAbs_VERTEX):
+                vertex = TopoDS.Vertex(v)
+                point = BRep_Tool.Pnt_s(vertex).Coord()
+                tol = BRep_Tool.Tolerance_s(vertex)
+                singular[rows] |= np.linalg.norm(mesh.X[mesh.tris[rows]] - point, axis=2) <= tol
+    raw_facet = facet_normals(mesh.X, mesh.tris, unit=False)
+    fn = raw_facet / np.linalg.norm(raw_facet, axis=1)[:, None]
+    raw_dot = np.einsum("ij,icj->ic", fn, N)
+    defined_at_poles = raw_dot[singular & np.isfinite(raw_dot)]
+    mesh.info["corner_normal_fallback"] = {
+        "method": "area-weighted incident facets on the same CAD face (individual facet if needed)",
+        "n_corners": int(singular.sum()),
+        "n_vertices": int(len(np.unique(mesh.tris[singular]))),
+        "n_raw_opposing_corners": int(np.count_nonzero(singular & (raw_dot <= 0))),
+        "raw_max_angle_deg_against_facet": (float(np.degrees(np.arccos(np.clip(defined_at_poles.min(), -1, 1))))
+                                            if len(defined_at_poles) else None),
+    }
+    fans = {}
+    for t, c in zip(*np.nonzero(singular)):
+        fans.setdefault((mesh.tris[t, c], mesh.face[t]), []).append((t, c))
+    for corners in fans.values():
+        rows, cols = zip(*corners)
+        estimate = raw_facet[list(rows)].sum(0)
+        length = np.linalg.norm(estimate)
+        for t, c in corners:
+            N[t, c] = estimate / length if length > 0 and estimate @ fn[t] > 0 else fn[t]
+    missing_curvature = singular | np.isnan(K[:, :, 0])
+    for t, c in zip(*np.nonzero(missing_curvature)):
+        ok = ~missing_curvature[t]
         if ok.any():
             K[t, c] = K[t, np.argmax(ok)]
         else:
             K[t, c] = np.concatenate([[0.0, 0.0], *_tangents(N[t, c])])
+        d1 = K[t, c, 2:5]
+        tangent = d1 - (d1 @ N[t, c]) * N[t, c]
+        length = np.linalg.norm(tangent)
+        if length > 1e-9:
+            tangent /= length
+            K[t, c, 2:5] = tangent
+            K[t, c, 5:8] = np.cross(N[t, c], tangent)
+        else:
+            K[t, c, 2:5], K[t, c, 5:8] = _tangents(N[t, c])
     mesh.normals, mesh.curv = N, K
 
 
@@ -326,10 +373,11 @@ def facet_normals(X, tris, unit=True):
 
 # --- checks -------------------------------------------------------------------------------------------------------
 def check_closed_outward(X, tris, source="mesh"):
-    """Watertight (every edge has two triangles, one in each direction), no degenerate triangles, outward (signed
-    volume > 0). Returns a dict of the counts; raises Cad2SurfError with the defects otherwise."""
+    """Check edge incidences, vertex links, and the orientation of every shell."""
     tris = np.asarray(tris)
     m = len(tris)
+    if not m:
+        raise Cad2SurfError(f"{source}: the mesh has no triangles")
     e = np.stack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], axis=1).reshape(-1, 2)
     und = np.sort(e, axis=1)
     keys, inv, counts = np.unique(und, axis=0, return_inverse=True, return_counts=True)
@@ -345,12 +393,11 @@ def check_closed_outward(X, tris, source="mesh"):
     used = np.zeros(len(X), bool)
     used[tris.ravel()] = True
     unused = int(np.sum(~used))
-    vol = float(signed_volume(X, tris))
     # duplicate vertices (welding): equal coordinates under two indices
     dup = len(X) - len(np.unique(X, axis=0))
     rep = dict(n_vertices=int(len(X)), n_triangles=int(m), open_edges=open_, nonmanifold_edges=nonmanifold,
                misoriented_edges=misoriented, degenerate_triangles=degenerate, unused_vertices=unused,
-               duplicate_vertices=int(dup), signed_volume=vol)
+               duplicate_vertices=int(dup))
     problems = []
     if open_ or nonmanifold:
         bad = keys[(counts != 2)][:5]
@@ -362,18 +409,93 @@ def check_closed_outward(X, tris, source="mesh"):
         problems.append(f"{degenerate} degenerate triangles")
     if dup:
         problems.append(f"{dup} duplicate vertices (not welded)")
-    if not problems and vol <= 0:
-        problems.append(f"the mesh points inward (signed volume {vol:g} <= 0)")
-    rep["closed"] = not (open_ or nonmanifold)
-    rep["oriented"] = misoriented == 0
-    rep["outward"] = vol > 0
     if problems:
         raise Cad2SurfError(f"{source}: " + "; ".join(problems))
+
+    # Each directed edge has exactly one opposite use. Cross that edge and rotate
+    # to the next corner in its triangle to stay at the same vertex.
+    pairs = np.argsort(inv).reshape(-1, 2)
+    opposite = np.empty(3 * m, dtype=np.int64)
+    opposite[pairs[:, 0]], opposite[pairs[:, 1]] = pairs[:, 1], pairs[:, 0]
+    next_corner = opposite - opposite % 3 + (opposite + 1) % 3
+    _check_vertex_fans(X, tris.ravel(), next_corner, source)
+    shells = _shells((opposite // 3).reshape(-1, 3))
+    volumes = _check_shell_orientation(X, tris, shells, source)
+    rep.update(closed=True, oriented=True, outward=True, n_shells=len(shells), signed_volume=math.fsum(volumes))
     return rep
 
 
+def _check_vertex_fans(X, vertices, next_corner, source):
+    seen = np.zeros(len(vertices), bool)
+    visited_vertices = np.zeros(len(X), bool)
+    for start, v in enumerate(vertices):
+        if seen[start]:
+            continue
+        if visited_vertices[v]:
+            raise Cad2SurfError(f"{source}: pinched vertex at {X[v].tolist()} has a disconnected triangle fan")
+        visited_vertices[v] = True
+        corner = start
+        while not seen[corner]:
+            seen[corner] = True
+            corner = next_corner[corner]
+
+
+def _shells(neighbours):
+    seen = np.zeros(len(neighbours), bool)
+    shells = []
+    for seed in range(len(neighbours)):
+        if seen[seed]:
+            continue
+        shell = [seed]
+        seen[seed] = True
+        for t in shell:
+            for adj in neighbours[t]:
+                if not seen[adj]:
+                    seen[adj] = True
+                    shell.append(adj)
+        shells.append(shell)
+    return shells
+
+
+def _check_shell_orientation(X, tris, shells, source):
+    components = [tris[ids] for ids in shells]
+    volumes = [signed_volume(X, faces) for faces in components]
+    if len(components) > 1:
+        points = [X[faces] for faces in components]
+        bounds = [(pts.min(axis=(0, 1)), pts.max(axis=(0, 1))) for pts in points]
+    for i, vol in enumerate(volumes):
+        depth = 0
+        if len(components) > 1:
+            lo, hi = bounds[i]
+            for j, (outer_lo, outer_hi) in enumerate(bounds):
+                if i != j and (outer_lo <= lo).all() and (hi <= outer_hi).all():
+                    # Disjoint shells cannot straddle one another. One vertex suffices
+                    # for the containment test, even when the candidate parent is concave.
+                    depth += _inside_shell(points[i][0, 0], points[j], source)
+        if (depth % 2 == 0 and vol <= 0) or (depth % 2 == 1 and vol >= 0):
+            issue = "points inward or has zero volume" if depth % 2 == 0 else "must point inward around a cavity"
+            raise Cad2SurfError(f"{source}: shell {i + 1} at nesting depth {depth} {issue} (signed volume {vol:g})")
+    return volumes
+
+
+def _inside_shell(point, triangles, source):
+    """Classify a point by the sum of the oriented triangle solid angles."""
+    a, b, c = (triangles - point).transpose(1, 0, 2)
+    la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
+    dot = lambda x, y: np.einsum("ij,ij->i", x, y)   # noqa: E731
+    numerator = dot(a, np.cross(b, c))
+    denominator = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb
+    winding = abs(float(np.arctan2(numerator, denominator).sum())) / (2 * np.pi)
+    if winding < 1e-6:
+        return False
+    if abs(winding - 1) < 1e-6:
+        return True
+    raise Cad2SurfError(f"{source}: ambiguous shell nesting (shells may touch or intersect)")
+
+
 def signed_volume(X, tris):
-    a, b, c = X[tris[:, 0]], X[tris[:, 1]], X[tris[:, 2]]
+    origin = X[tris[0, 0]]
+    a, b, c = (X[tris] - origin).transpose(1, 0, 2)
     return np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0
 
 

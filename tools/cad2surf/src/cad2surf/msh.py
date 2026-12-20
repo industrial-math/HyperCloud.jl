@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .geometry import Cad2SurfError
+
 
 def _fmt(v, digits):
     return " ".join("0" if x == 0 else f"{x:.{digits}g}" for x in v)
@@ -19,12 +21,14 @@ def write_msh(path, X, elems, tags, names, normals=None, curv=None, digits=10):
     elems = np.asarray(elems)
     m, c = elems.shape
     dim, etype = (2, 2) if c == 3 else (1, 1)
+    for n in names.values():
+        if not isinstance(n, str) or '"' in n or n.splitlines() != [n]:
+            raise Cad2SurfError(f"invalid MSH patch name {n!r}: use a nonempty string without double quotes or newlines")
     with open(path, "w", newline="\n") as f:
         f.write("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n")
         f.write(f"$PhysicalNames\n{len(names)}\n")
         for t in sorted(names):
-            n = names[t].replace('"', "'")
-            f.write(f'{dim} {t} "{n}"\n')
+            f.write(f'{dim} {t} "{names[t]}"\n')
         f.write("$EndPhysicalNames\n")
         f.write(f"$Nodes\n{len(X)}\n")
         for i, x in enumerate(X):

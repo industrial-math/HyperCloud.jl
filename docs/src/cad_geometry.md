@@ -145,27 +145,34 @@ uv run cad2surf part.brep part.msh --h 2 --units mm --names faces.json --preview
 uv run pytest                                                  # the converter's tests (offline)
 ```
 
+**The default `--split curved` bounds edges touching curved faces.** Edges entirely on planar faces can be much
+longer than `h`. The example channel at `h = 0.05` has planar edges about `82h` long. Use `--split all` to apply
+the bound to every edge. The sidecar reports `checks.max_edge_by_face_type` in output units.
+
 | Option | Meaning |
 |:-------|:--------|
 | input | STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`), BREP (`.brep`), a build123d part script (`.py`, defines `part`, optionally `units` and `face_names`), or STL (`.stl`: one patch, no CAD data, checked but not remeshed) |
 | `--h` | target edge length in the output units: edges on curved faces are split to at most `h` (new vertices on the CAD surface); the chordal deflection is `h/50` |
-| `--deflection`, `--angle` | chordal deflection (default `h/50`) and angular deflection (default 18°) of OpenCASCADE's tessellator (BRepMesh) |
+| `--deflection`, `--angle` | chordal deflection (default `h/50`) and angular deflection (default 18°) for 3-D tessellation and 2-D section sampling |
 | `--split` | `curved` (default: edges touching a curved face), `all` (every edge, also on planes), `none` (BRepMesh as it is) |
-| `--units` | the input's length unit: required for BREP, STL and part scripts without `units`; STEP files carry it (a contradicting `--units` is an error); IGES is converted by OpenCASCADE to millimetres |
+| `--units` | the input's length unit. Required for BREP, STL and part scripts without `units`. For STEP and IGES, cad2surf reads the file's declaration and rejects a conflicting `--units` |
 | `--out-units` | the unit of the written coordinates (default: the input's); the run's `scale` in [`surface_mesh`](@ref) then does the rest |
 | `--names` | face names: a JSON object `{"1": "inlet", …}` (CAD face numbers, as in the sidecar) or `{"inlet": [x, y, z], "walls": [[…], […]]}` (a point on each face, in the input's units). Default: the face names of the STEP file (`ADVANCED_FACE('inlet', …)`), else `face<k>`. One patch (tag) per distinct name, numbered in the order of the CAD faces |
-| `--section` | 2-D mode: `z=0`, `x=…`, `y=…` or `point=(x,y,z) normal=(a,b,c)`. The cut becomes 2-node lines in `z = 0` (plane coordinates `(x, y)` for `z=c`, `(y, z)` for `x=c`, `(z, x)` for `y=c`), each segment tagged with the CAD face it comes from |
+| `--section` | 2-D mode: `z=0`, `x=…`, `y=…` or `point=(x,y,z) normal=(a,b,c)`. The plane point uses input units. The cut becomes 2-node lines in `z = 0` (plane coordinates `(x, y)` for `z=c`, `(y, z)` for `x=c`, `(z, x)` for `y=c`), each segment tagged with the CAD face it comes from |
 | `--preview` | a PNG of the result (patches coloured, with the names) |
 | `--no-cad-data`, `--digits` | omit the CAD blocks; significant digits of the CAD blocks (default 10) |
 
 The output is MSH 2.2 ASCII with one physical group per name and the blocks `"cad_normal"` and
-`"cad_principal_curvatures"` (per triangle corner, or per segment end in 2-D, evaluated on the corner's own CAD
-face; `κ > 0` where the region is convex), plus a JSON sidecar next to it: source file and SHA-256, units and scale,
-`h`, deflection and angle, bounding box, CAD and mesh volume (2-D: section area), a table of the CAD faces (name, tag,
-surface type, CAD and mesh area, element count) and the checks (closed, consistently oriented, outward, welded, no
-degenerate triangles, triangles against the CAD normal, volume and area errors, normal errors, the longest edge over
-`h`). A mesh that is not closed, consistently oriented and outward is refused with an error that says why, before
-anything is written.
+`"cad_principal_curvatures"`, evaluated on each corner's CAD face (`κ > 0` where the region is convex).
+At singular CAD poles the exported normal is estimated from incident facets. The JSON sidecar records those
+fallbacks and any opposing raw CAD normals under `checks.corner_normal_fallback`, alongside the interpolated and
+facet normal errors. It also records the source and SHA-256, units and scale, meshing settings, bounding box, CAD and
+mesh volume or section area, and a table of CAD faces with names, tags, surface types, areas and element counts.
+
+The converter refuses crossing section segments, nonmanifold edges and vertex fans, and incorrectly oriented shells.
+Outer shells must point outward, while cavity shells must point into the cavity. Input CAD, mapping, MSH, sidecar
+and preview paths must refer to distinct files. Patch names must fit on one line and may contain apostrophes.
+Double quotes are rejected.
 
 The region is the solid itself, and the normals point out of it. For flow around a body, model the **fluid** as the
 solid (the channel minus the body), or subtract a body mesh in `:Grid_shape`.
@@ -197,10 +204,11 @@ params = Dict{Symbol, Any}(
 
 - One solid per file: no assemblies, no multi-body parts (fuse them in the CAD program); the solid must be valid
   (`BRepCheck_Analyzer`) and its faces must share their edges.
-- `h` and the deflection: the geometric error follows the deflection (`h/50`), not the edge length. On a ball of
-  radius `r` the volume error is about `1.4 δ/r`: below `5e-3` needs `h ≲ r/6` on doubly curved faces. Planar faces
-  keep BRepMesh's long, thin triangles with `--split curved` (accepted by HyperCloudCore; `--split all` bounds them
-  too, at many more triangles).
+- On a ball of radius `r`, the volume error is about `1.4 δ/r` for deflection `δ`. With the default `δ = h/50`,
+  aiming below `5e-3` needs `h ≲ r/6` on doubly curved faces.
+- The example helper `write_step` supports `mm`, `m`, `cm`, `um`, `in` and `ft`. OpenCASCADE's writer
+  silently declares millimetres when asked for decimetres, so the helper rejects `dm`. The reader uses the unit
+  declared by the file. If you know the intended unit, pass `--units` to check the declaration.
 - HyperCloud's reader averages the per-corner CAD curvatures per vertex. At a tangent seam (a plane meeting a
   fillet) the vertex then gets the mean of both sides; HyperCloudCore 0.12.2's per-corner input
   (`corner_curvatures`) is not used by the reader yet.

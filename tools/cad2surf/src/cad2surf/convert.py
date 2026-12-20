@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from itertools import combinations
 
 import numpy as np
 
@@ -28,6 +29,24 @@ def _stats(a):
     return dict(p50=float(np.percentile(a, 50)), p95=float(np.percentile(a, 95)), max=float(a.max()), n=int(a.size))
 
 
+def _check_paths(**paths):
+    resolved = {}
+    for role, path in paths.items():
+        if path is None:
+            continue
+        try:
+            st = os.stat(path)
+            identity = (st.st_dev, st.st_ino)
+        except FileNotFoundError:
+            identity = None
+        except OSError as e:
+            raise Cad2SurfError(f"cannot access {role} path {path!r}: {e.strerror}") from None
+        resolved[role] = (os.path.realpath(path), identity)
+    for (a, (pa, ia)), (b, (pb, ib)) in combinations(resolved.items(), 2):
+        if pa == pb or (ia is not None and ia == ib):
+            raise Cad2SurfError(f"path collision: {a} ({paths[a]}) and {b} ({paths[b]}) refer to the same file")
+
+
 def convert(src: str, out: str, h: float, *, units: str | None = None, out_units: str | None = None,
             names=None, section: str | None = None, deflection: float | None = None, angle: float = 18.0,
             split: str = "curved", cad_data: bool = True, preview: str | None = None, digits: int = 10,
@@ -37,6 +56,9 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
     units (`out_units`, default the unit of the input). `section` ('z=0', ...) writes the 2-D cut instead of the
     surface. Returns the sidecar dict; raises Cad2SurfError if the input or the mesh fails a check."""
     t0 = time.time()
+    sidecar = os.path.splitext(out)[0] + ".json"
+    _check_paths(input=src, mapping=names if isinstance(names, (str, os.PathLike)) else None,
+                 MSH=out, sidecar=sidecar, preview=preview)
     model = load(src, units=units, names=names)
     ou = out_units or model.source_unit
     if ou not in UNITS:
@@ -45,6 +67,8 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
     if not h > 0:
         raise Cad2SurfError("--h must be positive")
     defl = h / 50 if deflection is None else deflection
+    if not (np.isfinite(h) and np.isfinite(defl) and defl > 0 and 0 < angle <= 180):
+        raise Cad2SurfError("--h and --deflection must be finite and positive, and --angle in (0, 180]")
     meta = dict(tool="cad2surf", version=__version__, source=os.path.basename(src), source_sha256=sha256(src),
                 input=model.kind, units=dict(source=model.source_unit, output=ou, metres_per_output_unit=UNITS[ou],
                                              scale_model_to_output=scale),
@@ -59,7 +83,7 @@ def convert(src: str, out: str, h: float, *, units: str | None = None, out_units
         meta.update(_surface(model, out, h / scale, defl / scale, angle, split, scale, cad_data, preview, digits,
                              check_normals))
     meta["time_s"] = round(time.time() - t0, 3)
-    with open(os.path.splitext(out)[0] + ".json", "w") as f:
+    with open(sidecar, "w") as f:
         json.dump(meta, f, indent=1)
     return meta
 
@@ -79,14 +103,18 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
 
     mesh, fd = tessellate(model, h, defl, angle, split, cad_data)
     checks = check_closed_outward(mesh.X, mesh.tris, model.source)
-    fn = facet_normals(mesh.X, mesh.tris)
     if cad_data:
-        flipped = int(np.sum(np.einsum("ij,ij->i", fn, mesh.normals.sum(1)) <= 0))
-        checks["triangles_against_cad_normal"] = flipped
-        if flipped:
-            bad = sorted({model.face_names[int(k)] for k in mesh.face[np.einsum("ij,ij->i", fn, mesh.normals.sum(1)) <= 0]})
-            raise Cad2SurfError(f"{model.source}: {flipped} triangles point against the CAD normal (faces {bad}): "
-                                "the B-rep's face orientation is inconsistent")
+        fn = facet_normals(mesh.X, mesh.tris)
+        corner_dot = np.einsum("ij,icj->ic", fn, mesh.normals)
+        bad_corners = ~(corner_dot > 0)
+        bad_triangles = bad_corners.any(axis=1)
+        checks["triangles_against_cad_normal"] = int(bad_triangles.sum())
+        checks["corners_against_cad_normal"] = int(bad_corners.sum())
+        checks["corner_normal_fallback"] = mesh.info["corner_normal_fallback"]
+        if bad_corners.any():
+            bad = sorted({model.face_names[k] for k in mesh.face[bad_triangles]})
+            raise Cad2SurfError(f"{model.source}: {bad_corners.sum()} corner normals oppose their incident facet "
+                                f"(faces {bad}): the B-rep's face orientation is inconsistent")
     tag_of_face, names = _patches(model.face_names)
     tags = np.array([tag_of_face[k] for k in mesh.face])
     areas = triangle_areas(mesh.X, mesh.tris)
@@ -99,11 +127,13 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
     e = np.stack([mesh.tris[:, [0, 1]], mesh.tris[:, [1, 2]], mesh.tris[:, [2, 0]]], 1)
     L = np.linalg.norm(mesh.X[e[:, :, 0]] - mesh.X[e[:, :, 1]], axis=2).max(1)
     planar = np.array([fd.planar[k] for k in mesh.face])
+    face_types = np.array(fd.types)[mesh.face]
     checks.update(
         volume_rel_err=abs(vol - vol_cad) / vol_cad,
         area_rel_err_max=float(np.max(np.abs(mesh_areas - cad_areas) / cad_areas)),
         max_edge_over_h_curved=float(L[~planar].max() / h) if (~planar).any() else None,
         max_edge_over_h_planar=float(L[planar].max() / h) if planar.any() else None,
+        max_edge_by_face_type={kind: float(L[face_types == kind].max() * scale) for kind in sorted(set(face_types))},
         n_split=mesh.n_split)
     if cad_data and check_normals:
         interp, facet = normal_errors(mesh, fd)
@@ -134,7 +164,7 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
     from .section import cad_section_area, check_polyline, cut, parse_plane
 
     origin, normal, xdir = parse_plane(text, _source_to_model(model))
-    pl, fd = cut(model, origin, normal, xdir, h, defl, angle)
+    pl, _ = cut(model, origin, normal, xdir, h, defl, angle)
     checks = check_polyline(pl.X, pl.segs, model.source)
     tag_of_face, all_names = _patches(model.face_names)
     tags = np.array([tag_of_face[k] for k in pl.face])
@@ -167,7 +197,7 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
 
 
 def _stl(model: Model, out, scale, preview):
-    from .surface import check_closed_outward, signed_volume
+    from .surface import check_closed_outward
 
     X, T = model.stl
     # exact welding: equal coordinates are one vertex (OCC-made STLs repeat them bitwise)
@@ -179,7 +209,7 @@ def _stl(model: Model, out, scale, preview):
     remap[used] = np.arange(len(used))
     Xu, T = Xu[used], remap[T]
     checks = check_closed_outward(Xu, T, model.source)
-    del checks["signed_volume"]
+    volume = checks.pop("signed_volume")
     tags = np.ones(len(T), dtype=np.int64)
     names = {1: "stl"}
     write_msh(out, Xu * scale, T, tags, names)
@@ -187,5 +217,5 @@ def _stl(model: Model, out, scale, preview):
         from .preview import preview_3d
         preview_3d(preview, Xu * scale, T, tags, names)
     lo, hi = Xu.min(0) * scale, Xu.max(0) * scale
-    return dict(mode="3d", bbox=[*lo.tolist(), *hi.tolist()], mesh_volume=float(signed_volume(Xu, T)) * scale ** 3,
+    return dict(mode="3d", bbox=[*lo.tolist(), *hi.tolist()], mesh_volume=volume * scale ** 3,
                 patches={"1": "stl"}, cad_data="none (STL: facets only)", checks=checks)

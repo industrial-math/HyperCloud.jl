@@ -54,6 +54,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   closed, consistently oriented and outward. 2-D: `--section z=0` cuts the solid into a closed polyline of 2-node
   lines tagged by the cut faces. Examples: a cylinder in a channel (fluid region) and a closed vessel with
   torispherical heads, with `check.jl` (readers, particle grids, named boundary conditions, a 2-D Euler smoke run).
+  Validates path aliases, patch names, section crossings, vertex fans and shell winding. Preserves adaptive samples
+  in 2-D, derives the CAD reference section from the solid's bounds, and reads STEP and IGES units from the file.
+  The sidecar reports corner-normal fallbacks at CAD poles and the longest edge by CAD face type.
   Measured on the examples: volume error 4e-5 (channel, h = 0.1) and 1.2e-3 (vessel, h = 0.05), face areas within
   1.6e-3, interpolated CAD normals within 0.06° (p95). Nothing under `src/` changed; the tool's Python dependencies
   are not package dependencies.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import runpy
 import sys
@@ -80,6 +81,7 @@ class Model:
     face_names: list = field(default_factory=list)     # name per face ("" if none)
     name_origin: str = "default"
     stl: tuple | None = None      # (X (n, 3), triangles (m, 3)) for STL input
+    source_unit_m: float | None = None   # exact file unit for STEP and IGES
 
 
 def unique_subshapes(shape, typ):
@@ -129,42 +131,49 @@ def _read_step(path):
     with quiet():
         if rd.ReadFile(path) != IFSelect_RetDone:
             raise Cad2SurfError(f"{path}: not a readable STEP file")
+        file_m = _step_length_unit(rd.StepModel(), path)
+        rd.SetSystemLengthUnit(1.0)   # model coordinate unit: mm
         rd.TransferRoots()
-    local_mm = _step_length_unit(path) * 1e3                 # millimetres per file unit
     shape = rd.OneShape()
     if rd.SystemLengthUnit() != 1.0:
         raise Cad2SurfError(f"{path}: unexpected OpenCASCADE system unit {rd.SystemLengthUnit()} mm")
     tr = rd.WS().TransferReader()
     # (while the reader is alive: its transfer map is gone with it)
-    return shape, local_mm, [_entity_name(tr.EntityFromShapeResult(f, 1)) for f in _faces(shape)]
+    return shape, file_m, [_entity_name(tr.EntityFromShapeResult(f, 1)) for f in _faces(shape)]
 
 
-_SI_PREFIX = {"$": 1.0, ".KILO.": 1e3, ".DECI.": 0.1, ".CENTI.": 1e-2, ".MILLI.": 1e-3, ".MICRO.": 1e-6,
-              ".NANO.": 1e-9}
-_CONVERSION = {"INCH": 0.0254, "FOOT": 0.3048, "MILLIMETRE": 1e-3, "METRE": 1.0, "CENTIMETRE": 1e-2}
+def _step_length_unit(step, path):
+    """Resolve the length units assigned to STEP contexts, in metres."""
+    from OCP.STEPConstruct import STEPConstruct_UnitContext
+    from OCP.StepBasic import (StepBasic_ConversionBasedUnitAndLengthUnit, StepBasic_LengthUnit,
+                               StepBasic_SiUnitAndLengthUnit, StepBasic_sunMetre)
 
+    def metres(unit, seen):
+        if unit in seen:
+            raise Cad2SurfError(f"{path}: cyclic STEP length unit conversion")
+        if isinstance(unit, StepBasic_ConversionBasedUnitAndLengthUnit):
+            factor = unit.ConversionFactor()
+            return factor.ValueComponent() * metres(factor.UnitComponent().NamedUnit(), seen | {unit})
+        if isinstance(unit, StepBasic_SiUnitAndLengthUnit) and unit.Name() == StepBasic_sunMetre:
+            return STEPConstruct_UnitContext.ConvertSiPrefix_s(unit.Prefix()) if unit.HasPrefix() else 1.0
+        raise Cad2SurfError(f"{path}: unsupported STEP length unit ({type(unit).__name__})")
 
-def _step_length_unit(path):
-    """Metres per length unit of a STEP file, from its LENGTH_UNIT entities (OCC converts to mm when reading but does
-    not report the unit it converted from)."""
-    import re
-
-    text = open(path, encoding="latin-1").read()
-    found = set()
-    for ent in re.findall(r"\(\s*LENGTH_UNIT\s*\(\s*\)[^;]*;|\([^;]*LENGTH_UNIT\s*\(\s*\)[^;]*;", text):
-        si = re.search(r"SI_UNIT\s*\(\s*([^,\s]+)\s*,\s*\.METRE\.\s*\)", ent)
-        cb = re.search(r"CONVERSION_BASED_UNIT\s*\(\s*'([^']*)'", ent)
-        if si and si.group(1) in _SI_PREFIX:
-            found.add(_SI_PREFIX[si.group(1)])
-        elif cb and cb.group(1).upper() in _CONVERSION:
-            found.add(_CONVERSION[cb.group(1).upper()])
-        else:
-            raise Cad2SurfError(f"{path}: unknown STEP length unit {ent.strip()[:120]!r}")
-    if not found:
-        raise Cad2SurfError(f"{path}: no LENGTH_UNIT in the STEP file")
-    if len(found) > 1:
-        raise Cad2SurfError(f"{path}: several length units in one STEP file ({sorted(found)} m); not supported")
-    return found.pop()
+    length_types = (StepBasic_ConversionBasedUnitAndLengthUnit, StepBasic_SiUnitAndLengthUnit, StepBasic_LengthUnit)
+    factors = []
+    for i in range(1, step.NbEntities() + 1):
+        context = step.Value(i)
+        if hasattr(context, "UnitsValue") and hasattr(context, "NbUnits"):
+            for j in range(1, context.NbUnits() + 1):
+                unit = context.UnitsValue(j)
+                if isinstance(unit, length_types):
+                    factors.append(metres(unit, set()))
+    if not factors:
+        raise Cad2SurfError(f"{path}: no STEP length unit assigned to a representation context")
+    if any(not (f > 0 and math.isfinite(f)) for f in factors):
+        raise Cad2SurfError(f"{path}: invalid STEP length unit conversion factor")
+    if any(not math.isclose(f, factors[0], rel_tol=1e-12) for f in factors):
+        raise Cad2SurfError(f"{path}: several length units in one STEP file ({sorted(set(factors))} m); not supported")
+    return factors[0]
 
 
 def _entity_name(ent):
@@ -185,8 +194,15 @@ def _read_iges(path):
     with quiet():
         if rd.ReadFile(path) != IFSelect_RetDone:
             raise Cad2SurfError(f"{path}: not a readable IGES file")
+        header = rd.IGESModel().GlobalSection()
+        if header.Scale() != 1 or header.CascadeUnit() != 1:
+            raise Cad2SurfError(f"{path}: unsupported IGES scale or OpenCASCADE system unit")
+        # UnitValue returns millimetres per file unit (e.g. 25.4 for INCH).
+        if not 1 <= header.UnitFlag() <= 11 or header.UnitFlag() == 3:
+            raise Cad2SurfError(f"{path}: unknown IGES length unit (flag {header.UnitFlag()})")
+        file_m = header.UnitValue() * 1e-3
         rd.TransferRoots()
-    return rd.OneShape()
+    return rd.OneShape(), file_m
 
 
 def _read_brep(path):
@@ -223,24 +239,23 @@ def _read_stl(path):
 
 
 def load(path: str, units: str | None = None, names: str | dict | None = None) -> Model:
-    """Reads a CAD model. ``units`` is required for BREP, STL and part scripts without a `units` variable; for STEP it
-    must agree with the file's unit if given. ``names``: a mapping file (path) or dict, see `assign_names`."""
+    """Reads a CAD model. ``units`` is required for BREP, STL and part scripts without a `units` variable; for STEP
+    and IGES it must agree with the file's unit if given. ``names``: a mapping file (path) or dict, see `assign_names`."""
     if not os.path.isfile(path):
         raise Cad2SurfError(f"no file {path!r}")
     ext = os.path.splitext(path)[1].lower()
     step_names = None
-    if ext in (".step", ".stp"):
-        shape, local_mm, step_names = _read_step(path)
-        file_m = local_mm * 1e-3
+    if ext in (".step", ".stp", ".iges", ".igs"):
+        kind = "step" if ext in (".step", ".stp") else "iges"
+        if kind == "step":
+            shape, file_m, step_names = _read_step(path)
+        else:
+            shape, file_m = _read_iges(path)
         src_unit = unit_name(file_m) or f"{file_m:g} m"
-        if units is not None and abs(metres_per_unit(units) - file_m) > 1e-12 * file_m:
+        if units is not None and not math.isclose(metres_per_unit(units), file_m, rel_tol=1e-12):
             raise Cad2SurfError(f"{path}: --units {units} contradicts the file's length unit ({src_unit}); "
-                                "STEP files carry their unit, leave --units out")
-        m = Model(path, "step", 1e-3, src_unit, shape)
-    elif ext in (".iges", ".igs"):
-        shape = _read_iges(path)
-        # OpenCASCADE converts IGES coordinates to millimetres using the file's global section.
-        m = Model(path, "iges", 1e-3, units or "mm", shape)
+                                "leave --units out to use the file's declaration")
+        m = Model(path, kind, 1e-3, src_unit, shape, source_unit_m=file_m)
     elif ext in (".brep", ".brp"):
         if units is None:
             raise Cad2SurfError(f"{path}: a BREP file has no units; give --units (e.g. --units mm)")
@@ -282,9 +297,13 @@ def assign_names(m: Model, names):
     """Face names from a mapping: a JSON file or dict, either ``{"1": "inlet", ...}`` (CAD face numbers in cad2surf's
     order, see the sidecar) or ``{"inlet": [x, y, z], "walls": [[x, y, z], ...]}`` (each point selects the CAD face
     nearest to it; points in the units of the input file). Unnamed faces keep their STEP name or get ``face<k>``."""
-    if isinstance(names, str):
-        with open(names) as f:
-            names = json.load(f)
+    if isinstance(names, (str, os.PathLike)):
+        path = names
+        try:
+            with open(path, encoding="utf-8") as f:
+                names = json.load(f)
+        except (OSError, ValueError) as e:
+            raise Cad2SurfError(f"--names: cannot read mapping {path!s}: {e}") from None
     if not isinstance(names, dict) or not names:
         raise Cad2SurfError("--names must be a non-empty JSON object")
     out = list(m.face_names)
@@ -293,7 +312,7 @@ def assign_names(m: Model, names):
         for k, v in names.items():
             try:
                 i = int(k)
-            except ValueError:
+            except (TypeError, ValueError):
                 raise Cad2SurfError(f"--names: key {k!r} is not a face number (values are names, so keys must be "
                                     "1-based face numbers)") from None
             if not 1 <= i <= len(m.faces):
@@ -303,11 +322,15 @@ def assign_names(m: Model, names):
         to_model = _source_to_model(m)
         diag = bbox_diagonal(m.shape)
         for name, pts in names.items():
-            pts = np.asarray(pts, dtype=float)
+            error = f"--names: {name!r} needs a finite point [x, y, z] or a list of points"
+            try:
+                pts = np.asarray(pts, dtype=float)
+            except (OverflowError, TypeError, ValueError):
+                raise Cad2SurfError(error) from None
             if pts.ndim == 1:
                 pts = pts[None, :]
-            if pts.shape[1] != 3:
-                raise Cad2SurfError(f"--names: {name!r} needs a point [x, y, z] or a list of points")
+            if pts.ndim != 2 or pts.shape[1] != 3 or not len(pts) or not np.isfinite(pts).all():
+                raise Cad2SurfError(error)
             for p in pts:
                 k, d = nearest_face(m.faces, p * to_model)
                 if d > 1e-6 * diag:
@@ -319,9 +342,7 @@ def assign_names(m: Model, names):
 
 
 def _source_to_model(m: Model) -> float:
-    if m.kind == "step":
-        return metres_per_unit(m.source_unit) / m.model_unit_m if m.source_unit in UNITS else 1.0
-    return 1.0
+    return m.source_unit_m / m.model_unit_m if m.source_unit_m is not None else 1.0
 
 
 def nearest_face(faces, p):
@@ -366,6 +387,9 @@ def write_step(part, path: str, face_names: dict | None = None, units: str = "mm
     from OCP.Interface import Interface_Static
     from OCP.IFSelect import IFSelect_RetDone
 
+    step_units = {"mm": "MM", "m": "M", "cm": "CM", "in": "INCH", "um": "UM", "ft": "FT"}
+    if units not in step_units:
+        raise Cad2SurfError(f"write_step: unsupported STEP writer unit {units!r}; use one of {', '.join(step_units)}")
     shape = getattr(part, "wrapped", part)
     faces = _faces(shape)
     names = [""] * len(faces)
@@ -376,22 +400,28 @@ def write_step(part, path: str, face_names: dict | None = None, units: str = "mm
             if d > 1e-6 * bbox_diagonal(shape):
                 raise Cad2SurfError(f"write_step: the point {list(p)} for {name!r} is not on a face")
             names[k] = name
-    unit = {"mm": "MM", "m": "M", "cm": "CM", "in": "INCH", "um": "UM", "ft": "FT", "dm": "DM"}[units]
     with quiet():
         # the shape's coordinates are in `units`: the session unit and the file unit are both `units` (no rescaling)
         w = STEPControl_Writer()
         w.Model().SetLocalLengthUnit(UNITS[units] * 1e3)
         w.Model().SetWriteLengthUnit(UNITS[units] * 1e3)
-        Interface_Static.SetCVal_s("write.step.unit", unit)
-        w.Transfer(shape, STEPControl_AsIs)
-        fp = w.WS().TransferWriter().FinderProcess()
-        for f, n in zip(faces, names):
-            if n:
-                ent = STEPConstruct.FindEntity_s(fp, f)
-                if ent is None:
-                    raise Cad2SurfError("write_step: face not found in the STEP model")
-                ent.SetName(TCollection_HAsciiString(n))
-        ok = w.Write(path)
-        Interface_Static.SetCVal_s("write.step.unit", "MM")
+        previous = Interface_Static.CVal_s("write.step.unit")
+        try:
+            if not Interface_Static.SetCVal_s("write.step.unit", step_units[units]):
+                raise Cad2SurfError(f"write_step: OpenCASCADE refused the length unit {units!r}")
+            if w.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+                raise Cad2SurfError("write_step: transfer to the STEP model failed")
+            if not math.isclose(_step_length_unit(w.Model(), path), UNITS[units], rel_tol=1e-12):
+                raise Cad2SurfError(f"write_step: the writer did not declare the requested unit {units!r}")
+            fp = w.WS().TransferWriter().FinderProcess()
+            for f, n in zip(faces, names):
+                if n:
+                    ent = STEPConstruct.FindEntity_s(fp, f)
+                    if ent is None:
+                        raise Cad2SurfError("write_step: face not found in the STEP model")
+                    ent.SetName(TCollection_HAsciiString(n))
+            ok = w.Write(path)
+        finally:
+            Interface_Static.SetCVal_s("write.step.unit", previous)
     if ok != IFSelect_RetDone:
         raise Cad2SurfError(f"write_step: writing {path} failed")

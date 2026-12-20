@@ -29,7 +29,7 @@ def main(argv=None):
     ap.add_argument("--h", type=float, required=True, help="target edge length (output units): edges on curved "
                     "faces are split to <= h, the chordal deflection defaults to h/50")
     ap.add_argument("--units", choices=sorted(UNITS), help="unit of the input; required for BREP, STL and part "
-                    "scripts without `units`; read from the file for STEP (must agree if given)")
+                    "scripts without `units`; read from STEP and IGES (must agree if given)")
     ap.add_argument("--out-units", choices=sorted(UNITS), help="unit of the output coordinates (default: the input's)")
     ap.add_argument("--names", help="JSON mapping of face names: {\"1\": \"inlet\", ...} by CAD face number, or "
                     "{\"inlet\": [x, y, z], ...} by a point on the face (input units). Default: STEP face names, "
