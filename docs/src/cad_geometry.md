@@ -98,7 +98,11 @@ each entry as `SurfaceFile(sha256="…", size=…)`.
 A `SurfaceFile` digest already covers the CAD blocks in the captured bytes, including when `cad_data = false`.
 When the parameters contain a constructed mesh shape, its digest includes the stored corner curvatures if present.
 The digest uses the stored vertex normal data, and meshes without corner curvatures keep their previous encoding.
-Recompute any cached runs that used vertex-averaged corner curvature through `SurfaceFile` to see the new results.
+A `SurfaceFile` key, in contrast, still names the same bytes, so a file with corner curvature data keeps its hash
+while its grid now uses the per-corner values. Recompute any cached runs that used vertex-averaged corner curvature
+through `SurfaceFile` to see the new results. An interrupted run of such a file needs a fresh checkpoint directory
+(or its old checkpoint moved aside): the checkpoint has the same key, is accepted across package versions, and
+restores the wall curvatures of the old grid.
 
 A `SurfaceFile` keeps an immutable snapshot. Its `bytes` property returns a copy. HyperCloud caches meshes and shapes
 by digest and options and gives each caller its own copy of the shape.
@@ -110,6 +114,8 @@ is rebuilt from its configuration, as every run is: the `SurfaceFile` must be ma
 content, which may now be at another path, and the grid is the one the interrupted run had. A file with other
 content gives another hash and starts a run of its own rather than resuming one that doesn't belong to it. The
 checkpoint does not hold the mesh: a configuration whose file is gone can't be built (its identity needs the content).
+A checkpoint of a file with corner curvature data written by an earlier HyperCloud release holds vertex-averaged
+wall curvatures and is resumed all the same; see the upgrade note above.
 
 ## Boundary conditions by name
 

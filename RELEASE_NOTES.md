@@ -18,11 +18,14 @@ release may break.
   `SurfaceFile`, `surface_mesh` and `read_surface_mesh`.
 - With HyperCloudCore 0.12.2 or later, Gmsh per-corner CAD curvature stays on its own side of a tangent seam.
   The digest of a constructed mesh shape includes the corner curvatures when present. File-based keys still
-  identify the captured bytes, so recompute cached runs that used averaged corner curvature.
+  identify the captured bytes and keep their hash, so recompute cached runs that used averaged corner curvature, and
+  give an interrupted run of such a file a fresh checkpoint directory (or move its old checkpoint aside): the old
+  checkpoint has the same key and would restore the averaged wall curvatures.
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs
-  64-bit Julia). New dependency: the standard library `SHA`. Hashes of existing configurations are unchanged.
+  64-bit Julia). New dependency: the standard library `SHA`. Hashes of existing configurations are unchanged,
+  except for directly supplied shapes that carry corner curvatures (a file with corner data keeps its hash; see above).
 - Use `:Flux_shared_wall_tags` to improve near-lid speeds on fixed conservative diffuse boxes and
   `:Scheme_conservative_plain_weights` to conserve interior fluxes with streamed MUSCL and a linear divergence
   fit on static clouds. The options require a HyperCloudCore release carrying both features.
