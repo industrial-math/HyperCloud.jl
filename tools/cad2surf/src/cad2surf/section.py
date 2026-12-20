@@ -70,6 +70,7 @@ def parse_plane(text: str, to_model: float = 1.0):
 
 
 def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_deg: float = 18.0) -> tuple[Polyline, _Faces]:
+    from OCP.BRep import BRep_Tool
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepLProp import BRepLProp_CLProps
@@ -99,9 +100,11 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
     if not sec.IsDone():
         raise Cad2SurfError("the section failed (BRepAlgoAPI_Section)")
     edges = [TopoDS.Edge(e) for e in unique_subshapes(sec.Shape(), TopAbs_EDGE)]
+    edges = [e for e in edges if not BRep_Tool.Degenerated_s(e)]
     if not edges:
         raise Cad2SurfError("the plane does not cut the solid")
     diag = bbox_diagonal(model.shape)
+    weld_tol = 1e-9 * diag
     to2 = lambda x: np.array([(x - origin) @ xdir, (x - origin) @ ydir])   # noqa: E731
 
     def section_props(k, point):
@@ -148,8 +151,9 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
         c = BRepAdaptor_Curve(e)
         u0, u1 = c.FirstParameter(), c.LastParameter()
         L = GCPnts_AbscissaPoint.Length_s(c, u0, u1)
-        if L <= 1e-12 * diag:
-            continue
+        if L <= weld_tol:
+            raise Cad2SurfError(f"a section edge is shorter than the welding tolerance on CAD face "
+                                f"{k + 1} ({model.face_names[k]})")
         # OCC's angular test compares two half-chords. Use half the total turning budget and
         # retain its adaptive breakpoints when imposing the arc-length limit.
         td = GCPnts_TangentialDeflection(c, u0, u1, np.radians(angle_deg) / 2, deflection, 2)
@@ -226,7 +230,11 @@ def cut(model: Model, origin, normal, xdir, h: float, deflection: float, angle_d
             crv.append(curvatures)
             faces.append(k)
         pts.extend(P)
-    X, segs = _weld2(np.array(pts), np.array(segs), 1e-9 * diag)
+    X, segs = _weld2(np.array(pts), np.array(segs), weld_tol)
+    collapsed = np.flatnonzero(segs[:, 0] == segs[:, 1])
+    if len(collapsed):
+        k = faces[collapsed[0]]
+        raise Cad2SurfError(f"a section segment collapsed during welding on CAD face {k + 1} ({model.face_names[k]})")
     pl = Polyline(X, segs, np.array(faces), np.array(nrm), np.array(crv),
                   plane=dict(origin=origin.tolist(), normal=normal.tolist(), xdir=xdir.tolist(), ydir=ydir.tolist()))
     return pl, fd
@@ -250,16 +258,16 @@ def _weld2(X, segs, tol):
             out.append(x)
             cell.setdefault(key, []).append(found)
         index[i] = found
-    s = index[segs]
-    keep = s[:, 0] != s[:, 1]
-    if not keep.all():
-        raise Cad2SurfError("a section segment is shorter than the welding tolerance")
-    return np.array(out), s
+    return np.array(out), index[segs]
 
 
 def check_polyline(X, segs, source="section"):
     """Check for closed, noncrossing loops with orientation alternating at each nesting depth."""
     n = len(X)
+    if not np.isfinite(X).all():
+        raise Cad2SurfError(f"{source}: section coordinates must be finite")
+    if len(np.unique(X, axis=0)) != n:
+        raise Cad2SurfError(f"{source}: section has duplicate vertices")
     starts = np.bincount(segs[:, 0], minlength=n)
     ends = np.bincount(segs[:, 1], minlength=n)
     bad = int(np.sum((starts != 1) | (ends != 1)))
@@ -276,11 +284,15 @@ def check_polyline(X, segs, source="section"):
                     if i != j and (bounds[j][0] <= lo).all() and (hi <= bounds[j][1]).all())
         edges = np.c_[np.arange(len(poly)), np.roll(np.arange(len(poly)), -1)]
         signed_area = polyline_area(poly, edges)
+        if not np.isfinite(signed_area):
+            raise Cad2SurfError(f"{source}: loop {i + 1} has non-finite area")
         if (depth % 2 == 0 and signed_area <= 0) or (depth % 2 == 1 and signed_area >= 0):
             direction = "clockwise" if depth % 2 else "counter-clockwise"
             raise Cad2SurfError(f"{source}: loop {i + 1} at nesting depth {depth} must run {direction} "
                                 f"(signed area {signed_area:g})")
     area = polyline_area(X, segs)
+    if not np.isfinite(area):
+        raise Cad2SurfError(f"{source}: the polyline has non-finite area")
     if area <= 0:
         raise Cad2SurfError(f"{source}: the polyline points inward (area {area:g} <= 0)")
     return dict(n_vertices=int(n), n_segments=int(len(segs)), area=float(area), loops=len(loops), closed=True,

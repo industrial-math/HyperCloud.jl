@@ -155,6 +155,10 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
 
     mesh, fd = tessellate(model, h, defl, angle, split, cad_data)
     checks = check_closed_outward(mesh.X, mesh.tris, model.source)
+    X = mesh.X * scale
+    if scale != 1:
+        checks = check_closed_outward(X, mesh.tris, f"{model.source} in output units")
+    volume = checks.pop("signed_volume")
     if cad_data:
         fn = facet_normals(mesh.X, mesh.tris)
         corner_dot = np.einsum("ij,icj->ic", fn, mesh.normals)
@@ -173,15 +177,14 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
     mesh_areas = np.bincount(mesh.face, weights=areas, minlength=len(model.faces))
     counts = np.bincount(mesh.face, minlength=len(model.faces))
     cad_areas = cad_face_areas(model.faces)
-    vol_cad = cad_volume(model.shape)
-    vol = checks["signed_volume"]
+    vol_cad = cad_volume(model.shape) * scale ** 3
     # edge lengths per kind of face
     e = np.stack([mesh.tris[:, [0, 1]], mesh.tris[:, [1, 2]], mesh.tris[:, [2, 0]]], 1)
     L = np.linalg.norm(mesh.X[e[:, :, 0]] - mesh.X[e[:, :, 1]], axis=2).max(1)
     planar = np.array([fd.planar[k] for k in mesh.face])
     face_types = np.array(fd.types)[mesh.face]
     checks.update(
-        volume_rel_err=abs(vol - vol_cad) / vol_cad,
+        volume_rel_err=abs(volume - vol_cad) / vol_cad,
         area_rel_err_max=float(np.max(np.abs(mesh_areas - cad_areas) / cad_areas)),
         max_edge_over_h_curved=float(L[~planar].max() / h) if (~planar).any() else None,
         max_edge_over_h_planar=float(L[planar].max() / h) if planar.any() else None,
@@ -191,8 +194,6 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
         interp, facet = normal_errors(mesh, fd)
         checks["normal_err_deg_interpolated"] = _stats(interp)
         checks["normal_err_deg_facet"] = _stats(facet)
-    del checks["signed_volume"]
-    X = mesh.X * scale
     curv = None
     if cad_data:
         curv = mesh.curv.copy()
@@ -202,8 +203,8 @@ def _surface(model: Model, out, h, defl, angle, split, scale, cad_data, preview,
     if preview:
         from .preview import preview_3d
         preview_3d(preview, X, mesh.tris, tags, names)
-    return dict(mode="3d", bbox=[*(lo * scale).tolist(), *(hi * scale).tolist()], cad_volume=vol_cad * scale ** 3,
-                mesh_volume=vol * scale ** 3, cad_area=float(cad_areas.sum()) * scale ** 2,
+    return dict(mode="3d", bbox=[*(lo * scale).tolist(), *(hi * scale).tolist()], cad_volume=vol_cad,
+                mesh_volume=volume, cad_area=float(cad_areas.sum()) * scale ** 2,
                 mesh_area=float(areas.sum()) * scale ** 2,
                 patches={str(t): n for t, n in names.items()},
                 faces=_face_table(model, cad_areas, mesh_areas, counts, fd.types, tag_of_face, scale),
@@ -218,6 +219,10 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
     origin, normal, xdir = parse_plane(text, _source_to_model(model))
     pl, _ = cut(model, origin, normal, xdir, h, defl, angle)
     checks = check_polyline(pl.X, pl.segs, model.source)
+    X3 = np.zeros((len(pl.X), 3))
+    X3[:, :2] = pl.X * scale
+    if scale != 1:
+        checks = check_polyline(X3[:, :2], pl.segs, f"{model.source} in output units")
     tag_of_face, all_names = _patches(model.face_names)
     tags = np.array([tag_of_face[k] for k in pl.face])
     names = {t: all_names[t] for t in sorted(set(tags.tolist()))}
@@ -231,14 +236,11 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
         raise Cad2SurfError(f"{model.source}: endpoint normal undefined or opposes its directed segment "
                             f"(segment {i + 1}, endpoint {end + 1}, face {k + 1} ({model.face_names[k]}))")
     seglen = np.linalg.norm(delta, axis=1)
-    area_cad = cad_section_area(model, origin, normal, xdir)
+    area_cad = cad_section_area(model, origin, normal, xdir) * scale ** 2
     checks.update(area_rel_err=abs(checks["area"] - area_cad) / area_cad, max_edge_over_h=float(seglen.max() / h))
-    checks["area"] *= scale ** 2
     lengths = {}
     for t, L in zip(tags, seglen):
         lengths[names[t]] = lengths.get(names[t], 0.0) + float(L) * scale
-    X3 = np.zeros((len(pl.X), 3))
-    X3[:, :2] = pl.X * scale
     nrm = np.zeros((len(pl.segs), 2, 3))
     nrm[:, :, :2] = pl.normals
     write_msh(out, X3, pl.segs, tags, names, nrm if cad_data else None,
@@ -249,7 +251,7 @@ def _section(model: Model, out, text, h, defl, angle, scale, cad_data, preview, 
     lo, hi = X3.min(0), X3.max(0)
     return dict(mode="2d", section=text, plane={k: (np.asarray(v) * (scale if k == "origin" else 1)).tolist()
                                                 for k, v in pl.plane.items()},
-                bbox=[*lo[:2].tolist(), *hi[:2].tolist()], cad_section_area=area_cad * scale ** 2,
+                bbox=[*lo[:2].tolist(), *hi[:2].tolist()], cad_section_area=area_cad,
                 patches={str(t): n for t, n in names.items()}, patch_lengths=lengths,
                 cut_faces=sorted({model.face_names[int(k)] for k in pl.face}),
                 cad_data=("cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, "
@@ -271,13 +273,16 @@ def _stl(model: Model, out, scale, preview):
     remap[used] = np.arange(len(used))
     Xu, T = Xu[used], remap[T]
     checks = check_closed_outward(Xu, T, model.source)
+    X = Xu * scale
+    if scale != 1:
+        checks = check_closed_outward(X, T, f"{model.source} in output units")
     volume = checks.pop("signed_volume")
     tags = np.ones(len(T), dtype=np.int64)
     names = {1: "stl"}
-    write_msh(out, Xu * scale, T, tags, names)
+    write_msh(out, X, T, tags, names)
     if preview:
         from .preview import preview_3d
-        preview_3d(preview, Xu * scale, T, tags, names)
-    lo, hi = Xu.min(0) * scale, Xu.max(0) * scale
-    return dict(mode="3d", bbox=[*lo.tolist(), *hi.tolist()], mesh_volume=volume * scale ** 3,
+        preview_3d(preview, X, T, tags, names)
+    lo, hi = X.min(0), X.max(0)
+    return dict(mode="3d", bbox=[*lo.tolist(), *hi.tolist()], mesh_volume=volume,
                 patches={"1": "stl"}, cad_data="none (STL: facets only)", checks=checks)

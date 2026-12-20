@@ -219,11 +219,16 @@ def _read_brep(path):
 
 def _read_script(path):
     """A build123d part script: runs it and takes `part` (and optionally `face_names`, `units`)."""
+    from OCP.TopoDS import TopoDS_Shape
+
     ns = runpy.run_path(path, run_name="cad2surf_part")
     if "part" not in ns:
         raise Cad2SurfError(f"{path}: a part script must define `part` (a build123d Part/Solid or a TopoDS_Shape)")
     part = ns["part"]
     shape = getattr(part, "wrapped", part)
+    if not isinstance(shape, TopoDS_Shape) or shape.IsNull():
+        raise Cad2SurfError(f"{path}: `part` must hold a non-null CAD shape "
+                            f"(a build123d Part/Solid or a TopoDS_Shape), got {type(shape).__name__}")
     return shape, ns.get("face_names"), ns.get("units")
 
 
@@ -339,6 +344,15 @@ def load(path: str, units: str | None = None, names: str | dict | None = None) -
     return m
 
 
+def _unique_json_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def assign_names(m: Model, names):
     """Face names from a mapping: a JSON file or dict, either ``{"1": "inlet", ...}`` (CAD face numbers in cad2surf's
     order, see the sidecar) or ``{"inlet": [x, y, z], "walls": [[x, y, z], ...]}`` (each point selects the CAD face
@@ -347,20 +361,14 @@ def assign_names(m: Model, names):
         path = names
         try:
             with open(path, encoding="utf-8") as f:
-                names = json.load(f)
+                names = json.load(f, object_pairs_hook=_unique_json_object)
         except (OSError, ValueError) as e:
             raise Cad2SurfError(f"--names: cannot read mapping {path!s}: {e}") from None
     if not isinstance(names, dict) or not names:
         raise Cad2SurfError("--names must be a non-empty JSON object")
-    selected = {}
-
-    def select(k, name):
-        if k in selected and selected[k] != name:
-            raise Cad2SurfError(f"--names: conflicting selections for CAD face {k + 1}: {selected[k]!r} and {name!r}")
-        selected[k] = name
-
     by_index = all(isinstance(v, str) for v in names.values())
     if by_index:
+        selected = {}
         for k, v in names.items():
             try:
                 i = int(k)
@@ -369,38 +377,50 @@ def assign_names(m: Model, names):
                                     "1-based face numbers)") from None
             if not 1 <= i <= len(m.faces):
                 raise Cad2SurfError(f"--names: face {i} does not exist (the part has {len(m.faces)} faces)")
-            select(i - 1, v)
+            _select_name(selected, i - 1, v, "--names")
     else:
-        from OCP.Precision import Precision
-
-        to_model = _source_to_model(m)
-        diag = bbox_diagonal(m.shape)
-        tie_tol = max(Precision.Confusion_s(), 1e-9 * diag)
-        for name, pts in names.items():
-            error = f"--names: {name!r} needs a finite point [x, y, z] or a list of points"
-            try:
-                pts = np.asarray(pts, dtype=float)
-            except (OverflowError, TypeError, ValueError):
-                raise Cad2SurfError(error) from None
-            if pts.ndim == 1:
-                pts = pts[None, :]
-            if pts.ndim != 2 or pts.shape[1] != 3 or not len(pts) or not np.isfinite(pts).all():
-                raise Cad2SurfError(error)
-            for p in pts:
-                distances = _face_distances(m.faces, p * to_model)
-                d = distances.min()
-                if d > 1e-6 * diag:
-                    raise Cad2SurfError(f"--names: the point {list(p)} for {name!r} is {d / to_model:g} away from the "
-                                        "nearest face; give a point on the face")
-                candidates = np.flatnonzero(distances <= d + tie_tol)
-                if len(candidates) != 1:
-                    labels = ", ".join(f"{k + 1} ({m.face_names[k] or f'face{k + 1}'})" for k in candidates)
-                    raise Cad2SurfError(f"--names: ambiguous point {list(p)} for {name!r} matches CAD faces "
-                                        f"{labels}. Give a point in the interior of a single face")
-                select(candidates[0], name)
+        selected = _point_names(m, names, "--names")
     for k, name in selected.items():
         m.face_names[k] = name
     m.name_origin = "mapping"
+
+
+def _select_name(selected, k, name, context):
+    if k in selected and selected[k] != name:
+        raise Cad2SurfError(f"{context}: conflicting selections for CAD face {k + 1}: {selected[k]!r} and {name!r}")
+    selected[k] = name
+
+
+def _point_names(model, names, context):
+    from OCP.Precision import Precision
+
+    to_model = _source_to_model(model)
+    diag = bbox_diagonal(model.shape)
+    tie_tol = max(Precision.Confusion_s(), 1e-9 * diag)
+    selected = {}
+    for name, pts in names.items():
+        error = f"{context}: {name!r} needs a finite point [x, y, z] or a list of points"
+        try:
+            pts = np.asarray(pts, dtype=float)
+        except (OverflowError, TypeError, ValueError):
+            raise Cad2SurfError(error) from None
+        if pts.ndim == 1:
+            pts = pts[None, :]
+        if pts.ndim != 2 or pts.shape[1] != 3 or not len(pts) or not np.isfinite(pts).all():
+            raise Cad2SurfError(error)
+        for p in pts:
+            distances = _face_distances(model.faces, p * to_model)
+            d = distances.min()
+            if d > 1e-6 * diag:
+                raise Cad2SurfError(f"{context}: the point {list(p)} for {name!r} is {d / to_model:g} away from the "
+                                    "nearest face; give a point on the face")
+            candidates = np.flatnonzero(distances <= d + tie_tol)
+            if len(candidates) != 1:
+                labels = ", ".join(f"{k + 1} ({model.face_names[k] or f'face{k + 1}'})" for k in candidates)
+                raise Cad2SurfError(f"{context}: ambiguous point {list(p)} for {name!r} matches CAD faces "
+                                    f"{labels}. Give a point in the interior of a single face")
+            _select_name(selected, candidates[0], name, context)
+    return selected
 
 
 def _source_to_model(m: Model) -> float:
@@ -463,12 +483,9 @@ def write_step(part, path: str, face_names: dict | None = None, units: str = "mm
     shape = getattr(part, "wrapped", part)
     faces = _faces(shape)
     names = [""] * len(faces)
-    for name, pts in (face_names or {}).items():
-        pts = np.asarray(pts, dtype=float)
-        for p in (pts[None, :] if pts.ndim == 1 else pts):
-            k, d = nearest_face(faces, p)
-            if d > 1e-6 * bbox_diagonal(shape):
-                raise Cad2SurfError(f"write_step: the point {list(p)} for {name!r} is not on a face")
+    if face_names:
+        model = Model(path, "step", UNITS[units], units, shape=shape, faces=faces, face_names=names)
+        for k, name in _point_names(model, face_names, "write_step").items():
             names[k] = name
     with quiet():
         # the shape's coordinates are in `units`: the session unit and the file unit are both `units` (no rescaling)

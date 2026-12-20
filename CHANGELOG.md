@@ -90,6 +90,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   STL facets using their original coordinates. It refuses ambiguous or conflicting face mappings and inconsistent
   triangle winding before refinement, reports invalid meshing settings with their units, and stages the mesh,
   sidecar and PNG before replacing existing outputs.
+- `cad2surf` checks for overlaps beyond shared triangle vertices and edges, names the affected face when a section
+  edge cannot be resolved, and validates mesh geometry in output units. It rejects duplicate JSON mapping keys
+  and invalid script parts, and the STEP writer checks face selection points using the converter's rules.
 
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.

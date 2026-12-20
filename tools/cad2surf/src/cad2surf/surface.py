@@ -391,6 +391,8 @@ def check_closed_outward(X, tris, source="mesh"):
     m = len(tris)
     if not m:
         raise Cad2SurfError(f"{source}: the mesh has no triangles")
+    if not np.isfinite(X).all():
+        raise Cad2SurfError(f"{source}: mesh coordinates must be finite")
     e = np.stack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], axis=1).reshape(-1, 2)
     und = np.sort(e, axis=1)
     keys, inv, counts = np.unique(und, axis=0, return_inverse=True, return_counts=True)
@@ -508,18 +510,79 @@ def _check_shell_intersections(X, tris, shells, source):
                     overlaps = np.triu(overlaps, k=1)
                 rows, cols = np.nonzero(overlaps)
                 ta, tb = ai[rows], bi[cols]
-                if i == j:
-                    # Neighbours are allowed to meet at their shared vertices or edge.
-                    separate = ~(tris[ta, :, None] == tris[tb, None, :]).any(axis=(1, 2))
-                    ta, tb = ta[separate], tb[separate]
                 if len(ta):
-                    hits = _triangles_intersect(triangles[ta], triangles[tb])
+                    shared = tris[ta, :, None] == tris[tb, None, :]
+                    hits = _triangles_intersect_beyond_shared(triangles[ta], triangles[tb], shared)
                     if hits.any():
                         k = np.argmax(hits)
                         pair = f"triangles {ta[k] + 1} and {tb[k] + 1}"
                         where = f"shell {i + 1} self-intersects or touches" if i == j else (
                             f"shells {i + 1} and {j + 1} intersect or touch")
                         raise Cad2SurfError(f"{source}: {where} ({pair}). Try a finer deflection or repair the geometry")
+
+
+def _triangles_intersect_beyond_shared(a, b, shared):
+    a_shared, b_shared = shared.any(2), shared.any(1)
+    count = a_shared.sum(1)
+    # Three shared vertices mean coincident triangles.
+    hits = count == 3
+    separate = count == 0
+    if separate.any():
+        hits[separate] = _triangles_intersect(a[separate], b[separate])
+
+    tol = 32 * np.finfo(float).eps
+    at_edge = count == 2
+    if at_edge.any():
+        av, bv = a[at_edge], b[at_edge]
+        sa, sb = a_shared[at_edge], b_shared[at_edge]
+        start, end = av[sa].reshape(-1, 2, 3).transpose(1, 0, 2)
+        edge = end - start
+        na = _unit_vectors(np.cross(edge, av[~sa] - start))
+        nb = _unit_vectors(np.cross(edge, bv[~sb] - start))
+        # Distinct planes through the shared edge meet only on its line.
+        # Coplanar triangles overlap if their opposite corners are on the same side.
+        hits[at_edge] = (np.linalg.norm(np.cross(na, nb), axis=1) <= tol) & (np.sum(na * nb, axis=1) > 0)
+
+    at_vertex = count == 1
+    if at_vertex.any():
+        av, bv = a[at_vertex], b[at_vertex]
+        sa, sb = a_shared[at_vertex], b_shared[at_vertex]
+        origin = av[sa][:, None, :]
+        ea = _unit_vectors(av[~sa].reshape(-1, 2, 3) - origin)
+        eb = _unit_vectors(bv[~sb].reshape(-1, 2, 3) - origin)
+        hits[at_vertex] = _vertex_cones_overlap(ea, eb, tol)
+    return hits
+
+
+def _unit_vectors(v):
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def _vertex_cones_overlap(a, b, tol):
+    # With one shared vertex, both triangles contain a nonzero common segment
+    # exactly when their cones of rays from that vertex share a direction.
+    na, nb = (_unit_vectors(np.cross(e[:, 0], e[:, 1])) for e in (a, b))
+    line = np.cross(na, nb)
+    length = np.linalg.norm(line, axis=1)
+    coplanar = length <= tol
+    hits = np.zeros(len(a), dtype=bool)
+    if coplanar.any():
+        # Overlapping planar wedges contain a bounding ray of one or the other.
+        c = coplanar
+        hits[c] = (_in_cone(a[c], b[c], nb[c], tol) | _in_cone(b[c], a[c], na[c], tol)).any(1)
+    if (~coplanar).any():
+        # The two plane normals define the only two candidate directions.
+        c = ~coplanar
+        direction = line[c] / length[c, None]
+        rays = np.stack((direction, -direction), axis=1)
+        hits[c] = (_in_cone(rays, a[c], na[c], tol) & _in_cone(rays, b[c], nb[c], tol)).any(1)
+    return hits
+
+
+def _in_cone(rays, edges, normal, tol):
+    left = np.cross(edges[:, :1], rays)
+    right = np.cross(rays, edges[:, 1:])
+    return (np.einsum("ijk,ik->ij", left, normal) >= -tol) & (np.einsum("ijk,ik->ij", right, normal) >= -tol)
 
 
 def _triangles_intersect(a, b):
@@ -554,6 +617,8 @@ def _check_shell_orientation(X, tris, shells, source):
                     # Disjoint shells cannot straddle one another. One vertex suffices
                     # for the containment test, even when the candidate parent is concave.
                     depth += _inside_shell(points[i][0, 0], points[j], source)
+        if not math.isfinite(vol):
+            raise Cad2SurfError(f"{source}: shell {i + 1} has non-finite signed volume")
         if (depth % 2 == 0 and vol <= 0) or (depth % 2 == 1 and vol >= 0):
             issue = "points inward or has zero volume" if depth % 2 == 0 else "must point inward around a cavity"
             raise Cad2SurfError(f"{source}: shell {i + 1} at nesting depth {depth} {issue} (signed volume {vol:g})")

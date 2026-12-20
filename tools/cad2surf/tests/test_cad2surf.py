@@ -207,6 +207,34 @@ def test_step_output_units(tmp_path):
     assert meta["cad_volume"] == pytest.approx(8e6)
 
 
+@pytest.mark.parametrize("section", [None, "z=0.5"], ids=["surface", "section"])
+def test_output_scaling_rejects_collapsed_cad_nodes(tmp_path, monkeypatch, section):
+    src, out = tmp_path / "thin.py", tmp_path / "thin.msh"
+    offset = 1080000000000.0001
+    position = offset if section is None else 0
+    src.write_text("from build123d import Align, Box, Pos\n"
+                   "units = 'mm'\n"
+                   f"part = Pos({position}, 0, 0) * Box(2**-13, 1, 1, align=(Align.MIN,)*3)\n")
+    if section is not None:
+        from cad2surf import section as section_module
+
+        cut = section_module.cut
+
+        def translated_cut(*args):
+            # Inject the planar coordinates after the OCC cut, which fails at this offset.
+            polyline, faces = cut(*args)
+            polyline.X[:, 0] += offset
+            return polyline, faces
+
+        monkeypatch.setattr(section_module, "cut", translated_cut)
+    assert convert(str(src), out, h=1, section=section)["checks"]["closed"]
+    outputs = [out, out.with_suffix(".json")]
+    original = [path.read_bytes() for path in outputs]
+    with pytest.raises(Cad2SurfError, match="output units.*duplicate vertices"):
+        convert(str(src), out, h=1, section=section, out_units="m")
+    assert [path.read_bytes() for path in outputs] == original
+
+
 def test_step_writer_refuses_decimetres(tmp_path):
     from build123d import Box
 
@@ -214,6 +242,21 @@ def test_step_writer_refuses_decimetres(tmp_path):
     with pytest.raises(Cad2SurfError, match="unsupported STEP writer unit 'dm'"):
         write_step(Box(4, 2, 1), str(p), units="dm")
     assert not p.exists()
+
+
+@pytest.mark.parametrize(("names", "diagnostic"), [
+    ({"b": [1, 0, 0], "c": [1, .5, 0]}, "conflicting selections"),
+    ({"edge": [1, 1, 0]}, "ambiguous point"),
+    ({"invalid": [1, 0]}, "needs a finite point"),
+    ({"away": [2, 0, 0]}, "away from the nearest face"),
+])
+def test_step_writer_checks_name_points(tmp_path, names, diagnostic):
+    from build123d import Box
+
+    dst = tmp_path / "box.step"
+    with pytest.raises(Cad2SurfError, match=f"write_step.*{diagnostic}"):
+        write_step(Box(2, 2, 2), str(dst), names)
+    assert not dst.exists()
 
 
 def test_names_mapping(tmp_path):
@@ -258,6 +301,14 @@ def test_refused_inputs(tmp_path):
         convert(CHANNEL, str(tmp_path / "s.msh"), h=0.1, section="z=0.5")
     with pytest.raises(Cad2SurfError, match="does not cut"):
         convert(CHANNEL, str(tmp_path / "s.msh"), h=0.1, section="z=3")
+
+
+@pytest.mark.parametrize(("expression", "type_name"), [("None", "NoneType"), ("42", "int")])
+def test_script_rejects_invalid_part(tmp_path, expression, type_name):
+    src = tmp_path / "invalid_part.py"
+    src.write_text(f"part = {expression}\nunits = 'm'\n")
+    with pytest.raises(Cad2SurfError, match=rf"invalid_part\.py:.*`part`.*{type_name}"):
+        convert(str(src), tmp_path / "invalid.msh", h=1)
 
 
 def test_mesh_checks():
@@ -515,6 +566,20 @@ def test_default_split_reports_longest_edge_by_face_type(tmp_path):
     assert report["checks"]["max_edge_by_face_type"] == pytest.approx({
         "Cylinder": lengths[curved].max(), "Plane": lengths[~curved].max(),
     })
+
+
+@pytest.mark.parametrize(("split", "longest"), [("all", 0.5), ("curved", math.sqrt(8)), ("none", math.sqrt(8))])
+def test_split_modes_on_planar_faces(tmp_path, split, longest):
+    from build123d import Box
+
+    src, out = tmp_path / "cube.step", tmp_path / "cube.msh"
+    write_step(Box(2, 2, 2), str(src))
+    report = convert(str(src), out, h=0.5, split=split)
+    mesh = read_msh(out)
+    points = mesh["X"][mesh["elems"]]
+    lengths = np.linalg.norm(points - np.roll(points, 1, axis=1), axis=2)
+    assert lengths.max() == pytest.approx(longest)
+    assert report["checks"]["max_edge_by_face_type"]["Plane"] == pytest.approx(longest)
 
 
 def test_intersecting_cavity_shell_is_refused(tmp_path):
@@ -775,6 +840,65 @@ def test_thin_cup_rejects_crossing_triangles_in_one_shell(tmp_path):
     assert not out.exists()
 
 
+def write_ascii_stl(path, facets):
+    blocks = ["solid test"]
+    for tri in facets:
+        blocks.extend(["facet normal 0 0 0", "outer loop"])
+        blocks.extend(f"vertex {x:.17g} {y:.17g} {z:.17g}" for x, y, z in tri)
+        blocks.extend(["endloop", "endfacet"])
+    path.write_text("\n".join([*blocks, "endsolid test", ""]))
+
+
+def test_stl_rejects_crossing_triangles_with_shared_vertices(tmp_path):
+    src, out = tmp_path / "crossing.stl", tmp_path / "crossing.msh"
+    points = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [.2, .2, 2], [2, .2, 1]])
+    faces = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3], [1, 0, 4], [2, 1, 4], [0, 2, 4]])
+    # Edge AE pierces the interior of BCD, which shares B with BAE and C with ACE.
+    write_ascii_stl(src, points[faces])
+    with pytest.raises(Cad2SurfError, match="shell 1 self-intersects"):
+        convert(str(src), out, units="mm", h=1)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("shared_edge", [False, True], ids=["vertex", "edge"])
+def test_coplanar_triangle_overlap_at_shared_boundary(shared_edge):
+    from cad2surf.surface import _check_shell_intersections
+
+    points = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [1, .5, 0], [.5, 1, 0]])
+    faces = np.array([[0, 1, 2], [1 if shared_edge else 4, 0, 3]])
+    with pytest.raises(Cad2SurfError, match="shell 1 self-intersects"):
+        _check_shell_intersections(points, faces, [[0, 1]], "coplanar mesh")
+    # Moving the second triangle to the other side leaves only the shared feature.
+    points[3:, 1] *= -1
+    _check_shell_intersections(points, faces, [[0, 1]], "coplanar mesh")
+
+
+@pytest.mark.parametrize(("apex", "diagnostic"), [
+    ((0, 0), "duplicate vertices"),
+    ((.25, .25), "self-intersects"),
+], ids=["duplicate-nodes", "distinct-nodes-zero-volume"])
+def test_output_scaling_rejects_flattened_stl(tmp_path, apex, diagnostic):
+    src, out = tmp_path / "thin.stl", tmp_path / "thin.msh"
+    points = TET_POINTS * [2**-13, 1, 1] + [1080000000000.0001, 0, 0]
+    points[1, 1:] = apex
+    write_ascii_stl(src, points[TET_FACES])
+    with pytest.raises(Cad2SurfError, match=f"output units.*{diagnostic}"):
+        convert(str(src), out, units="mm", out_units="m", h=1)
+    assert not out.exists()
+
+
+def test_section_rejects_unresolved_bevel(tmp_path):
+    from build123d import Polygon, export_brep, extrude
+
+    a = 5e-6
+    part = extrude(Polygon((0, 0), (2, 0), (2, 2 - a), (2 - a, 2), (0, 2), align=None), amount=1e7)
+    src, out = tmp_path / "beveled.brep", tmp_path / "section.msh"
+    export_brep(part, str(src))
+    with pytest.raises(Cad2SurfError, match=r"(shorter|too short).*face 3 \(bevel\)"):
+        convert(str(src), out, h=0.5, units="mm", section="z=1", names={"3": "bevel"})
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("shift", [0, 1_000_000])
 @pytest.mark.parametrize("encoding", ["ascii", "binary"])
 def test_stl_exact_welding_is_translation_invariant(tmp_path, shift, encoding):
@@ -785,12 +909,7 @@ def test_stl_exact_welding_is_translation_invariant(tmp_path, shift, encoding):
 
     def write_facets():
         if encoding == "ascii":
-            blocks = ["solid tetra"]
-            for tri in facets:
-                blocks.extend(["facet normal 0 0 0", "outer loop"])
-                blocks.extend(f"vertex {x:.17g} {y:.17g} {z:.17g}" for x, y, z in tri)
-                blocks.extend(["endloop", "endfacet"])
-            src.write_text("\n".join([*blocks, "endsolid tetra", ""]))
+            write_ascii_stl(src, facets)
         else:
             # Binary headers may begin with 'solid'. Its record length identifies it.
             records = [struct.pack("<12fH", 0, 0, 0, *tri.ravel(), 0) for tri in facets]
@@ -811,6 +930,18 @@ def test_stl_exact_welding_is_translation_invariant(tmp_path, shift, encoding):
 def test_mapping_refuses_ambiguous_or_conflicting_points(tmp_path, names, diagnostic):
     with pytest.raises(Cad2SurfError, match=diagnostic):
         convert(CHANNEL, tmp_path / "channel.msh", h=0.2, names=names)
+
+
+@pytest.mark.parametrize("mapping", [
+    '{"1":"inlet","1":"outlet"}',
+    '{"inlet":[0,0.2,0.1],"inlet":[0,0.3,0.2]}',
+])
+def test_mapping_refuses_duplicate_json_keys(tmp_path, mapping):
+    path, out = tmp_path / "names.json", tmp_path / "channel.msh"
+    path.write_text(mapping)
+    with pytest.raises(Cad2SurfError, match=r"names\.json.*duplicate key"):
+        convert(CHANNEL, out, h=0.2, section="z=0", names=path)
+    assert not out.exists()
 
 
 def test_mapping_refuses_generated_name_collision(tmp_path):

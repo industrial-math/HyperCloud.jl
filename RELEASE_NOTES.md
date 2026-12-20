@@ -21,7 +21,9 @@ release may break.
   cylinder in a channel and a closed vessel. STEP and IGES units come from the file. The default `--split curved`
   can leave long edges on planar faces. Sections along a shared CAD edge require one patch name
   for all incident faces. Sections use curvature from the original CAD face. The converter rejects self-crossing
-  shells, unwelded STL cracks and ambiguous face labels, and stages all outputs before replacement.
+  shells, including crossings between adjacent triangles, and welds STL facets by their exact coordinates.
+  It rejects unresolved section edges, invalid geometry after unit conversion and ambiguous face labels,
+  and stages all outputs before replacement.
   See "Geometry from CAD Files".
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
