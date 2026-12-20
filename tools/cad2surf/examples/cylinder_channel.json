@@ -25,7 +25,7 @@
   0.5
  ],
  "cad_volume": 3.950912614787671,
- "mesh_volume": 3.951070553167742,
+ "mesh_volume": 3.9510705531677415,
  "cad_area": 18.68722339297281,
  "mesh_area": 18.68683361123345,
  "patches": {
@@ -122,11 +122,24 @@
   "closed": true,
   "oriented": true,
   "outward": true,
+  "n_shells": 1,
   "triangles_against_cad_normal": 0,
-  "volume_rel_err": 3.997516408729132e-05,
+  "corners_against_cad_normal": 0,
+  "corner_normal_fallback": {
+   "method": "area-weighted incident facets on the same CAD face (individual facet if needed)",
+   "n_corners": 0,
+   "n_vertices": 0,
+   "n_raw_opposing_corners": 0,
+   "raw_max_angle_deg_against_facet": null
+  },
+  "volume_rel_err": 3.9975164087170625e-05,
   "area_rel_err_max": 0.0010096936189163135,
   "max_edge_over_h_curved": 0.6588223969527262,
   "max_edge_over_h_planar": 41.23105625617661,
+  "max_edge_by_face_type": {
+   "Cylinder": 0.06588223969527261,
+   "Plane": 4.123105625617661
+  },
   "n_split": 605,
   "normal_err_deg_interpolated": {
    "p50": 0.0,
@@ -141,5 +154,5 @@
    "n": 1386
   }
  },
- "time_s": 0.653
+ "time_s": 0.636
 }

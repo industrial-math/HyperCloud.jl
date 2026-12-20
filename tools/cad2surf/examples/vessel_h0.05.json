@@ -100,16 +100,30 @@
   "closed": true,
   "oriented": true,
   "outward": true,
+  "n_shells": 1,
   "triangles_against_cad_normal": 0,
+  "corners_against_cad_normal": 0,
+  "corner_normal_fallback": {
+   "method": "area-weighted incident facets on the same CAD face (individual facet if needed)",
+   "n_corners": 203,
+   "n_vertices": 2,
+   "n_raw_opposing_corners": 102,
+   "raw_max_angle_deg_against_facet": 179.13147572347313
+  },
   "volume_rel_err": 0.0012171297720236709,
   "area_rel_err_max": 0.0016025723551424983,
   "max_edge_over_h_curved": 0.999169205835941,
   "max_edge_over_h_planar": null,
+  "max_edge_by_face_type": {
+   "Cylinder": 0.0497582013806726,
+   "Sphere": 0.049958460291797055,
+   "Torus": 0.04958685796613073
+  },
   "n_split": 3809,
   "normal_err_deg_interpolated": {
    "p50": 0.0,
-   "p95": 0.05609078008230543,
-   "max": 179.21745834677697,
+   "p95": 0.0494693965042905,
+   "max": 0.17192767851515148,
    "n": 4000
   },
   "normal_err_deg_facet": {
@@ -119,5 +133,5 @@
    "n": 4000
   }
  },
- "time_s": 2.202
+ "time_s": 2.188
 }

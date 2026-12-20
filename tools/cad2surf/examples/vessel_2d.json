@@ -54,11 +54,11 @@
   "5": "crown_left"
  },
  "patch_lengths": {
-  "crown_right": 0.8487662568827938,
-  "knuckle_right": 0.34368952292828586,
+  "crown_right": 0.8487683588674906,
+  "knuckle_right": 0.3438484226644753,
   "shell": 1.9999999999999116,
-  "knuckle_left": 0.3436895229285796,
-  "crown_left": 0.8487662568823778
+  "knuckle_left": 0.34384842266478177,
+  "crown_left": 0.8487683588670751
  },
  "cut_faces": [
   "crown_left",
@@ -69,15 +69,15 @@
  ],
  "cad_data": "cad_normal (in-plane) and cad_principal_curvatures (kappa, > 0 convex) per segment end, from the cut CAD face",
  "checks": {
-  "n_vertices": 224,
-  "n_segments": 224,
-  "area": 1.3579580133793248,
+  "n_vertices": 260,
+  "n_segments": 260,
+  "area": 1.3580616845993305,
   "loops": 1,
   "closed": true,
   "oriented": true,
   "outward": true,
-  "area_rel_err": 0.0001413931829414163,
+  "area_rel_err": 6.506051243123329e-05,
   "max_edge_over_h": 1.0
  },
- "time_s": 0.392
+ "time_s": 0.367
 }
