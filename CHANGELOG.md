@@ -4,6 +4,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Block BGK runs with `:PDE_devices` support pairwise conservative diffuse walls with full accommodation and prescribed static faces, using the corresponding HyperCloudCore support.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

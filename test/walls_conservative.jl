@@ -203,6 +203,16 @@
             sim
         end
         @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sims[2].u[end], sims[1].u[end])) < 1e-9
+        # The uneven split cuts inside a species. The halves and the band residual must be summed species by species.
+        split = run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(
+            :PDE_block_width => 8, :PDE_devices => 3,
+            :Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)))))
+        @test split !== nothing
+        if split !== nothing
+            @test split.x == sims[2].x && split.stats[:volumes] == sims[2].stats[:volumes]
+            @test maximum(norm(u - v, Inf) for (a, b) in zip(split.u, sims[2].u) for (u, v) in zip(a, b)) < 1e-11
+            @test abs(change(split, 1)) < 1e-11 && abs(change(split, 2)) < 1e-11
+        end
         # --- moving walls. A piston closing a tube at 0.2 until the shock has come back from the end wall (the mass by the
         #     trapezoid rule up to the faces): −5.0e-3 with the ghost states, +4.3e-4 with conservative walls
         function piston_run(conservative; Tw = 1.0, w = 0.2, extra...)

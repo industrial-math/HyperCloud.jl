@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,
