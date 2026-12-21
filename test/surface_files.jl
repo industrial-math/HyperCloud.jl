@@ -888,6 +888,54 @@ end
             @test run_sim(merge(p, Dict(:Grid_shape => registered, :Grid_surfaces => files))) !== nothing
         end
 
+        @testset "Geometry check mode, report and surface names" begin
+            function report_grid(p; backend = PolyesterBackend())
+                ctx = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)
+                gconf = HC.extract_namespace(p, :Grid)
+                ctx[:Domain] = HC._build_run_domain(gconf, ctx)
+                ctx[:WeightConf] = HC.extract_namespace(p, :Weight)
+                try
+                    HC.with_backend(backend) do
+                        HC.build_run_grid(gconf, ctx)
+                    end
+                    return get(ctx, :GeometryReport, nothing)
+                catch err
+                    # Strict setup leaves the report in the build context.
+                    @test err isa GeometryCheckError && err.report === ctx[:GeometryReport]
+                    return err
+                end
+            end
+
+            narrow = merge(mesh_params, Dict(:Grid_Ns => (2, 8), :Grid_bc => Dict("box" => OutflowBC())))
+            modes = [merge(narrow, Dict(:Grid_geometry_check => mode)) for mode in (:warn, :strict, :off)]
+            @test allunique(calculate_hash.([narrow, modes...]))
+            @test_logs (:warn, r"Geometry check.*box/left"s) report_grid(modes[1])
+            err = report_grid(modes[2]; backend = KABackend(HCC.KA.CPU()))
+            @test err isa GeometryCheckError
+            @test occursin("box/left", sprint(showerror, err))
+            @test err.report.labels[2] == "box/right"
+            @test report_grid(modes[3]) === nothing
+
+            # Width 1 is between R=0.625 and 2R. Only the options key
+            # changes in this comparison through the production builder.
+            wide = merge(mesh_params, Dict(:Grid_Ns => (4, 4), :Grid_geometry_check => :warn))
+            limited = merge(wide, Dict(:Grid_geometry_options => GeometryOptions(width_ratio = 1)))
+            @test calculate_hash(wide) != calculate_hash(limited)
+            with_defaults = merge(wide, Dict(:Grid_geometry_options => GeometryOptions()))
+            @test calculate_hash(with_defaults) != calculate_hash(limited)
+            wide_report = @test_logs report_grid(wide)
+            limited_report = @test_logs report_grid(limited)
+            @test any(f -> f.code === :fluid_gap && f.worst == 1, wide_report.findings)
+            @test all(f -> f.code !== :fluid_gap, limited_report.findings)
+
+            shared = merge(mesh_params, Dict(
+                :Grid_shape => """union(surface_mesh("box"), Cuboid((T(2), T(0)), (T(2.1), T(1))))""",
+                :Grid_Ns => (21, 10)))
+            report = @test_logs (:warn, r"Geometry check.*ambiguous tag: box/right, unnamed boundary"s) report_grid(shared)
+            @test report.labels[1] == "ambiguous tag: box/left, unnamed boundary"
+            @test report.labels[2] == "ambiguous tag: box/right, unnamed boundary"
+        end
+
         @testset "A mesh square against the Cuboid: grid and run" begin
             function grid(p)
                 ctx = Dict{Symbol, Any}(:T => Float64, :D => 2, :M => 1)

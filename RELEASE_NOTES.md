@@ -7,6 +7,11 @@ release may break.
 
 ## Unreleased
 
+- HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,
+  adding a host check to existing CAD grid builds. Set it to `:off` to skip that setup cost,
+  or `:strict` to stop on warnings, including unresolved probes. `:Grid_geometry_options`
+  sets diagnostic thresholds.
+
 - **Geometry from CAD files** (HyperCloudCore 0.12): Gmsh MSH 2.2/4.1 ASCII and STL surface meshes become shapes with
   `surface_mesh("name"; scale, tag_offset)` in `:Grid_shape`, the files named in the new key
   `:Grid_surfaces => Dict("name" => SurfaceFile(path))`. A run is identified by the file's content, not its path.

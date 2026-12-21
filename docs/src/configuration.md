@@ -57,8 +57,17 @@ keep their hashes: `:conservative` is ignored, any other value raises an `Argume
 | `:Ns` | — | Particles per direction (tuple). The nominal spacing is `(maxs - mins) ./ Ns`. |
 | `:randomness_factor` | — | Jitter per direction as a fraction of the spacing (tuple). |
 | `:seed` | `42` | RNG seed for the jitter. |
+| `:geometry_check` | `:warn` for mesh trees, `:off` otherwise | Inspect the snapped host cloud before device transfer. `:warn` logs a summary, `:strict` stops setup with the geometry report on warnings, and `:off` skips the preflight. Unresolved probes warn and stop strict setup. |
+| `:geometry_options` | `GeometryOptions()` | Override the geometry screen thresholds and diagnostic mirror fit degree. Use [`GeometryOptions`](@extref HyperCloudCore HyperCloudCore.GeometryOptions). |
 | `:mover` | `:none` | Grid motion: `:none`, `:lagrangian`, `:scaled_lagrangian` (factor `:mover_alpha`) or `:sinusoidal` (amplitude `:mover_amplitude`); see [Moving Grids](@extref HyperCloudCore Moving-Grids-(ALE)). Lagrangian movers need `fluid_velocity` for the equation; all built-in equations define it. With the MUSCL scheme they run in HyperCloudCore's conservative `LagrangianFrame` (the frozen-velocity form gained mass at shocks at a rate independent of the resolution). |
 | `:volumes` | `:shepard` | Particle volume estimator: `:shepard` (`:volumes_sweeps`) or `:mls` (`:volumes_degree`, `:volumes_samples_per_dx`); see [Particle Volumes](@extref HyperCloudCore Particle-Volumes-and-Adaptivity). Used for the initial volumes and, on a moving grid, for the re-estimation after every step and every adaptation call. On a moving grid Shepard volumes give a resolution-independent bias in the discrete mass; `:mls` converges but costs about 3 (1-D) to 20 (2-D) time steps per re-estimation. |
+
+The geometry report uses registered surface and patch names with numeric or named
+boundary conditions. It marks shared tags with ambiguous ownership. Builders save
+the report in `context[:GeometryReport]`. The preflight uses HyperCloudCore
+0.12.3 or later and runs by default for mesh grids. Set
+`:Grid_geometry_check => :off` to skip the added setup time.
+Existing run hashes are unchanged when both geometry keys are absent.
 
 !!! note "`:Grid_bc` and `:Grid_bc_map`"
     Boundary conditions are read from `:Grid_bc`; `:Grid_bc_map` is accepted as an alias when `:Grid_bc`

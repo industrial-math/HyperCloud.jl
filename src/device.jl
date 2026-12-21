@@ -40,6 +40,10 @@ end
 (neighbour search, volumes) and then moved, so the construction runs on a CPU backend.
 """
 function build_run_grid(grid_conf::Dict, context::Dict)
+    if (haskey(grid_conf, :geometry_check) || haskey(grid_conf, :geometry_options)) &&
+            !isdefined(HyperCloudCore, :GeometryCheckError)
+        throw(ArgumentError(":Grid_geometry_check and :Grid_geometry_options require HyperCloudCore's grid geometry checks"))
+    end
     host_backend = storage_type(context) === Array ? get_backend() : PolyesterBackend()
     return with_backend(() -> build_particle_grid(grid_conf, context), host_backend)
 end
