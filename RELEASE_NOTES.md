@@ -21,8 +21,9 @@ release may break.
   identify the captured bytes and keep their hash, so recompute cached runs that used averaged corner curvature, and
   give an interrupted run of such a file a fresh checkpoint directory (or move its old checkpoint aside): the old
   checkpoint has the same key and would restore the averaged wall curvatures.
-- Shared vertices with conflicting 3-D Gmsh CAD normals now use geometric fan normals. Conflicting per-element
-  curvature stays on its own triangle with Core 0.12.2 or later. Results can change for affected 3-D CAD meshes.
+- Shared vertices with conflicting 3-D Gmsh CAD normals now use geometric fan normals. With Core 0.12.2 or later,
+  per-element curvature stays on its own triangle at conflicts in normals or curvature, including uniform curvature.
+  Results can change for affected 3-D CAD meshes.
   File-based keys keep their hashes, so recompute affected cached results and use a fresh checkpoint directory
   or move the old checkpoint aside. Affected prebuilt shapes get a new digest.
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be

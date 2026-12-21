@@ -78,8 +78,9 @@ keep their hashes: `:conservative` is ignored, any other value raises an `Argume
     `TriangleSurface`) is identified by its precision, its vertex and element counts and a SHA-256 digest of its
     content: the vertices, segments or triangles, tags, CAD normals and curvatures (when given), crease angle and
     `smooth_normals`, as the constructor stores them (so a matrix and a vector of points give the same identity),
-    encoded as little-endian bytes in a fixed order with lengths (CAD normals are stored as unit vectors, so a
-    normal given with another length is the same input). The digest is the same in every session; any change of
+    encoded as little-endian bytes in a fixed order with lengths. Supplied CAD normals are stored as unit
+    vectors, so a normal given with another length is the same input. A 3-D CAD seam can mark missing normals
+    with NaN placeholders. The digest is the same in every session; any change of
     these inputs (also the order of the elements, or `-0.0` for `0.0`) changes it, while the fields the
     constructor derives (facet and corner normals, adjacency, search tree, moments) are not part of it. The
     identity determines the geometry for a crease angle given as a `Float64` (the supported way; vertices and CAD

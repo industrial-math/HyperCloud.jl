@@ -78,9 +78,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 ### Fixed
 
 - Fix tilted wall normals in 3-D Gmsh meshes. When CAD corner normals disagree at a vertex, the shape uses
-  geometric fan normals there and retains agreeing CAD normals elsewhere. Conflicting 3-D per-element
-  curvatures stay on their own elements with Core 0.12.2 or later. This can change 3-D results and the digest
-  of affected constructed shapes. File-based configurations keep their hashes. Recompute affected cached
+  geometric fan normals there and retains agreeing CAD normals elsewhere. With Core 0.12.2 or later, 3-D
+  per-element curvature stays on its own triangle at conflicts in normals or curvature, including uniform
+  curvature. This can change 3-D results and the digest of affected constructed shapes. File-based
+  configurations keep their hashes. Recompute affected cached
   runs and start them with a fresh checkpoint directory or move their old checkpoints aside.
   At spacing 0.04 in the cylinder channel, the 3-D to 2-D drag ratio at step 300 improved from 0.896 to 1.034.
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.

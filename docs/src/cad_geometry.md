@@ -51,13 +51,19 @@ Curvatures without principal directions (2 components in 3-D) are refused.
 
 With HyperCloudCore 0.12.2 or later, the shape interpolates CAD corner curvatures on each triangle or segment
 independently. A flat face meeting a fillet tangentially stays flat up to the seam, while the fillet keeps its own
-curvature. If a 3-D per-element block has conflicting values at shared vertices, the reader copies each
-element's curvature to its own corners. Older Core versions use geometric curvature for those conflicting 3-D
-blocks. The reader keeps the original corner normals. In 3-D, a vertex CAD normal is usable only if the
-unit corner normals agree with the first sample to a relative tolerance of `1e-10`. When they disagree, Core
+curvature. When either CAD normals or curvatures disagree at a shared vertex, the reader copies each 3-D
+element's curvature to its own corners, including when the curvature is uniform. Older Core versions use
+geometric curvature for conflicting 3-D curvature blocks. The reader keeps the original corner normals.
+In 3-D, a vertex CAD normal is usable only if the unit corner normals agree with the first sample to a relative
+tolerance of `1e-10`. When they disagree, Core
 uses each fan's angle-weighted geometric normal at that vertex. The reader keeps the first normal when samples
 differ only within the tolerance. In 2-D, shape construction still supplies the
 normalised vertex means and Core applies its normal agreement rules.
+
+For a 3-D mesh with both agreeing and conflicting CAD normals, rebuild the shape by calling
+`surface_mesh` with the same `SurfaceFile` and options. The reader marks missing normals with zero vectors
+and the shape stores NaN markers. Passing either vector of normals directly to Core's public `TriangleSurface`
+constructor raises `MeshDefectError`.
 
 **Units** are not guessed: `scale` multiplies the coordinates (and divides the curvatures), e.g. `scale = 1e-3` for
 a file in millimetres in a run in metres.

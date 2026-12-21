@@ -550,10 +550,12 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
         (all(c -> all(isfinite, c), vertex_values) &&
          (samples === nothing || all(c -> all(isfinite, c), samples))) ||
             _surface_error(source, "line $(blk.line): non-finite derived CAD curvature")
-        # A legacy per-element record belongs to that element even where its neighbors disagree.
-        # In that case carry its value to all of its corners, as for ElementNodeData.
+        # Core can discard vertex curvature at a crease or where a CAD normal
+        # is rejected. Keep each element's samples at its corners when either
+        # field disagrees at a shared vertex, even if the curvature is uniform.
         uniform = all(agrees)
-        corner_curvatures = blk.nodal || !uniform ? samples : nothing
+        conflicting_normals = D == 3 && normals !== nothing && any(iszero, normals)
+        corner_curvatures = blk.nodal || !uniform || conflicting_normals ? samples : nothing
         curvatures = uniform ? vertex_values :
                      Union{Nothing, S}[agrees[i] ? vertex_values[i] : nothing for i in eachindex(vertex_values)]
     end
