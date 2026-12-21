@@ -299,7 +299,7 @@ function _build_run_domain(f, grid_conf::Dict, context::Dict)
                     resolved = _resolve_bc_names(raw, owners, patches, opaque)
                     merge!(geom.bc_map, parse_bc(Dict{Symbol, Any}(:bc => resolved)))
                 end
-                capture_labels && (context[:BoundaryLabels] = _boundary_owner_labels(owners, patches))
+                capture_labels && (context[:BoundaryLabels] = _boundary_owner_labels(owners, patches, opaque))
             end
             f(geom)
         end
@@ -337,7 +337,7 @@ function _boundary_owners(shape, used)
     return owners, patches, opaque
 end
 
-function _boundary_owner_labels(owners, patches)
+function _boundary_owner_labels(owners, patches, opaque)
     labels = Dict{Int, String}()
     for (tag, sources) in owners
         names = String[]
@@ -347,7 +347,11 @@ function _boundary_owner_labels(owners, patches)
             patch = patches[surface][index]
             push!(names, "$surface/$(isempty(patch) ? index : patch)")
         end
-        isempty(names) || (labels[tag] = join(sort!(unique!(names)), ", "))
+        isempty(names) && continue
+        nothing in sources && push!(names, "unnamed boundary")
+        opaque && push!(names, "unverified ownership")
+        label = join(sort!(unique!(names)), ", ")
+        labels[tag] = length(sources) > 1 || opaque ? "ambiguous tag: $label" : label
     end
     return labels
 end
