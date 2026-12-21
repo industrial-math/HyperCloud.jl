@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- Set `:Boundary_open_flow` for lagged velocity inlets and pressure outlets on 2-D BGK block runs, including
+  split device runs. The update history includes fluxes, pressure probes and optional tagged wall force.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,

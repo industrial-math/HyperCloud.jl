@@ -4,6 +4,10 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+- Added `:Boundary_open_flow` for static 2-D single-gas BGK block runs. Velocity-inlet and pressure-outlet
+  ghosts update at fixed intervals from interior moments. Device runs reduce and write the blocks on device,
+  split runs exchange only the stencil donors’ moments, and checkpoints preserve the update schedule and history.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

@@ -132,8 +132,12 @@ _exact_sizes!(pg, adaptivity, objs...) =
 
 function _solve(run::_BlockRun, (method, bs), pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
-    return solve_equation(method, bk, pg, bs, tmax, dt; reduce = @inline((Y, N, nb, i) -> block_moments(bk, Y, N, nb, i)),
-                          adaptivity = adaptivity, snapshot_fields = _snapshot_fields(params), params = params, kwargs...)
+    flow = _build_open_flow(params, pg, (method, bs), adaptivity)
+    # Use the stepper's velocity tables on an open-flow device run, including for its snapshots.
+    snapshot_eq = flow === nothing ? bk : method.kernel_pde
+    return solve_equation(method, bk, pg, bs, tmax, dt;
+                          reduce = @inline((Y, N, nb, i) -> block_moments(snapshot_eq, Y, N, nb, i)),
+                          adaptivity = adaptivity, snapshot_fields = _snapshot_fields(params), params = params, open_flow = flow, kwargs...)
 end
 
 function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict, pg_host, IC, adaptivity)
@@ -171,8 +175,9 @@ end
 
 function _solve(run::_DeviceRun, devs, pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
+    flow = _build_open_flow(params, pg, devs, adaptivity)
     return solve_equation(devs, bk, tmax, dt; reduce_partial = (U, b) -> block_moments(bk, U, b),
-                          snapshot_fields = _snapshot_fields(params), params = params, kwargs...)
+                          snapshot_fields = _snapshot_fields(params), params = params, open_flow = flow, kwargs...)
 end
 
 _block_form(eq::BGKEquation, W::Int) = BGKBlocks(eq, Val(W))
