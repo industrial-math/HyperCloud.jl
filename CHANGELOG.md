@@ -4,6 +4,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-21
+
 ### Added
 
 - CAD grid builds report missing active ghosts, crossing neighbours and suspect mirror fits by surface patch. Use
