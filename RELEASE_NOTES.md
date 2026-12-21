@@ -7,7 +7,7 @@ release may break.
 
 ## Unreleased
 
-## [0.10.1] - 2026-12-21
+## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,
   adding a host check to existing CAD grid builds. Set it to `:off` to skip that setup cost,
