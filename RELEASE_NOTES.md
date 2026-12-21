@@ -21,11 +21,16 @@ release may break.
   identify the captured bytes and keep their hash, so recompute cached runs that used averaged corner curvature, and
   give an interrupted run of such a file a fresh checkpoint directory (or move its old checkpoint aside): the old
   checkpoint has the same key and would restore the averaged wall curvatures.
+- Shared vertices with conflicting 3-D Gmsh CAD normals now use geometric fan normals. With Core 0.12.2 or later,
+  per-element curvature stays on its own triangle at conflicts in normals or curvature, including uniform curvature.
+  Results can change for affected 3-D CAD meshes.
+  File-based keys keep their hashes, so recompute affected cached results and use a fresh checkpoint directory
+  or move the old checkpoint aside. Affected prebuilt shapes get a new digest.
 - Configurations with HyperCloudCore 0.12's `Cylinder`, `Extruded`, `PolylineShape` or `TriangleSurface` can be
   hashed and cached (`@sim`, PDEStudio); a mesh is identified by a SHA-256 digest of its content (exact for
   `Float32`/`Float64` input and a `Float64` crease angle; other precisions are not supported, and hashing needs
   64-bit Julia). New dependency: the standard library `SHA`. Hashes of existing configurations are unchanged,
-  except for directly supplied shapes that carry corner curvatures (a file with corner data keeps its hash; see above).
+  except for directly supplied shapes whose CAD data changed (file-based keys keep their hashes).
 - Use `:Flux_shared_wall_tags` to improve near-lid speeds on fixed conservative diffuse boxes and
   `:Scheme_conservative_plain_weights` to conserve interior fluxes with streamed MUSCL and a linear divergence
   fit on static clouds. The options require a HyperCloudCore release carrying both features.

@@ -51,9 +51,19 @@ Curvatures without principal directions (2 components in 3-D) are refused.
 
 With HyperCloudCore 0.12.2 or later, the shape interpolates CAD corner curvatures on each triangle or segment
 independently. A flat face meeting a fillet tangentially stays flat up to the seam, while the fillet keeps its own
-curvature. Per-element curvature blocks and older Core versions use vertex averages. The reader also preserves the
-corner normals. Core 0.12.2 accepts vertex normals, so shape construction supplies their normalised vertex averages
-and Core applies its normal agreement rules.
+curvature. When either CAD normals or curvatures disagree at a shared vertex, the reader copies each 3-D
+element's curvature to its own corners, including when the curvature is uniform. Older Core versions use
+geometric curvature for conflicting 3-D curvature blocks. The reader keeps the original corner normals.
+In 3-D, a vertex CAD normal is usable only if the unit corner normals agree with the first sample to a relative
+tolerance of `1e-10`. When they disagree, Core
+uses each fan's angle-weighted geometric normal at that vertex. The reader keeps the first normal when samples
+differ only within the tolerance. In 2-D, shape construction still supplies the
+normalised vertex means and Core applies its normal agreement rules.
+
+For a 3-D mesh with both agreeing and conflicting CAD normals, rebuild the shape by calling
+`surface_mesh` with the same `SurfaceFile` and options. The reader marks missing normals with zero vectors
+and the shape stores NaN markers. Passing either vector of normals directly to Core's public `TriangleSurface`
+constructor raises `MeshDefectError`.
 
 **Units** are not guessed: `scale` multiplies the coordinates (and divides the curvatures), e.g. `scale = 1e-3` for
 a file in millimetres in a run in metres.
@@ -97,12 +107,12 @@ each entry as `SurfaceFile(sha256="…", size=…)`.
 
 A `SurfaceFile` digest already covers the CAD blocks in the captured bytes, including when `cad_data = false`.
 When the parameters contain a constructed mesh shape, its digest includes the stored corner curvatures if present.
-The digest uses the stored vertex normal data, and meshes without corner curvatures keep their previous encoding.
-A `SurfaceFile` key, in contrast, still names the same bytes, so a file with corner curvature data keeps its hash
-while its grid now uses the per-corner values. Recompute any cached runs that used vertex-averaged corner curvature
-through `SurfaceFile` to see the new results. An interrupted run of such a file needs a fresh checkpoint directory
-(or its old checkpoint moved aside): the checkpoint has the same key, is accepted across package versions, and
-restores the wall curvatures of the old grid.
+The digest uses the stored vertex normals, including the zero entries marking geometric fallback in a mixed
+3-D mesh. The encoding is unchanged, so a constructed shape keeps its digest when its stored data is unchanged.
+A `SurfaceFile` key still names the same bytes. Recompute cached file-based runs affected by the new 3-D normal
+or curvature handling, or by the switch from vertex-averaged to per-corner curvature in Core 0.12.2.
+Use a fresh checkpoint directory for those runs or move the old checkpoint aside. The old checkpoint still
+matches the file-based hash and restores the old grid's wall data.
 
 A `SurfaceFile` keeps an immutable snapshot. Its `bytes` property returns a copy. HyperCloud caches meshes and shapes
 by digest and options and gives each caller its own copy of the shape.

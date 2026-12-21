@@ -12,8 +12,8 @@
 A surface mesh as read from a file (see [`read_surface_mesh`](@ref)), in the units of the file. Fields: `vertices`
 (`SVector{D, Float64}`), `elements` (`NTuple{D, Int32}`: triangles in 3-D, segments in 2-D), `patches` (the patch index
 `1:length(patch_names)` of each element), `patch_names` (`""` for an unnamed patch), `normals` and `curvatures` (per
-vertex from the CAD blocks of an MSH file, or `nothing`), `corner_normals` and `corner_curvatures` (flat vectors
-from the per-corner blocks, or `nothing`; corner `c` of element `e` is at `D * (e - 1) + c`), `format` and
+vertex from the CAD blocks of an MSH file, or `nothing` for absent blocks), `corner_normals` and
+`corner_curvatures` (flat vectors or `nothing`; corner `c` of element `e` is at `D * (e - 1) + c`), `format` and
 `source` (for messages).
 """
 struct SurfaceMesh{D}
@@ -22,7 +22,8 @@ struct SurfaceMesh{D}
     patches::Vector{Int32}
     patch_names::Vector{String}
     normals::Union{Nothing, Vector{SVector{D, Float64}}}
-    curvatures::Union{Nothing, Vector{Float64}, Vector{SMatrix{3, 3, Float64, 9}}}
+    curvatures::Union{Nothing, Vector{Float64}, Vector{SMatrix{3, 3, Float64, 9}},
+                      Vector{Union{Nothing, SMatrix{3, 3, Float64, 9}}}}
     corner_normals::Union{Nothing, Vector{SVector{D, Float64}}}
     corner_curvatures::Union{Nothing, Vector{Float64}, Vector{SMatrix{3, 3, Float64, 9}}}
     format::String
@@ -461,8 +462,20 @@ function _msh_surface(elements, nodes, names, entity_physicals, data, fmt, sourc
     return SurfaceMesh{D}(vertices, elems, Int32[index[k] for k in keys_], patch_names, cad..., fmt, String(source))
 end
 
-# Keep the samples in retained element and local corner order. Also keep the vertex means for readers and Core
-# versions that use them. The file's outward signed-distance convention matches Core's (convex is positive).
+# Compare each sample directly with the first to avoid accepting a chain of small differences
+# across several faces. Preserve the historical rounding of vertex data when samples are identical.
+function _record_cad_sample!(first_sample, agrees, identical, counts, vertex, sample)
+    if counts[vertex] == 0
+        first_sample[vertex] = sample
+    elseif agrees[vertex] && sample != first_sample[vertex]
+        identical[vertex] = false
+        agrees[vertex] = isapprox(sample, first_sample[vertex]; rtol = 1e-10, atol = 0)
+    end
+    counts[vertex] += 1
+    return identical[vertex]
+end
+
+# Keep the raw samples in retained element and local corner order.
 function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
     normals = corner_normals = nothing
     if haskey(data, "cad_normal")
@@ -470,6 +483,7 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
         (blk.nodal && blk.components == 3) ||
             _surface_error(source, "line $(blk.line): \"cad_normal\" must be an \$ElementNodeData block with 3 components per node")
         acc = zeros(SVector{D, Float64}, nv)
+        first_sample, agrees, identical, counts = similar(acc), trues(nv), trues(nv), zeros(Int, nv)
         corner_normals = Vector{SVector{D, Float64}}(undef, D * length(kept))
         for (k, e) in enumerate(kept)
             v = get(blk.values, e.id, nothing)
@@ -481,11 +495,20 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
                 (isfinite(l) && l > 0) || _surface_error(source, "line $(blk.line): \"cad_normal\": element $(e.id) has a zero or non-finite normal")
                 unit = n / l
                 corner_normals[D * (k - 1) + c] = unit
-                acc[elems[k][c]] += unit
+                vertex = elems[k][c]
+                if D == 2 || _record_cad_sample!(first_sample, agrees, identical, counts, vertex, unit)
+                    acc[vertex] += unit
+                end
             end
         end
-        normals = [norm(a) > 0 ? a / norm(a) : a for a in acc]
-        any(a -> !(norm(a) > 0), normals) && _surface_error(source, "line $(blk.line): \"cad_normal\": the corner normals at a vertex cancel out")
+        normals = map(eachindex(acc)) do i
+            a = acc[i]
+            agrees[i] || return zero(a)
+            identical[i] || return first_sample[i]
+            return norm(a) > 0 ? a / norm(a) : a
+        end
+        D == 2 && any(iszero, normals) &&
+            _surface_error(source, "line $(blk.line): \"cad_normal\": the corner normals at a vertex cancel out")
     end
     curvatures = corner_curvatures = nothing
     if haskey(data, "cad_principal_curvatures")
@@ -495,12 +518,13 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
             "per value; a $(D)-D mesh needs $want (" * (D == 2 ? "the curvature κ" : "κ₁ κ₂ and the principal directions d₁ d₂") *
             "). Read the mesh with `cad_data = false` to ignore the CAD blocks")
         S = D == 2 ? Float64 : SMatrix{3, 3, Float64, 9}
-        corner_curvatures = blk.nodal ? Vector{S}(undef, D * length(kept)) : nothing
+        samples = blk.nodal || D == 3 ? Vector{S}(undef, D * length(kept)) : nothing
         symmetric(h) = D == 2 ? h : h / 2 + h' / 2
         sample(v, i) = D == 2 ? v[i + 1] : (d1 = SVector(v[i + 3], v[i + 4], v[i + 5]);
                                              d2 = SVector(v[i + 6], v[i + 7], v[i + 8]);
                                              v[i + 1] * d1 * d1' + v[i + 2] * d2 * d2')
-        acc, cnt = zeros(S, nv), zeros(Int, nv)
+        acc = zeros(S, nv)
+        first_sample, agrees, identical, counts = similar(acc), trues(nv), trues(nv), zeros(Int, nv)
         for (k, e) in enumerate(kept)
             v = get(blk.values, e.id, nothing)
             v === nothing && _surface_error(source, "line $(blk.line): \"cad_principal_curvatures\" has no values for element $(e.id)")
@@ -509,16 +533,31 @@ function _msh_cad_data(data, kept, elems, nv, ::Val{D}, source) where {D}
             end
             for c in 1:D
                 h = sample(v, blk.nodal ? want * (c - 1) : 0)
-                corner_curvatures === nothing || (corner_curvatures[D * (k - 1) + c] = symmetric(h))
-                vtx = elems[k][c]
-                acc[vtx] += h
-                cnt[vtx] += 1
+                samples === nothing || (samples[D * (k - 1) + c] = symmetric(h))
+                vertex = elems[k][c]
+                if D == 2
+                    acc[vertex] += h
+                    counts[vertex] += 1
+                elseif _record_cad_sample!(first_sample, agrees, identical, counts, vertex, samples[D * (k - 1) + c])
+                    acc[vertex] += h
+                end
             end
         end
-        curvatures = symmetric.(acc ./ cnt)
-        (all(c -> all(isfinite, c), curvatures) &&
-         (corner_curvatures === nothing || all(c -> all(isfinite, c), corner_curvatures))) ||
+        vertex_values = map(eachindex(acc)) do i
+            agrees[i] || return zero(S)
+            return identical[i] ? symmetric(acc[i] / counts[i]) : first_sample[i]
+        end
+        (all(c -> all(isfinite, c), vertex_values) &&
+         (samples === nothing || all(c -> all(isfinite, c), samples))) ||
             _surface_error(source, "line $(blk.line): non-finite derived CAD curvature")
+        # Core can discard vertex curvature at a crease or where a CAD normal
+        # is rejected. Keep each element's samples at its corners when either
+        # field disagrees at a shared vertex, even if the curvature is uniform.
+        uniform = all(agrees)
+        conflicting_normals = D == 3 && normals !== nothing && any(iszero, normals)
+        corner_curvatures = blk.nodal || !uniform || conflicting_normals ? samples : nothing
+        curvatures = uniform ? vertex_values :
+                     Union{Nothing, S}[agrees[i] ? vertex_values[i] : nothing for i in eachindex(vertex_values)]
     end
     return normals, curvatures, corner_normals, corner_curvatures
 end

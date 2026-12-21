@@ -369,10 +369,133 @@ end
             @test isapprox(shape_volume(s), 4π * r^3 / 3; rtol = 0.05)
             # per element (8 values) works too; 2 values (no directions) are refused, unless the CAD data is ignored
             pe = write_msh22(f("sphere_el.msh"), V, F, P, names; curv = [[1 / r, 1 / r, tangents(nrm(t[1]))[1]..., tangents(nrm(t[1]))[2]...] for t in F])
-            @test read_surface_mesh(pe).curvatures isa Vector{<:SMatrix}
+            element_data = read_surface_mesh(pe)
+            @test element_data.corner_curvatures isa Vector{<:SMatrix}
+            if hasfield(typeof(s), :corner_curvatures)
+                tri = surface_mesh(SurfaceFile(pe))
+                @test tri.corner_curvatures !== nothing
+                if tri.corner_curvatures !== nothing
+                    @test all(eachindex(F)) do e
+                        n = nrm(first(F[e]))
+                        H = (I - n * n') / r
+                        tri.corner_curvatures[(3e - 2):3e] ≈ fill(H, 3)
+                    end
+                end
+            end
             p2 = write_msh22(f("sphere_k2.msh"), V, F, P, names; curv = [[1 / r, 1 / r] for _ in F])
             @test_throws r"needs 8 \(κ₁ κ₂ and the principal directions" read_surface_mesh(p2)
             @test read_surface_mesh(p2; cad_data = false).curvatures === nothing
+        end
+
+        @testset "CAD normals at a 3-D crease" begin
+            V, F, P, names = box_mesh()
+            # Increase the number of triangles on the lid without changing the box geometry.
+            # An indiscriminate vertex average then passes the 30° agreement check on the lid.
+            for _ in 1:3
+                lid = findall(==(6), P)
+                for e in lid
+                    a, b, c = F[e]
+                    push!(V, Tuple((SVector(V[a]) + SVector(V[b]) + SVector(V[c])) / 3))
+                    d = length(V)
+                    F[e] = (a, b, d)
+                    append!(F, [(b, c, d), (c, a, d)])
+                    append!(P, [6, 6])
+                end
+            end
+            fn = [normalize(cross(SVector(V[b]) - SVector(V[a]), SVector(V[c]) - SVector(V[a]))) for (a, b, c) in F]
+            cad = [repeat(collect(n), 3) for n in fn]
+            for writer in (write_msh22, write_msh41)
+                file = SurfaceFile(writer(f("box-cad.msh"), V, F, P, names; cad))
+                m = read_surface_mesh(file)
+                corners = findall(x -> all(y -> y in (0, 1), x), m.vertices)
+                @test all(i -> iszero(m.normals[i]), corners)
+                @test all(i -> i in corners || m.normals[i] ≈ SVector(0, 0, 1), eachindex(m.vertices))
+                for crease_angle in (30, 180)
+                    s = surface_mesh(file; crease_angle)
+                    @test all(e -> all(n -> isapprox(n, SVector(0, 0, 1); atol = 8eps(), rtol = 0), s.cnormal[e]), findall(==(6), s.tags))
+                end
+                converted = surface_mesh(file)
+                @test all(i -> all(isnan, converted.normals[i]), corners)
+                @test all(i -> i in corners || converted.normals[i] == m.normals[i], eachindex(m.vertices))
+                @test_throws HCC.MeshDefectError HCC.TriangleSurface(m.vertices, m.elements; m.normals)
+                @test_throws HCC.MeshDefectError HCC.TriangleSurface(converted.vertices, converted.triangles; converted.normals)
+                @test_throws r"mixed CAD normals require HyperCloudCore's _mesh_normals conversion hook" HC._SparseCADNormals(
+                    m.normals, Module(:CoreWithoutMeshNormals))
+                raw = surface_mesh(file; cad_data = false)
+                @test raw.normals === nothing
+                @test HC._mesh_digest(converted) != HC._mesh_digest(raw)
+            end
+
+            # A lid vertex has a CAD normal tilted from the geometric fan.
+            # Perturb one of its samples just below and just above the tolerance.
+            incident = [(e, findfirst(==(9), F[e])) for e in findall(t -> 9 in t, F)]
+            tilted = normalize(SVector(0.1, 0.0, 1.0))
+            for (e, c) in incident
+                cad[e][(3c - 2):3c] .= tilted
+            end
+            e, c = first(incident)
+            x = SVector(V[9])
+            for (δ, agrees) in ((4e-11, true), (1.1e-10, false))
+                cad[e][3c - 1] = δ
+                file = SurfaceFile(write_msh22(f("box-cad-roundoff.msh"), V, F, P, names; cad))
+                m = read_surface_mesh(file)
+                v = findfirst(==(x), m.vertices)
+                first_sample = m.corner_normals[3(e - 1) + c]
+                @test m.normals[v] == (agrees ? first_sample : zero(tilted))
+                expected = agrees ? first_sample : SVector(0.0, 0.0, 1.0)
+                @test HCC.boundary_face_normal(surface_mesh(file), x) ≈ expected atol = 8eps() rtol = 0
+            end
+
+            # A capped cylinder made by extruding the existing disc fixture.
+            n = 40
+            ring, lines, _, _ = disc_mesh(n)
+            V = [(x, y, z) for z in (0.0, 1.0, 2.0) for (x, y, _) in ring]
+            append!(V, [(0.0, 0.0, 0.0), (0.0, 0.0, 2.0)])
+            F = [(a + k, b + k, b + k + n) for k in (0, n) for (a, b) in lines]
+            append!(F, [(a + k, b + k + n, a + k + n) for k in (0, n) for (a, b) in lines])
+            append!(F, [(3n + 1, b, a) for (a, b) in lines])
+            append!(F, [(3n + 2, a + 2n, b + 2n) for (a, b) in lines])
+            P = [fill(1, 4n); fill(2, n); fill(3, n)]
+            radial(i) = SVector(V[i][1], V[i][2], 0.0)
+            cad = [P[e] == 1 ? reduce(vcat, collect.(radial.(ids))) : repeat([0.0, 0.0, P[e] == 2 ? -1.0 : 1.0], 3)
+                   for (e, ids) in enumerate(F)]
+            s = surface_mesh(SurfaceFile(write_msh22(f("cylinder-cad.msh"), V, F, P, ["side", "base", "lid"]; cad)))
+            @test all(findall(==(1), s.tags)) do e
+                all(dot(normal, SVector(s.vertices[v][1], s.vertices[v][2], 0)) > cosd(2)
+                    for (normal, v) in zip(s.cnormal[e], s.triangles[e]))
+            end
+        end
+
+        if hasfield(HCC.TriangleSurface{Float64}, :corner_curvatures)
+            @testset "Uniform CAD curvature survives a remote triangle split" begin
+                V, F, P, names = icosphere_mesh(2)
+                probe_triangle = F[100]
+                x = sum(i -> SVector(V[i]), probe_triangle) / 3
+                for split in (false, true)
+                    if split
+                        a, b, c = F[1]
+                        push!(V, Tuple((SVector(V[a]) + SVector(V[b]) + SVector(V[c])) / 3))
+                        d = length(V)
+                        F[1] = (a, b, d)
+                        append!(F, [(b, c, d), (c, a, d)])
+                        append!(P, fill(P[1], 2))
+                    end
+                    samples = map(F) do (a, b, c)
+                        ab, ac = SVector(V[b]) - SVector(V[a]), SVector(V[c]) - SVector(V[a])
+                        u, n = normalize(ab), normalize(cross(ab, ac))
+                        repeat(collect(n), 3), [0.0, 0.0, u..., cross(n, u)...]
+                    end
+                    cad, curv = first.(samples), last.(samples)
+                    for nodal in (false, true)
+                        file = SurfaceFile(write_msh22(f("sphere-flat.msh"), V, F, P, names; cad,
+                                                      curv = nodal ? repeat.(curv, 3) : curv, curv_nodal = nodal))
+                        @test count(!iszero, read_surface_mesh(file).normals) == Int(split)
+                        for T in (Float32, Float64)
+                            @test iszero(boundary_hessian(surface_mesh(file; T), SVector{3, T}(x)))
+                        end
+                    end
+                end
+            end
         end
 
         @testset "CAD corner data at a tangent seam" begin
@@ -412,11 +535,13 @@ end
                 if hasfield(typeof(s), :corner_curvatures)
                     @test s.curvatures === nothing && s.corner_curvatures == m.corner_curvatures
                     Shape = D == 3 ? HCC.TriangleSurface : HCC.PolylineShape
-                    averaged = Shape(m.vertices, m.elements; tags = m.patches, m.normals, m.curvatures)
                     flat = D == 2 ? SVector(-0.05, -r) : SVector(-0.05, -r, 0.46)
                     @test boundary_tag(s, flat) == 1
                     @test iszero(boundary_hessian(s, flat))
-                    @test outward * tr(boundary_hessian(averaged, flat)) > 0.2 / r
+                    if D == 2
+                        averaged = Shape(m.vertices, m.elements; tags = m.patches, m.normals, m.curvatures)
+                        @test outward * tr(boundary_hessian(averaged, flat)) > 0.2 / r
+                    end
 
                     scaled = surface_mesh(file; scale = 2, T = Float32, tag_offset = 10)
                     for e in findall(==(2), m.patches)
@@ -433,7 +558,7 @@ end
                         @test tr(boundary_hessian(scaled, x32)) ≈ Float32(outward / (2r))
                     end
                 else
-                    @test s.curvatures == m.curvatures
+                    @test s.curvatures == (D == 2 ? m.curvatures : nothing)
                 end
             end
         end
