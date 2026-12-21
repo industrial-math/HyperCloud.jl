@@ -7,7 +7,7 @@ release may break.
 
 ## Unreleased
 
-- With Core's geometry preflight, `:Grid_geometry_check` defaults to `:warn` for meshes,
+- HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,
   adding a host check to existing CAD grid builds. Set it to `:off` to skip that setup cost,
   or `:strict` to stop on warnings, including unresolved probes. `:Grid_geometry_options`
   sets diagnostic thresholds.

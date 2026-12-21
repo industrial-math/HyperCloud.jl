@@ -64,9 +64,9 @@ keep their hashes: `:conservative` is ignored, any other value raises an `Argume
 
 The geometry report uses registered surface and patch names with numeric or named
 boundary conditions. It marks shared tags with ambiguous ownership. Builders save
-the report in `context[:GeometryReport]`. Both keys require Core's geometry
-preflight. With a Core release that supports it, existing CAD grids run the
-check by default. Set `:Grid_geometry_check => :off` to skip the added setup time.
+the report in `context[:GeometryReport]`. The preflight uses HyperCloudCore
+0.12.3 or later and runs by default for mesh grids. Set
+`:Grid_geometry_check => :off` to skip the added setup time.
 Existing run hashes are unchanged when both geometry keys are absent.
 
 !!! note "`:Grid_bc` and `:Grid_bc_map`"

@@ -9,7 +9,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 - CAD grid builds report missing active ghosts, crossing neighbours and suspect mirror fits by surface patch. Use
   `:Grid_geometry_check` and `:Grid_geometry_options` to configure the host check. Numeric boundary conditions
   carry the same labels as named ones. A tag shared by several owners, including unnamed boundaries,
-  is labelled ambiguous. Existing CAD grids run the preflight by default when Core supports it.
+  is labelled ambiguous. The minimum HyperCloudCore version is 0.12.3, which runs the preflight by default
+  for mesh grids.
   Configurations without the new keys keep their hashes.
 
 - Geometry from CAD files (page "Geometry from CAD Files"; needs HyperCloudCore 0.12 for the shapes). Readers
