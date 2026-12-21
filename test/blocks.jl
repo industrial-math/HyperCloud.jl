@@ -304,7 +304,7 @@ end
         free_piece = "free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,))"
         cases = (
             :adaptivity => ErrorException("the particle adaptivity is not available on a state split over devices"),
-            :conservative => ErrorException("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet"),
+            :gas_conservative => ArgumentError("BlockDevices: conservative wall faces across parts require prescribed static faces (moving or gas-temperature faces are unsupported)"),
             :memory => ErrorException("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))"),
             :moving => nothing,
             :free => nothing,
@@ -316,7 +316,7 @@ end
             p[:PDE_block_width] = 8
             p[:PDE_devices] = 2
             p[:Weight_range] = 2.5
-            wall = diffuse_wall(1.0; conservative = option == :conservative)
+            wall = option == :gas_conservative ? diffuse_wall(:gas; conservative = true) : diffuse_wall(1.0)
             p[:Grid_bc] = Dict{Int, AbstractBoundaryCondition}(1 => wall, 2 => wall)
             if option in (:moving, :free)
                 right = option == :moving ? moving_piece : free_piece
