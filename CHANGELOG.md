@@ -22,9 +22,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   checks are the load checks; their `MeshDefectError` names the file, the scale and the patches.
 - Gmsh `$ElementNodeData` CAD samples are preserved in triangle and segment corner order. With HyperCloudCore
   0.12.2 or later, `surface_mesh` supplies the corner curvatures to the shape so each side of a tangent seam
-  keeps its own curvature. Per-element curvature blocks and older Core versions use the vertex means.
-  CAD normals still reach Core 0.12.2 as normalised vertex means. Parameter identities of constructed shapes
-  include corner curvature when present, preserving the existing digest encoding otherwise.
+  keeps its own curvature. Parameter identities of constructed shapes include corner curvature when present,
+  preserving the existing digest encoding otherwise.
 - A `SurfaceFile` reads the file once and is identified in the parameters by the SHA-256 digest of its bytes and their
   count (`SurfaceFile(sha256=…, size=…)`), not by its path: the same content under another path has the same hash
   (sweeps, results and checkpoints), a changed vertex another. A path containing a symlink is resolved before
@@ -78,6 +77,12 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Fixed
 
+- Fix tilted wall normals in 3-D Gmsh meshes. When CAD corner normals disagree at a vertex, the shape uses
+  geometric fan normals there and retains agreeing CAD normals elsewhere. Conflicting 3-D per-element
+  curvatures stay on their own elements with Core 0.12.2 or later. This can change 3-D results and the digest
+  of affected constructed shapes. File-based configurations keep their hashes. Recompute affected cached
+  runs and start them with a fresh checkpoint directory or move their old checkpoints aside.
+  At spacing 0.04 in the cylinder channel, the 3-D to 2-D drag ratio at step 300 improved from 0.896 to 1.034.
 - Split BGK runs reject active MOOD diagnostics before building device parts or fitting their initial conditions.
 - Errors for missing or unknown equation and initial-condition names identify the configuration keys `:PDE_name` and `:IC_name`.
 - `:Kinetic_epsilon` is checked after its conversion to `:T`: a negative value (anti-relaxation), NaN, and a positive
