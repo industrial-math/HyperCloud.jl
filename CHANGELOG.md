@@ -8,7 +8,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 - Warn once per run when the conservative pair closure is used with a tangentially sliding diffuse wall.
   A constant-speed lid in a free-molecular periodic channel gave shear 16.7 % below the discrete reference.
-  See the [wall guide](docs/src/walls.md) for measured errors and alternatives.
+  See the Walls and Moving Boundaries page in the documentation for measured errors and alternatives.
 
 ## [0.10.1] - 2026-12-21
 
