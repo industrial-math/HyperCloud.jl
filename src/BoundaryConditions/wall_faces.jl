@@ -20,10 +20,10 @@ HyperCloudCore.wall_face_local(wd::DiffuseWall) = _gas_wall(wd)
     DiffuseFace{L, P, D, T}
 
 The wall face of a conservative [`DiffuseWall`](@ref) (HyperCloudCore's `wall_face`). For a wall at rest with a
-temperature of its own: per species the exponential parameters of the wall's Maxwellian of unit density (its
-emission, `wall_emission`). For a moving wall and a wall at the temperature of the gas the Maxwellian is made per
-particle ([`DiffuseLocal`](@ref)) from what the face holds of the wall: its temperature (`NaN`: the gas's), `k_B / m`
-per species and its sliding velocity (the velocity of the wall's piece comes from HyperCloudCore).
+prescribed temperature and constant velocity, it stores the exponential parameters of each species' unit-density
+Maxwellian (`wall_emission`). For a velocity field the Maxwellian is made at each ghost's wall point. A moving or
+gas-temperature face makes its Maxwellian per layer particle. The local fits use the temperature (`NaN` for `:gas`),
+`k_B / m` per species and any constant sliding velocity stored in the face.
 """
 struct DiffuseFace{L, P, D, T}
     alpha::SVector{L, SVector{P, T}}
@@ -35,9 +35,9 @@ end
 """
     DiffuseLocal{L, P, T}
 
-The Maxwellian of unit density of a moving wall, or of a wall at the temperature of the gas, for the pairs of one
-particle (HyperCloudCore's `wall_local_face`): per species its exponential parameters; `ok = false` where the velocity
-grid has no such Maxwellian (the wall then emits nothing, and the pairs exchange nothing).
+The exponential parameters of each species' unit-density Maxwellian (HyperCloudCore's `wall_local_face`).
+For a prescribed velocity field these belong to a ghost's wall point. A moving wall or a wall at the gas
+temperature fits them for a layer particle. An unrealizable fit has `ok = false` and emits zero mass.
 """
 struct DiffuseLocal{L, P, T}
     alpha::SVector{L, SVector{P, T}}

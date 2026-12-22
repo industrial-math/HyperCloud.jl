@@ -60,9 +60,9 @@ flux uses the static grid frame. HyperCloudCore's
 quadrature points for kinetic traction. Apply the boundary conditions before measuring
 loads from a state whose ghosts need refreshing.
 
-A field requires a static patch. Use a prescribed temperature and full accommodation
-for conservative wall faces with a field. In this case leave `:Flux_shared_wall_tags`
-unset. Ghost-only walls with fields also support `:gas` and partial accommodation.
+A field requires a static patch. Leave `:Flux_shared_wall_tags` unset whenever
+a field is present. Use a prescribed temperature and full accommodation for conservative
+wall faces with a field. Ghost-only walls also support `:gas` and partial accommodation.
 
 ### Moving walls and free bodies
 

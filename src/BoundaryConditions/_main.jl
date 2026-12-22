@@ -419,7 +419,12 @@ end
 # The runners check the conditions of the domain once, before the first step.
 function _check_wall_ops(eq::HyperbolicPDE{D, M, T}, geom) where {D, M, T}
     for (tag, bc) in geom.bc_map
-        bc isa MirrorBC && bc.op !== nothing && _check_wall_op(bc.op, eq, tag)
+        bc isa MirrorBC && bc.op !== nothing || continue
+        _check_wall_op(bc.op, eq, tag)
+        if bc.op isa DiffuseWall && HyperCloudCore.wall_velocity_field(bc) !== nothing
+            # A run without checkpointing can reach this builder before its parameters have been hashed.
+            get_clean_params(Dict(:Grid_bc => Dict(tag => bc)))
+        end
     end
     return nothing
 end
