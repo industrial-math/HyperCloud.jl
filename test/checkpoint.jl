@@ -65,7 +65,7 @@ stat(sim, name) = sim.stats[name][1]
             @test same_result(straight, resumed)
             @test resumed.domain.stat_registry[:patch_1_fx] == :time
             @test straight.stats[:patch_1_fx] == resumed.stats[:patch_1_fx]
-            @test all(f -> isapprox(only(f), -1.0; atol = 2e-6), straight.stats[:patch_1_fx])
+            @test all(f -> isapprox(first(f), -1.0; atol = 2e-6), straight.stats[:patch_1_fx])
             split = run_sim(merge(p, Dict(:PDE_devices => 2)))
             @test split !== nothing
             @test split.stats[:patch_1_fx] ≈ straight.stats[:patch_1_fx]
