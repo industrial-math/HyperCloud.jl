@@ -108,6 +108,9 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             context[:Limiter] = build_limiter(conf.Limiter, context)
             context[:MOOD]    = build_mood(conf.MOOD, context)
             context[:Scheme]  = build_scheme(scheme_conf, context)
+            if context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
+                _warn_sliding_wall_pairs(pg, shared)
+            end
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so

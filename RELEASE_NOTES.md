@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- Runs warn when conservative wall pairs can underpredict shear at a sliding diffuse wall. See the
+  [wall guide](docs/src/walls.md) for mirror-only walls and the shared planar closure.
 - `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
 - Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
 - Requires the HyperCloudCore release with `PatchLoad` and `prepare_patch_loads!`. Patch checkpoints validate the original definitions on resume. The checkpoint stores patch series separately from snapshot fields.

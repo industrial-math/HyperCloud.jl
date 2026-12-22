@@ -61,6 +61,26 @@ Omit the keys to keep the pairwise wall closure, the original interior weights a
 hash. PDEStudioCore includes explicitly supplied parameter entries in the hash, including `()` and `false`.
 Using either option requires a HyperCloudCore release that includes both features.
 
+## Known limitation: sliding walls
+
+The default per-pair closure for `conservative = true` can underpredict shear and torque at
+tangentially sliding diffuse walls, including lids with a constant `velocity`. It uses
+coordinate-wise half fluxes along oblique MLS slots and scales the emission to cancel the full slot
+mass flux, which has a tangential contribution. This changes the tangential momentum exchange.
+
+In free-molecular CPU runs with 24 × 24 velocity nodes over ±5, a flat periodic channel with lid
+speed 0.04 gave shear errors of −16.7 % with the pair closure, +0.11 % with mirror-only walls and
++0.20 % with the shared planar closure, relative to the discrete reference. Both conservative
+closures preserved MLS mass to roundoff. The mirror-only run had an MLS mass change of
+`+1.43e-6`. Rotating a wall by 45° roughly doubled the pair closure's shear with quiescent
+incidence. In an annulus with radii 1 and 1.5 and inner-wall speed 0.04, the pair closure preserved
+MLS mass to roundoff but gave torque about 18 % low and an imbalance between the inner and outer
+walls. The mirror-only torque error was −0.15 %.
+
+Use `conservative = false` (mirror only) when shear or torque matters. For supported flat box walls,
+use [`:Flux_shared_wall_tags`](@ref "Shared wall density and conservative interior weights")
+when you also need conservative closure.
+
 ## Known limit: moving diffusive walls on jittered clouds
 
 Both options below are off by default, and the defaults are unchanged. A conservative diffuse wall that moves
