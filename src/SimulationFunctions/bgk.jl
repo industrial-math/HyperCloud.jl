@@ -72,8 +72,9 @@ The BGK model or the mixture on HyperCloudCore's block pipeline ([`BGKBlocks`](@
 discrete Maxwellian of the `IC` state, and the snapshots hold the macroscopic moments (`:save_relax` is refused:
 the full distribution is never assembled). `:PDE_devices => n` (or a vector of device ids) splits the blocks over the
 devices of one node (HyperCloudCore's `BlockDevices`, see `_DeviceRun`; register the backend's device selector first
-with `set_device_selector!`; `Array` storage uses host parts). Split runs exclude particle adaptivity, memory limits,
-conservative walls and active MOOD diagnostics. Split runs support moving boundary pieces and free bodies with
+with `set_device_selector!`; `Array` storage uses host parts). Split runs support pairwise conservative diffuse walls
+with full accommodation and prescribed static faces. Split runs exclude particle adaptivity, memory limits and active
+MOOD diagnostics. Split runs support moving boundary pieces and free bodies with
 HyperCloudCore 0.11.2 or later. The admissibility check across blocks requires positive density and temperature from
 the summed moments. Moving grids run in the ALE frame
 with the mean velocity of the moments as the particle velocity (the Lagrangian movers; no conservative Lagrangian
@@ -116,6 +117,7 @@ function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict,
     _exact_sizes!(pg, adaptivity, context[:Scheme])
     bs = BlockState(bk, pg; storage = context[:Storage])
     if haskey(context, :MemoryLimit)
+        _prepare_patch_load_budget!(bk, pg, params)
         rkw = (; limit = context[:MemoryLimit]::Integer)
         haskey(context, :MemoryTolerance)  && (rkw = (; rkw..., tolerance = context[:MemoryTolerance]::Real))
         haskey(context, :SlotsPerParticle) && (rkw = (; rkw..., slots_per_particle = context[:SlotsPerParticle]::Real))
@@ -139,8 +141,8 @@ end
 function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict, pg_host, IC, adaptivity)
     bk, devices, storage = run.bk, run.devices, run.storage
     adaptivity === nothing || error("the particle adaptivity is not available on a state split over devices")
-    context[:Flux] isa HyperCloudCore.WallFaces &&
-        error("conservative walls (`diffuse_wall(…; conservative = true)`) are not available on a state split over devices yet")
+    conservative = context[:Flux] isa HyperCloudCore.WallFaces
+    conservative && length(devices) > 1 && HyperCloudCore._check_split_wall_faces(context[:Flux])
     haskey(context, :MemoryLimit) && error("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))")
     nb = HyperCloudCore.num_blocks(bk)
     length(devices) <= nb || error(":PDE_devices names $(length(devices)) devices for $nb blocks")
@@ -157,6 +159,7 @@ function _build_stepper!(context::Dict, run::_DeviceRun, conf, params::ParamDict
         part[:Grid] = pg_d
         # a scheme per part, built on its device: the scheme's caches (the MLS and slot weights) are device arrays, and
         # the one built before the split lives on the default device (every other part's kernels read it there)
+        conservative && (part[:Flux] = _run_flux(conf.Flux, part; first_block = first(r)))
         part[:Scheme] = build_scheme(scheme_conf, part)
         sources = bgk_sources(bk, context[:Tableau]; storage = storage)
         ts = build_block_timestepper(part, _flat(sources); time_conf = conf.Time, blocks_per_launch = bpl, blocks = r)

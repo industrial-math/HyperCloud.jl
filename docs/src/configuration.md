@@ -19,9 +19,21 @@ parameters, so any key below may appear in either place.
 | `:snapshots` | — | Number of output intervals (≥ 1); `snapshots + 1` states are stored, including `t = 0`. |
 | `:remove_ghosts` | `true` | Drop boundary/ghost particles from the stored snapshots. |
 | `:snapshot_fields` | `(:volumes, :particle_orders)` | Per-particle arrays of the grid stored with every snapshot as statistics (`:volumes`, `:particle_orders`, `:neighbor_counts`, `:is_boundary`, `:tags`, `:wall_distances`, see [`snapshot_field`](@ref)); a name, a tuple or a vector; `()` stores none. Runs that save the full kinetic states (`:save_relax`) store none by default. |
+| `:patch_loads` | `()` | Static tagged patch loads at snapshot times, including runs that remove ghosts from the stored snapshots. Pass a dictionary keyed by boundary tag with `:facets` (centroid, unit normal out of the fluid, length or area), and optional `:center`, `:fit_degree` (0 or 1), and `:reference_pressure`. Julia callers may also pass `PatchLoad` objects to `solve_equation`. |
 | `:T` | `Float64` | Floating-point type of the simulation. |
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
 | `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
+
+For example, measure the fluid force on tag 1 of a 1-D domain with
+`:patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))`.
+Read the time series from `sim.stats[:patch_1_fx]`. In 2-D the additional statistics
+are `:patch_1_fy` and `:patch_1_torque`. In 3-D the force has three components and torque
+uses `:patch_1_tx`, `:patch_1_ty` and `:patch_1_tz`. Loads use the stored state and its ghosts
+at the snapshot time, including the initial-condition ghosts at time zero. Every facet
+requires support from ghosts of its tag. Checkpoint resumes require the same patch
+definitions and restore the saved load series. The generated output names are reserved
+when requesting snapshot fields together with patch loads. Like the body
+statistics, each scalar load component is broadcast across the stored state components.
 
 ## `PDE_` — equation
 
@@ -29,7 +41,7 @@ parameters, so any key below may appear in either place.
 |:----|:--------|:--------|
 | `:name` | all | `:linear`, `:burgers`, `:euler`, `:bgk` or `:bgk_mixture` (keys of the last two: [`build_equation`](@ref)). Required. |
 | `:blocks_per_launch` | `:bgk`, `:bgk_mixture` | Block form only. The number of blocks a launch of the scheme's pre-pass and flux pass covers. Use `:auto` (the default, resolved by HyperCloudCore), `0` (all available blocks at once) or a positive integer. The launch uses one copy of the scratch per block. See [BGK launch width](PDEs/bgk.md#Launch-width). |
-| `:devices` | `:bgk`, `:bgk_mixture` | Block form only. Splits blocks over the devices of one node with a positive integer `n` for device ids `0:n−1` or a vector of device ids. On GPU storage register its device selector with [`set_device_selector!`](@ref). `Array` storage uses host parts. Fully diffuse walls at prescribed temperatures exchange compact per-ghost sums for bits-type precisions. Gas-temperature walls keep the wall-point row exchange. Split runs support moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later. They refuse particle adaptivity, memory limits, conservative walls and active MOOD diagnostics. |
+| `:devices` | `:bgk`, `:bgk_mixture` | Block form only. Splits blocks over the devices of one node with a positive integer `n` for device ids `0:n−1` or a vector of device ids. On GPU storage register its device selector with [`set_device_selector!`](@ref). `Array` storage uses host parts. Fully diffuse walls at prescribed temperatures exchange compact per-ghost sums for bits-type precisions. Gas-temperature walls keep the wall-point row exchange. Split runs support moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later. Pairwise conservative diffuse walls are supported with full accommodation and prescribed static faces. Particle adaptivity, memory limits and active MOOD diagnostics require a single stepper. |
 | `:block_width` | `:bgk`, `:bgk_mixture` | Runs the block form (HyperCloudCore's block pipeline) with `W` components per block; `0` (the default) is the standard form, other equations refuse a width. The width enters the parameter hash like every key, so a block run is stored apart from the standard run of the same configuration. See [BGK](PDEs/bgk.md). |
 | `:D` | `:burgers`, `:euler`, `:bgk`, `:bgk_mixture` | Spatial dimension. Linear advection infers `D` from `:velocities`. |
 | `:velocities` | `:linear` | One entry per dimension describing ``A_d``; see [Linear Advection](PDEs/advection.md). |

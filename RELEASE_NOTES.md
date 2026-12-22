@@ -11,6 +11,10 @@ release may break.
   to prescribe rotation. Use full accommodation and a fixed temperature with `conservative = true`.
 - Partially accommodating mixture walls with prescribed velocity fields avoid a compiler crash on six-node velocity grids.
 
+- `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
+- Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
+- Requires the HyperCloudCore release with `PatchLoad` and `prepare_patch_loads!`. Patch checkpoints validate the original definitions on resume. The checkpoint stores patch series separately from snapshot fields.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,

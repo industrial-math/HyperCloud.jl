@@ -211,7 +211,8 @@ rows for walls with a specular component and for gas-temperature walls. Fully di
 temperatures can exchange compact per-ghost sums. See [Fully diffuse walls on split BGK states](@ref).
 See HyperCloudCore's `BlockDevices`.
 A split run supports moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later.
-It excludes adaptivity, a memory limit, conservative walls and active MOOD diagnostics.
+Split runs also support pairwise conservative diffuse walls with full accommodation and prescribed static faces.
+Adaptivity, a memory limit and active MOOD diagnostics require a single stepper.
 
 The block form refuses `:save_relax`. Its admissibility check uses the summed moments. The entropy criteria,
 `:MOOD_shock_only` and `:MOOD_components` require the standard form. With a Lagrangian mover the moving grid runs in

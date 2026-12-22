@@ -169,10 +169,62 @@ function _save_fields!(fields, k::Int, pg::ParticleGrid{D, M, T}, idx, recorder 
     _mood_snapshot!(recorder, k)
     return nothing
 end
+# Literal runner parameters can be stored in a config and hashed by the same rules as other parameters.
+_patch_objects(p::PatchLoad) = (p,)
+function _patch_objects(specs::AbstractDict)
+    return Tuple(map(sort!(collect(keys(specs)))) do tag
+        spec = specs[tag]
+        PatchLoad(tag, spec[:facets]; center = get(spec, :center, nothing), fit_degree = get(spec, :fit_degree, 1),
+                  reference_pressure = get(spec, :reference_pressure, 0))
+    end)
+end
+function _patch_objects(specs::Union{Tuple, AbstractVector})
+    all(p -> p isa PatchLoad, specs) || throw(ArgumentError("patch_loads needs PatchLoad objects or a dictionary keyed by tag"))
+    return Tuple(specs)
+end
+
+_prepare_patch_load_budget!(eq, pg, params) =
+    prepare_patch_loads!(eq, pg, _patch_objects(get(params, :patch_loads, ())))
+
+_patch_components(D) = D == 1 ? (:fx,) : D == 2 ? (:fx, :fy, :torque) : (:fx, :fy, :fz, :tx, :ty, :tz)
+_patch_name(tag, component) = Symbol(:patch_, tag, :_, component)
+
+function _patch_storage(patches, fields, pg::ParticleGrid{D, M, T}, slots) where {D, M, T}
+    allunique(p.tag for p in patches) || throw(ArgumentError("patch_loads repeats a boundary tag"))
+    names = _patch_components(D)
+    return map(patches) do p
+        for component in names
+            name = _patch_name(p.tag, component)
+            any(f -> first(f) === name, fields) &&
+                throw(ArgumentError("snapshot field :$name collides with a patch load statistic"))
+        end
+        # Save the definition in the solver's precision, in quadrature order.
+        quad = HyperCloudCore._patch_quadrature(pg, p)
+        definition = (; points = copy(quad.points), normals = copy(quad.normals), weights = copy(quad.weights),
+                      quad.center, quad.degree, quad.reference_pressure)
+        (; p.tag, definition, width = length(names), samples = Vector{Vector{T}}(undef, slots))
+    end
+end
+
+function _save_patch_loads!(evaluate, patches, data, k)
+    for (p, record) in zip(patches, data)
+        load = evaluate(p)
+        record.samples[k] = [load.force..., load.torque...]
+    end
+    return nothing
+end
+
+function _patch_statistics!(sim, pg::ParticleGrid{D, M, T}, data, taken) where {D, M, T}
+    for record in data, (j, name) in enumerate(_patch_components(D))
+        add_stat!(sim, _patch_name(record.tag, name), T[record.samples[k][j] for k in taken], :time)
+    end
+    return sim
+end
+
 # The dataset of a run (PDEStudioCore's `LSimData`): the stored snapshots (the slots that were reached), the run's
 # metadata and its statistics with the dimensions each keeps
 function _run_result(xs, us, ts, fields, k_step::Int, elapsed::Real, pg::ParticleGrid, tmax::Real, params, checkpoint, xmins, xmaxs,
-                     recorder = nothing)
+                     recorder = nothing; patch_data = ())
     taken = findall(k -> isassigned(us, k), eachindex(us))
     xs, us, ts = xs[taken], us[taken], ts[taken]
     T = eltype(ts)
@@ -188,7 +240,7 @@ function _run_result(xs, us, ts, fields, k_step::Int, elapsed::Real, pg::Particl
         add_stat!(sim, name, store[taken], :all)
     end
     _body_statistics!(sim, pg, ts)
-    return sim
+    return _patch_statistics!(sim, pg, patch_data, taken)
 end
 
 """
@@ -355,6 +407,11 @@ The primary simulation orchestrator governing the main time-stepping loop.
   dimensions it keeps: `:Runtime` (wall time of the loop in seconds) and `:k_step` (steps), both over all attempts of a
   resumed run, `:final_particle_count` (numbers), `:particle_count` (the particles stored per snapshot) and every name
   of `snapshot_fields` (one value per particle and snapshot, aligned with `sim.x[k]`).
+- With `patch_loads` (a `PatchLoad` or collection), snapshot force components `:patch_<tag>_fx`, etc.,
+  a scalar `:patch_<tag>_torque` in 2-D, and torque components `:patch_<tag>_tx`, etc. in 3-D.
+  Loads use the stored state and its ghosts even when `remove_ghosts = true`. Every facet requires
+  ghost support from the specified tag. A manual checkpoint resume must use the same patch
+  definitions. For an explicit memory reservation, call `prepare_patch_loads!` before `reserve!`.
 
 The loop stops early with a warning that gives the time reached if the time step collapses (below `max(1e-12, 4 eps(T)) tmax`)
 or is not finite, or if a stored snapshot is not finite (a blown-up state; this also covers fixed time steps
@@ -381,6 +438,7 @@ function solve_equation(
     snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
     snapshot_state::F = identity,
     params::AbstractDict = ParamDict(),
+    patch_loads = get(params, :patch_loads, ()),
     xmins = nothing,
     xmaxs = nothing
 ) where {D, M, T, F}
@@ -390,6 +448,8 @@ function solve_equation(
     xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
+    patches = _patch_objects(patch_loads)
+    patch_data = _patch_storage(patches, fields, pg, snapshots + 1)
     div_interp = hasproperty(timestepper, :divergence_interpolator) ? timestepper.divergence_interpolator : NoFallbackGrad()
 
     # (the content form of the Lagrangian movers keeps the scheme's volumes between the steps: the management must not
@@ -397,13 +457,17 @@ function solve_equation(
     own_volumes = adaptivity !== nothing && keeps_own_volumes(timestepper, pg)
     step!(t, d) = (timestepper(eq, pg, t, d);
                    adaptivity === nothing || adapt_particles!(pg, adaptivity, scheme_order(div_interp); own_volumes = own_volumes); nothing)
-    save!(k, t) = (saveData!(xs, us, ts, k, pg, t, remove_ghosts; fields, snapshot_state, diagnostics = recorder); us[k])
-    resume = _resume!(ck -> restore_checkpoint!(pg, ck), checkpoint, xs, us, ts, fields)
+    function save!(k, t)
+        _save_patch_loads!(p -> patch_load(eq, pg, p), patches, patch_data, k)
+        saveData!(xs, us, ts, k, pg, t, remove_ghosts; fields, snapshot_state, diagnostics = recorder)
+        return us[k]
+    end
+    resume = _resume!(ck -> restore_checkpoint!(pg, ck), checkpoint, xs, us, ts, fields; patch_data)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp), save!,
                                       () -> isfinite(_max_abs(host_view(pg.rhos, pg.meta.N))),
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
-                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(pg), xs, us, ts, fields, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder)
+                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(pg), xs, us, ts, fields, patch_data, resume)...)
+    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder; patch_data)
 end
 
 # The `snapshots + 1` slots of the stored positions, values and times
@@ -414,9 +478,9 @@ end
 
 # The checkpoint keywords of `_time_loop`: the resumed loop state, the writer of a checkpoint (the solver state from
 # `state()`) and its interval
-_checkpoint_kw(::Nothing, state, xs, us, ts, fields, resume) = (; resume)
-_checkpoint_kw(ck::Checkpointing, state, xs, us, ts, fields, resume) =
-    (; resume, checkpoint! = loop -> _write_checkpoint(ck, state(), loop, xs, us, ts, fields), every = ck.every)
+_checkpoint_kw(::Nothing, state, xs, us, ts, fields, patch_data, resume) = (; resume)
+_checkpoint_kw(ck::Checkpointing, state, xs, us, ts, fields, patch_data, resume) =
+    (; resume, checkpoint! = loop -> _write_checkpoint(ck, state(), loop, xs, us, ts, fields; patch_data), every = ck.every)
 
 """
     solve_equation(timestepper::BlockTimeStepper, eq, pg, bs::BlockState, tmax, dt; reduce, kwargs...)
@@ -445,6 +509,7 @@ function solve_equation(
     checkpoint::Union{Nothing, Checkpointing} = nothing,
     snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
     params::AbstractDict = ParamDict(),
+    patch_loads = get(params, :patch_loads, ()),
     xmins = nothing,
     xmaxs = nothing
 ) where {D, W, T}
@@ -453,6 +518,8 @@ function solve_equation(
     xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
+    patches = _patch_objects(patch_loads)
+    patch_data = _patch_storage(patches, fields, pg, snapshots + 1)
     div_interp = timestepper.stages.divergence_interpolator
     # the reduction of every particle on the storage of the state (a kernel), copied to the host: a snapshot moves
     # (D + 2) N values, not the state
@@ -466,13 +533,17 @@ function solve_equation(
 
     step!(t, d) = (timestepper(eq, pg, bs, t, d);
                    adaptivity === nothing || adapt_particles!(pg, adaptivity, scheme_order(div_interp), bs); nothing)
-    save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!(), recorder); us[k])
+    function save!(k, t)
+        _save_patch_loads!(p -> patch_load(eq, pg, p, bs; timestepper), patches, patch_data, k)
+        _save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!(), recorder)
+        return us[k]
+    end
     finite()    = all(m -> all(isfinite, m), reduce_all!())
-    resume = _resume!(ck -> restore_checkpoint!(pg, bs, ck), checkpoint, xs, us, ts, fields)
+    resume = _resume!(ck -> restore_checkpoint!(pg, bs, ck), checkpoint, xs, us, ts, fields; patch_data)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp, bs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
-                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(pg, bs), xs, us, ts, fields, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder)
+                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(pg, bs), xs, us, ts, fields, patch_data, resume)...)
+    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder; patch_data)
 end
 
 """
@@ -482,28 +553,36 @@ The time loop of a block state split over devices: `devs(t, dt)` advances, and t
 over all blocks of the per-block contribution `reduce_partial(U, b)` (a kernel function of the state `U` of block `b`
 of a particle, the moments: `(U, b) -> block_moments(bk, U, b)`), summed over every device's blocks and then on the host
 (HyperCloudCore's `host_reduction`). The split stepper supports fixed and moving boundary pieces, including free bodies.
-It excludes particle adaptivity, conservative walls and MOOD diagnostics. The other keywords and the returned
+It supports pairwise conservative faces on static walls with prescribed temperatures, including velocity fields.
+It excludes particle adaptivity and MOOD diagnostics. The other keywords and the returned
 `LSimData` as for the block state (a `checkpoint` holds the blocks of all parts: it resumes on any split, or on
 a single block state; the snapshot fields are those of the first part's grid, the same cloud on every part).
 """
 function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; reduce_partial, is_cfl::Bool = false,
                         snapshots::Integer = 10, remove_ghosts::Bool = false, show_progress::Bool = true, progress_interval::Real = 1.0,
                         checkpoint::Union{Nothing, Checkpointing} = nothing, snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
-                        params::AbstractDict = ParamDict(), xmins = nothing, xmaxs = nothing) where {D, W, T}
+                        params::AbstractDict = ParamDict(), patch_loads = get(params, :patch_loads, ()),
+                        xmins = nothing, xmaxs = nothing) where {D, W, T}
     pg = first(devs.parts).pg                         # (every part holds the same cloud: the fields are read from the first)
     P  = typeof(reduce_partial(zero(State{W, T}), 1)) # (the type of the reduction, from the zero state)
     xs, us, ts = _snapshot_slots(Space{D, T}, P, T, snapshots)
     # Core refuses a split stepper with a MOOD recorder. With MOOD disabled, the diagnostic request is ignored as usual.
     fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
+    patches = _patch_objects(patch_loads)
+    patch_data = _patch_storage(patches, fields, pg, snapshots + 1)
     moments()   = host_reduction(reduce_partial, devs)
     step!(t, d) = (devs(t, d); nothing)
-    save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, moments()); us[k])
+    function save!(k, t)
+        _save_patch_loads!(p -> patch_load(devs, p), patches, patch_data, k)
+        _save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, moments())
+        return us[k]
+    end
     finite()    = all(m -> all(isfinite, m), moments())
-    resume = _resume!(ck -> restore_checkpoint!(devs, ck), checkpoint, xs, us, ts, fields)
+    resume = _resume!(ck -> restore_checkpoint!(devs, ck), checkpoint, xs, us, ts, fields; patch_data)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(devs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
-                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(devs), xs, us, ts, fields, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs)
+                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(devs), xs, us, ts, fields, patch_data, resume)...)
+    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs; patch_data)
 end
 
 # Kernel body (see HyperCloudCore's Backend.jl): the reduction of particle `i` over its blocks
