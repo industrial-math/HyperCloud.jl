@@ -52,8 +52,8 @@ the global time, the updated ghost states and the completed updates, from which 
 Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature uses
 `section_samples` uniformly spaced interior samples (default 81). `probes` lists points at which to fit the
 interior pressure. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch
-and optionally set `reference_pressure` to subtract a uniform pressure from the traction. Use this force
-with ghost-state walls. The fit blends aligned ghosts of the selected tag and nearby interior donors.
+and optionally set `reference_pressure` to subtract a uniform pressure from the traction. The force estimate
+requires a ghost-state boundary. The fit blends aligned ghosts of the selected tag and nearby interior donors.
 For steady stopping add `:stop => Dict(:rtol => 2e-4, :mean_velocity => 0.2, :velocity_rtol => 1e-2)` with a force tag,
 two pressure probes and a reference upstream section. After two or more updates, the change in streamwise
 force and in the pressure difference between the first two probes must each be below `rtol` relative to the
@@ -64,8 +64,8 @@ gives positive-x mass flux, integrated density, mass-weighted mean streamwise ve
 extrema, and peak momentum divided by centre density. Pressure probes and the two force components follow
 the requested order and grid axes, respectively. `transfer_bytes` counts the logical payload of metrics,
 validation flags and, on split runs, the compact donor exchange. Normal snapshots, checkpoint traffic and the
-solver's own exchanges are outside this count. The metadata also gives the donor/ghost counts and whether
-the steady condition ended the run.
+solver's own exchanges are outside this count. The metadata also gives the donor and ghost counts and whether
+the steady condition was reached.
 
 This option needs HyperCloudCore's static fit rows. It supports the existing velocity-block device split
 (`:PDE_devices`). Use a static cloud without particle adaptivity. The auxiliary buffers require running

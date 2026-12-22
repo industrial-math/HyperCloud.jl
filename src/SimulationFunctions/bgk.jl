@@ -176,8 +176,11 @@ end
 function _solve(run::_DeviceRun, devs, pg, adaptivity, tmax, dt; params::ParamDict, kwargs...)
     bk = run.bk
     flow = _build_open_flow(params, pg, devs, adaptivity)
-    return solve_equation(devs, bk, tmax, dt; reduce_partial = (U, b) -> block_moments(bk, U, b),
-                          snapshot_fields = _snapshot_fields(params), params = params, open_flow = flow, kwargs...)
+    sim = solve_equation(devs, bk, tmax, dt; reduce_partial = (U, b) -> block_moments(bk, U, b),
+                         snapshot_fields = _snapshot_fields(params), params = params, open_flow = flow, kwargs...)
+    # Diagnostics leave the first part current for snapshots. Preserve the runner's device-selector convention.
+    flow === nothing || HyperCloudCore._activate(last(devs.parts))
+    return sim
 end
 
 _block_form(eq::BGKEquation, W::Int) = BGKBlocks(eq, Val(W))

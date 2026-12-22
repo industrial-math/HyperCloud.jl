@@ -141,6 +141,10 @@ function _open_flow_plan(c, pg::ParticleGrid{2, W, T}) where {W, T}
     force_offset = length(rows)
     areas = Space{2, T}[]
     if c.force_tag !== nothing
+        wall = get(pg.geometry.bc_map, c.force_tag, nothing)
+        if wall isa MirrorBC && wall.op isa DiffuseWall && wall.op.conservative
+            throw(ArgumentError("open-flow force_tag needs a ghost-state wall for its traction fit"))
+        end
         force_rows, areas = _open_force_rows(pg.geometry.shape, c.force_tag, pos, isb, tags,
                                              host_view(pg.core.normals, N), bins, lo, hi, r)
         append!(rows, force_rows)

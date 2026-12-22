@@ -155,4 +155,8 @@ end
     @test first(meta[:history]).force[1] ≈ 0.25 atol=1e-12
     @test first(meta[:history]).force[2] ≈ 0.0 atol=1e-12
     @test all(h.transfer_bytes == 161 for h in meta[:history])
+
+    c[:force_tag] = 4
+    p[:Grid_bc][4] = diffuse_wall(1.0; conservative = true)
+    @test run_simulation(p) === nothing
 end
