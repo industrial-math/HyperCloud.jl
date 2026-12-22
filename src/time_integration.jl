@@ -470,7 +470,8 @@ function solve_equation(
                    adaptivity === nothing || adapt_particles!(pg, adaptivity, scheme_order(div_interp), bs); nothing)
     save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, reduce_all!(), recorder); us[k])
     finite()    = all(m -> all(isfinite, m), reduce_all!())
-    resume = _resume!(ck -> _open_restore!(s -> restore_checkpoint!(pg, bs, s), open_flow, ck), checkpoint, xs, us, ts, fields)
+    restore!(ck) = _open_restore!(s -> restore_checkpoint!(pg, bs, s), open_flow, ck, pg, (timestepper, bs))
+    resume = _resume!(restore!, checkpoint, xs, us, ts, fields)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp, bs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
                                       open_flow, _checkpoint_kw(checkpoint, () -> _open_checkpoint(open_flow, checkpoint_state(pg, bs)),
@@ -503,7 +504,8 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
     step!(t, d) = (devs(t, d); nothing)
     save!(k, t) = (_save_block_data!(xs, us, ts, fields, k, pg, t, remove_ghosts, moments()); us[k])
     finite()    = all(m -> all(isfinite, m), moments())
-    resume = _resume!(ck -> _open_restore!(s -> restore_checkpoint!(devs, s), open_flow, ck), checkpoint, xs, us, ts, fields)
+    restore!(ck) = _open_restore!(s -> restore_checkpoint!(devs, s), open_flow, ck, pg, devs)
+    resume = _resume!(restore!, checkpoint, xs, us, ts, fields)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(devs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
                                       open_flow, open_devices = devs,
@@ -562,6 +564,7 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
     last_log_time = time()
     last_sim_time = t
     stopped = false      # stopped early: the stop has been reported, the final slot is not checked again
+    saved_final = false  # steady stop on a step that already has a scheduled snapshot
 
     min_step = max(T(1e-12), 4 * eps(T)) * tmax_val
     _open_check_interval(open_flow, tmax_val)
@@ -613,7 +616,8 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
             state = save!(snap_counter, t)
             blown_up, growth_warned = _check_snapshot(state, t, tmax_val, k_step, u0_scale, growth_warned)
             snap_counter += 1
-            blown_up && break
+            saved_final = converged
+            (blown_up || saved_final) && break
         end
         (blown_up || converged) && (stopped = true; break)
 
@@ -658,7 +662,7 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
     
     show_progress && finish!(p)
 
-    if snap_counter <= snapshots + 1
+    if !saved_final && snap_counter <= snapshots + 1
         state = save!(snapshots + 1, t)
         # The final slot is checked too (with one snapshot it is the only one after t = 0), unless the run stopped:
         # then it holds the state whose stop was just reported

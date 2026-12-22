@@ -74,7 +74,29 @@ function open_flow_host_reference(params)
                 end
             end
         end
-        return (; pos = collect(pos), u = states(), times = times[2:end], history)
+        return (; pos = collect(pos), u = states(), times = times[2:end], history, gamma = eq.gamma)
+    end
+end
+
+# Reorder a checkpoint without changing the state or the neighbour order within each row.
+function reorder_open_checkpoint(ck, perm)
+    offsets = [0; cumsum(ck.neighbor_counts)]
+    slots = reduce(vcat, [(offsets[i] + 1):offsets[i + 1] for i in perm])
+    fields = (:positions, :volumes, :is_boundary, :tags, :particle_orders, :normals,
+              :wall_distances, :wall_curvatures, :rhos, :neighbor_counts)
+    particles = NamedTuple{fields}(map(k -> getproperty(ck, k)[perm], fields))
+    return merge(ck, particles, (; neighbor_indices = invperm(perm)[ck.neighbor_indices[slots]],
+                                 neighbor_weights = ck.neighbor_weights[slots],
+                                 neighbor_distances = ck.neighbor_distances[slots],
+                                 blocks = vec(reshape(ck.blocks, ck.N, ck.nb)[perm, :])))
+end
+
+function test_open_flow_error(p, message)
+    logs, sim = Test.collect_test_logs(() -> run_simulation(p))
+    @test sim === nothing
+    @test any(logs) do log
+        err = get(log.kwargs, :exception, nothing)
+        err !== nothing && occursin(message, sprint(showerror, first(err)))
     end
 end
 
@@ -88,6 +110,7 @@ end
     history = sim.metadata[:open_flow][:history]
     @test getproperty.(history, :time) == reference.times
     @test all(h.transfer_bytes == 145 for h in history)
+    @test all(h.valid for h in history)
     @test !sim.metadata[:open_flow][:converged]
     for (h, ref) in zip(history, reference.history)
         @test h.pressure ≈ ref.pressure atol=1e-13
@@ -105,6 +128,10 @@ end
     @test [u[1] for u in sim.u[end][outlet]] ≈ ones(length(outlet)) atol=1e-13
     @test maximum(abs, v) > 0.10
 
+    selected = run_simulation(merge(params, Dict(:PDE_devices => [0])))
+    @test (selected.x, selected.u, selected.t) == (sim.x, sim.u, sim.t)
+    @test all(h.transfer_bytes == 145 for h in selected.metadata[:open_flow][:history])
+
     # Restart after the first boundary write and before the second; the diagnostic history also resumes.
     for parts in (nothing, 2)
         p = parts === nothing ? params : merge(params, Dict{Symbol, Any}(:PDE_devices => parts))
@@ -120,7 +147,8 @@ end
             try
                 HC._INTERRUPT_AT_STEP[] = 5
                 @test run_simulation(p) === nothing
-                ck = HC._read_checkpoint(HC.run_checkpoint(p))
+                file = HC.run_checkpoint(p)
+                ck = HC._read_checkpoint(file)
                 @test ck["loop"].t > first(reference.times)
                 @test getproperty.(ck["state"].open_history, :time) == reference.times[1:1]
                 HC._INTERRUPT_AT_STEP[] = 0
@@ -129,12 +157,55 @@ end
                 @test (resumed.x, resumed.u, resumed.t) == (straight.x, straight.u, straight.t)
                 @test resumed.metadata[:open_flow] == straight.metadata[:open_flow]
                 @test resumed.metadata[:restarts] == 1
+
+                # Another build can produce an equivalent cloud ordered differently. Swap one inlet ghost
+                # and one interior particle in the saved state to catch writes through stale ghost indices.
+                saved = ck["state"].state
+                i = findfirst(!, saved.is_boundary)
+                j = findfirst(k -> saved.is_boundary[k] && saved.tags[k] == 1 && saved.positions[k][2] ≈ 0.125,
+                              eachindex(saved.tags))
+                perm = collect(1:saved.N)
+                perm[i], perm[j] = perm[j], perm[i]
+                ck["state"] = merge(ck["state"], (; state = reorder_open_checkpoint(saved, perm)))
+                HC.JLD2.save(file.path, ck)
+                reordered = run_simulation(p)
+                @test reordered.metadata[:restarts] == 1
+                @test reordered.x[end] == straight.x[end][perm]
+                @test maximum(norm, reordered.u[end] .- straight.u[end][perm]) < 3e-12
             finally
                 HC._INTERRUPT_AT_STEP[] = 0
                 set_checkpointing!(nothing)
             end
         end
     end
+end
+
+@testset "Open-flow Maxwellian thermodynamics" begin
+    p = open_flow_channel_params()
+    c = p[:Boundary_open_flow]
+    c[:temperature] = 0.9
+    c[:outlet][:density] = 1.07
+    p[:PDE_gamma] = 1.4
+    p[:IC_c_offset] = (1.0, 0.03, -0.02, 2.4)
+    parsed = HC._open_flow_options(p, Float64)
+    @test parsed.temperature == 0.9
+    @test parsed.outlet.density == 1.07
+    sim = run_simulation(p)
+    @test sim !== nothing
+    reference = HC.with_backend(() -> open_flow_host_reference(p), PolyesterBackend())
+    @test reference.gamma == 1.4
+    outlet = findall(==(2), first.(sim.stats[:tags][end]))
+    @test !isempty(outlet)
+    @test all(u -> u[1] ≈ 1.07, sim.u[end][outlet])
+    @test all(u -> 0.4 * (u[4] - (u[2]^2 + u[3]^2) / (2u[1])) ≈ 1.07 * 0.9, sim.u[end][outlet])
+    velocities(u) = [SVector(v[2], v[3]) / v[1] for v in u[outlet]]
+    @test maximum(norm, velocities(sim.u[end])) > 0.01
+    @test maximum(norm, velocities(sim.u[end]) .- velocities(reference.u)) < 3e-12
+
+    p = open_flow_channel_params()
+    p[:Boundary_open_flow][:temperature] = 10.0
+    p[:tmax] = p[:Boundary_open_flow][:interval]
+    test_open_flow_error(p, "refine or widen the velocity grid")
 end
 
 @testset "Tagged force and steady stopping" begin
@@ -156,7 +227,63 @@ end
     @test first(meta[:history]).force[2] ≈ 0.0 atol=1e-12
     @test all(h.transfer_bytes == 161 for h in meta[:history])
 
+    p[:tmax], p[:snapshots] = 0.048, 4
+    scheduled = run_simulation(p)
+    @test scheduled.metadata[:open_flow][:converged]
+    @test scheduled.t == [0.0, 0.012, 0.024]
+
     c[:force_tag] = 4
     p[:Grid_bc][4] = diffuse_wall(1.0; conservative = true)
     @test run_simulation(p) === nothing
+
+    p[:Grid_bc][4] = diffuse_wall(1.0)
+    p[:Grid_maxs], p[:Grid_Ns] = (1.0, 0.25), (24, 6)
+    p[:Grid_shape] = PolylineShape(
+        [(0.0, 0.0), (0.5, 0.0), (0.5, 0.25), (0.0, 0.25),
+         (0.768, 0.102), (0.773, 0.102), (0.773, 0.107), (0.768, 0.107)],
+        [(1, 2), (2, 3), (3, 4), (4, 1), (5, 6), (6, 7), (7, 8), (8, 5)];
+        tags = [3, 2, 4, 1, 3, 2, 4, 1])
+    test_open_flow_error(p, "force tag 4 facet 7")
+end
+
+@testset "Open-flow diagnostic validity and options" begin
+    p = open_flow_channel_params()
+    c = p[:Boundary_open_flow]
+    for (key, value) in (:interval => true, :temperature => true, :yspan => (0.0, 0.25, 0.5),
+                         :yspan => (false, 0.25), :sections => (true,), :section_samples => true,
+                         :probes => ((true, 0.125),), :reference_pressure => true, :force_tag => true)
+        @test_throws ArgumentError HC._open_flow_options(merge(p, Dict(:Boundary_open_flow => merge(c, Dict(key => value)))), Float64)
+    end
+    for (side, key, value) in ((:inlet, :tag, true), (:inlet, :x, false), (:inlet, :velocity, true),
+                               (:inlet, :velocity, (0.1, false)), (:outlet, :density, true))
+        bad = merge(c, Dict(side => merge(c[side], Dict(key => value))))
+        @test_throws ArgumentError HC._open_flow_options(merge(p, Dict(:Boundary_open_flow => bad)), Float64)
+    end
+    c[:stop] = Dict(:rtol => true, :mean_velocity => 0.1, :velocity_rtol => 0.5)
+    c[:force_tag] = 4
+    @test_throws ArgumentError HC._open_flow_options(p, Float64)
+
+    plan = (; dy = 0.5, probe_offset = 2, force_offset = 4)
+    config = (; sections = [0.0], samples = 1, probes = [(0.0, 0.0), (1.0, 0.0)], pressure_ref = 0.0)
+    part = (; ghosts = Int[], bk = (; eq = (; gamma = 2.0)), sections = [zero(SVector{8, Float64})],
+             probes = zeros(2), forces = [SVector(0.0, 0.0)], areas = [SVector(1.0, 0.0)],
+             fit = (; offsets = collect(1:6), indices = [1, 2, 1, 3, 1], weights = ones(5)),
+             moments = [SVector(1.0, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0),
+                        SVector(1.0, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0),
+                        SVector(1.0, 0.1, 0.0, 0.9, 1.0, 0.0, 1.0)])
+    good, _ = HC._open_measure!(part, plan, config)
+    stop = (; rtol = 10.0, mean_velocity = 0.1, velocity_rtol = 0.1)
+    @test good.valid
+    @test first(good.sections).integrated_density == 0.5
+    @test HC._open_steady(good, good, stop)
+    part.moments[3] = Base.setindex(part.moments[3], 0.0, 4) # negative probe pressure
+    invalid, _ = HC._open_measure!(part, plan, config)
+    @test !invalid.valid
+    @test !HC._open_steady(good, invalid, stop)
+    @test !HC._open_steady(invalid, good, stop)
+    part.moments[3] = part.moments[1]
+    part.moments[2] = zero(part.moments[2]) # no centre density
+    invalid, _ = HC._open_measure!(part, plan, config)
+    @test !invalid.valid
+    @test isnan(first(invalid.sections).peak_momentum_over_center_density)
 end

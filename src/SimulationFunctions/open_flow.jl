@@ -1,34 +1,49 @@
 # A static planar velocity inlet / pressure outlet for the single-gas block run. The indexed fits are built
-# once on the host. An update reads the union of their donors on each part and writes only the selected ghosts.
+# on the host at setup and restore. An update reads the union of their donors and writes only the selected ghosts.
 const _OpenFlowRow{T} = Tuple{Vector{Int}, Vector{T}, T}
+
+function _open_number(::Type{T}, x, name) where {T}
+    x isa Real && !(x isa Bool) || throw(ArgumentError("open-flow $name must be numeric"))
+    return T(x)
+end
 
 function _open_flow_options(params, ::Type{T}) where {T}
     c = _open_flow_options_dict(params[:Boundary_open_flow], (:interval, :yspan, :temperature, :inlet, :outlet),
                                (:sections, :section_samples, :probes, :force_tag, :reference_pressure, :stop))
     ci = _open_flow_options_dict(c.inlet, (:tag, :x, :velocity))
     co = _open_flow_options_dict(c.outlet, (:tag, :x, :density))
-    interval, temperature, density = T(c.interval), T(c.temperature), T(co.density)
+    interval = _open_number(T, c.interval, :interval)
+    temperature = _open_number(T, c.temperature, :temperature)
+    density = _open_number(T, co.density, :density)
     all(x -> isfinite(x) && x > 0, (interval, temperature, density)) ||
         throw(ArgumentError("open-flow interval, temperature and outlet density must be finite and positive"))
-    ylo, yhi = Tuple(T.(c.yspan))
+    c.yspan isa Union{Tuple, AbstractVector} && length(c.yspan) == 2 ||
+        throw(ArgumentError("open-flow yspan requires exactly two endpoints"))
+    ylo, yhi = map(y -> _open_number(T, y, :yspan), c.yspan)
     isfinite(ylo) && isfinite(yhi) && yhi > ylo ||
         throw(ArgumentError("open-flow yspan must be an increasing finite interval"))
-    inlet = (; tag = Int(ci.tag), x = T(ci.x), velocity = ci.velocity)
-    outlet = (; tag = Int(co.tag), x = T(co.x), density)
+    velocity = ci.velocity isa Real ? _open_number(T, ci.velocity, :velocity) :
+               Space{2, T}(map(v -> _open_number(T, v, :velocity), ci.velocity))
+    inlet = (; tag = _open_number(Int, ci.tag, :tag), x = _open_number(T, ci.x, :x), velocity)
+    outlet = (; tag = _open_number(Int, co.tag, :tag), x = _open_number(T, co.x, :x), density)
     inlet.tag != outlet.tag && isfinite(inlet.x) && isfinite(outlet.x) && inlet.x < outlet.x ||
         throw(ArgumentError("open flow needs distinct tags and increasing, finite donor x coordinates"))
-    sections = T[get(c, :sections, ())...]
+    sections = T[_open_number(T, x, :sections) for x in get(c, :sections, ())]
     samples = get(c, :section_samples, 81)
-    samples isa Integer && samples >= 1 || throw(ArgumentError("open-flow section_samples must be a positive integer"))
-    probes = Space{2, T}[Space{2, T}(x) for x in get(c, :probes, ())]
+    samples isa Integer && !(samples isa Bool) && samples >= 1 ||
+        throw(ArgumentError("open-flow section_samples must be a positive integer"))
+    probes = Space{2, T}[Space{2, T}(map(v -> _open_number(T, v, :probes), x)) for x in get(c, :probes, ())]
     force_tag = get(c, :force_tag, nothing)
-    pressure_ref = T(get(c, :reference_pressure, 0))
+    force_tag = force_tag === nothing ? nothing : _open_number(Int, force_tag, :force_tag)
+    pressure_ref = _open_number(T, get(c, :reference_pressure, 0), :reference_pressure)
     all(isfinite, sections) && all(x -> all(isfinite, x), probes) && isfinite(pressure_ref) ||
         throw(ArgumentError("open-flow sections, pressure probes and reference pressure must be finite"))
     stop = get(c, :stop, nothing)
     if stop !== nothing
         stop = _open_flow_options_dict(stop, (:rtol, :mean_velocity, :velocity_rtol))
-        stop = (rtol = T(stop.rtol), mean_velocity = T(stop.mean_velocity), velocity_rtol = T(stop.velocity_rtol))
+        stop = (; rtol = _open_number(T, stop.rtol, :rtol),
+                  mean_velocity = _open_number(T, stop.mean_velocity, :mean_velocity),
+                  velocity_rtol = _open_number(T, stop.velocity_rtol, :velocity_rtol))
         force_tag !== nothing && length(probes) >= 2 && !isempty(sections) ||
             throw(ArgumentError("open-flow stopping needs a force tag, two pressure probes and an upstream section"))
         all(isfinite, values(stop)) && stop.rtol > 0 && stop.velocity_rtol > 0 && !iszero(stop.mean_velocity) ||
@@ -62,7 +77,7 @@ function _open_force_rows(shape::PolylineShape{T}, tag, pos, isb, tags, normals,
         β = g === nothing ? zero(T) : min(one(T), last(g) / core._fit_weight(r * r / 4, r * r, T))
         f = β < one(T) ? core._fit_row(bins, pos, x, r) : nothing
         if g === nothing && f === nothing
-            continue
+            throw(ArgumentError("open-flow force tag $tag facet $k has no aligned ghost or interior support"))
         elseif f === nothing
             row = g
         elseif g === nothing
@@ -175,30 +190,30 @@ mutable struct _OpenFlow{C, P, A, M}
     history::Vector{NamedTuple}
     converged::Bool
 end
-function _build_open_flow(params, pg, stepper, adaptivity)
+function _build_open_flow(params, pg::ParticleGrid{D, W, T}, stepper, adaptivity) where {D, W, T}
     haskey(params, :Boundary_open_flow) || return nothing
     isdefined(HyperCloudCore, :_fit_row) ||
         throw(ArgumentError(":Boundary_open_flow needs HyperCloudCore's static fit rows"))
     adaptivity === nothing && !HyperCloudCore._is_moving(pg) ||
         throw(ArgumentError(":Boundary_open_flow requires a static grid without particle adaptivity"))
-    _build_open_parts(params, pg, stepper)
+    c = _open_flow_options(params, T)
+    plan, parts, combined = _open_flow_storage(c, pg, stepper)
+    return _OpenFlow(c, plan, parts, combined, NamedTuple[], false)
 end
 
-function _build_open_parts(params, pg::ParticleGrid{2, W, T}, (method, bs)::Tuple) where {W, T}
-    c = _open_flow_options(params, T)
+function _open_flow_storage(c, pg, (method, bs)::Tuple)
     p = _open_flow_plan(c, pg)
-    return _OpenFlow(c, _open_plan_metadata(p), (_open_flow_part(p, c, method, bs),), nothing, NamedTuple[], false)
+    return _open_plan_metadata(p), (_open_flow_part(p, c, method, bs),), nothing
 end
 
-function _build_open_parts(params, pg::ParticleGrid{2, W, T}, devs::BlockDevices) where {W, T}
-    c = _open_flow_options(params, T)
+function _open_flow_storage(c, pg, devs::BlockDevices)
     p = _open_flow_plan(c, pg)
     parts = map(devs.parts) do pt
         pt.activate === nothing || pt.activate()
         _open_flow_part(p, c, pt.ts, pt.bs)
     end
-    combined = Vector{eltype(first(parts).moments)}(undef, length(p.donors))
-    return _OpenFlow(c, _open_plan_metadata(p), parts, combined, NamedTuple[], false)
+    combined = length(parts) == 1 ? nothing : Vector{eltype(first(parts).moments)}(undef, length(p.donors))
+    return _open_plan_metadata(p), parts, combined
 end
 
 _open_plan_metadata(p) = (; p.inlet_count, p.dy, p.probe_offset, p.force_offset,
@@ -226,17 +241,25 @@ end
 end
 
 @inline _open_U(u) = SVector(u[1], u[2], u[3], u[4])
-@inline _open_pressure(u::SVector{K, T}, γ) where {K, T} =
-    (γ - one(T)) * (u[4] - T(0.5) * (u[2]^2 + u[3]^2) / u[1])
+@inline _open_positive(x) = isfinite(x) && x > zero(x)
+@inline function _open_pressure(u::SVector{K, T}, γ) where {K, T}
+    _open_positive(u[1]) || return T(NaN)
+    p = (γ - one(T)) * (u[4] - T(0.5) * (u[2]^2 + u[3]^2) / u[1])
+    return _open_positive(p) ? p : T(NaN)
+end
 
 @inline function _open_alpha!(i, alpha, valid, fit, values, velocities, count, rho_out, θ, bk)
     T = typeof(θ)
     u = _open_at(_open_U, i, fit, values, zero(SVector{4, T}))
+    if !_open_positive(u[1])
+        @inbounds valid[i] = false
+        return nothing
+    end
     @inbounds v = i <= count ? velocities[i] : Space{2, T}(u[2], u[3]) / u[1]
     ρ = i <= count ? u[1] : rho_out
     U = SVector(ρ, ρ * v[1], ρ * v[2], ρ * (θ / (bk.eq.gamma - one(T)) + T(0.5) * sum(abs2, v)))
     a, ok = _block_equilibrium_parameters(bk.eq, U)
-    @inbounds alpha[i], valid[i] = a, ok && isfinite(u[1]) && u[1] > 0
+    @inbounds alpha[i], valid[i] = a, ok && _negative_energy_multiplier(a)
     return nothing
 end
 
@@ -260,7 +283,8 @@ end
         mmax = max(mmax, u[2])
     end
     ρcenter = _open_at(@inline(u -> u[1]), start + samples + 1, fit, values, zero(T))
-    @inbounds out[i] = SVector(mom * dy, mass * dy, mom / mass, ρmin, ρmax, umin, umax, mmax / ρcenter)
+    peak = _open_positive(ρcenter) ? mmax / ρcenter : T(NaN)
+    @inbounds out[i] = SVector(mom * dy, mass * dy, mom / mass, ρmin, ρmax, umin, umax, peak)
     return nothing
 end
 
@@ -309,7 +333,8 @@ function _open_apply!(p, plan, c)
     n = length(p.ghosts)
     foreach_particle(_open_alpha!, get_backend(), n,
                      (p.alpha, p.valid, p.fit, p.moments, p.velocities, plan.inlet_count, c.outlet.density, c.temperature, p.bk))
-    all(p.valid) || error("open-flow Maxwellian update failed: donor density is non-positive/non-finite or the velocity grid cannot fit the boundary state")
+    all(p.valid) || error("open-flow Maxwellian update failed: check for non-positive or non-finite donor density. " *
+                         "If the donor density is valid, refine or widen the velocity grid to resolve a decaying boundary Maxwellian.")
     foreach_particle(_open_write!, get_backend(), n * bs.nb,
                      (bs.data, bs.N[], first(bs.blocks) - 1, p.ghosts, p.alpha, p.bk))
 end
@@ -330,7 +355,19 @@ function _open_measure!(p, plan, c)
     force = isempty(p.forces) ? nothing : Tuple(sum(p.forces))
     bytes = length(p.sections) * sizeof(eltype(p.sections)) + length(p.probes) * sizeof(eltype(p.probes)) +
             (force === nothing ? 0 : sizeof(force))
-    return (; sections, pressure, force), bytes
+    valid = all(s -> all(isfinite, values(s)) && s.density_min > 0 && s.integrated_density > 0, sections) &&
+            all(_open_positive, pressure) && (force === nothing || all(isfinite, force))
+    return (; sections, pressure, force, valid), bytes
+end
+
+function _open_steady(metrics, prev, stop)
+    metrics.valid && get(prev, :valid, false) || return false
+    drag = metrics.force[1]
+    dp = metrics.pressure[1] - metrics.pressure[2]
+    prev_dp = prev.pressure[1] - prev.pressure[2]
+    return abs(drag - prev.force[1]) < stop.rtol * abs(drag) &&
+           abs(dp - prev_dp) < stop.rtol * abs(dp) &&
+           abs(first(metrics.sections).mean_velocity / stop.mean_velocity - 1) < stop.velocity_rtol
 end
 
 function _open_update!(flow::_OpenFlow, devs, t)
@@ -365,15 +402,7 @@ function _open_update!(flow::_OpenFlow, devs, t)
     end
     _open_activate(devs, 1)
     stop = flow.config.stop
-    if stop !== nothing && !isempty(flow.history)
-        prev = last(flow.history)
-        drag = metrics.force[1]
-        dp = metrics.pressure[1] - metrics.pressure[2]
-        prev_dp = prev.pressure[1] - prev.pressure[2]
-        flow.converged = abs(drag - prev.force[1]) < stop.rtol * abs(drag) &&
-                         abs(dp - prev_dp) < stop.rtol * abs(dp) &&
-                         abs(first(metrics.sections).mean_velocity / stop.mean_velocity - 1) < stop.velocity_rtol
-    end
+    flow.converged = stop !== nothing && !isempty(flow.history) && _open_steady(metrics, last(flow.history), stop)
     push!(flow.history, (; time = t, metrics..., transfer_bytes = transfer + bytes + length(flow.parts) * sizeof(Bool)))
     return flow.converged
 end
@@ -394,9 +423,14 @@ end
 
 _open_checkpoint(::Nothing, state) = state
 _open_checkpoint(flow::_OpenFlow, state) = (; state, open_history = flow.history)
-_open_restore!(restore!, ::Nothing, state) = restore!(state)
-function _open_restore!(restore!, flow::_OpenFlow, stored)
+_open_restore!(restore!, ::Nothing, state, pg, stepper) = restore!(state)
+function _open_restore!(restore!, flow::_OpenFlow, stored, pg, stepper)
     restore!(stored.state)
+    # Core installs the saved particle order, tags and normals. Rebuild every index and fit from that cloud.
+    devs = stepper isa BlockDevices ? stepper : nothing
+    _open_activate(devs, 1)
+    flow.plan, flow.parts, flow.combined = _open_flow_storage(flow.config, pg, stepper)
+    _open_activate(devs, 1)
     append!(flow.history, stored.open_history)
     return nothing
 end

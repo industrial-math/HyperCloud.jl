@@ -45,25 +45,35 @@ The inlet uses the density fitted on its donor line. A scalar inlet velocity is 
 streamwise profile over `yspan`, zero outside the span. A pair `(ux, uy)` gives a uniform velocity. The outlet
 uses the prescribed density (pressure `density * temperature`) and fits the interior momentum and density
 separately before dividing. Both ends clamp donor coordinates to the transverse span. Only the tagged ghosts
-receive the fitted discrete Maxwellians. Each update takes effect for the following interval. The integrator
+receive the fitted discrete Maxwellians. The velocity grid must resolve a decaying fit for each prescribed state.
+Each update takes effect for the following interval. The integrator
 ends a step at every update time and at the final time, including a partial last interval. A checkpoint preserves
 the global time, the updated ghost states and the completed updates, from which the next update is found.
+The stencil indices and weights are rebuilt from the restored particle cloud.
 
 Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature uses
-`section_samples` uniformly spaced interior samples (default 81). `probes` lists points at which to fit the
-interior pressure. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch
+`section_samples` uniformly spaced interior samples (default 81). For span height `H`, the samples omit both
+endpoints and each has weight `dy = H / (section_samples + 1)`. The weights sum to
+`H * section_samples / (section_samples + 1)`. `probes` lists points at which to fit the interior pressure.
+Pressure probes, section samples and donor lines use a local fit to interior particles within the support radius.
+This allows extrapolation at a surface or outside the cloud where an interior stencil has support.
+Setup fails at points without support. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch
 and optionally set `reference_pressure` to subtract a uniform pressure from the traction. The force estimate
 requires a ghost-state boundary. The fit blends aligned ghosts of the selected tag and nearby interior donors.
+Every tagged facet midpoint must have support from at least one of these sources.
 For steady stopping add `:stop => Dict(:rtol => 2e-4, :mean_velocity => 0.2, :velocity_rtol => 1e-2)` with a force tag,
 two pressure probes and a reference upstream section. After two or more updates, the change in streamwise
 force and in the pressure difference between the first two probes must each be below `rtol` relative to the
 current value. The first section's mean velocity must be within `velocity_rtol` relative to `mean_velocity`.
+Both updates must have valid diagnostics.
 
 `sim.metadata[:open_flow][:history]` records each update time and pre-update diagnostics. Each section
 gives positive-x mass flux, integrated density, mass-weighted mean streamwise velocity, density and velocity
 extrema, and peak momentum divided by centre density. Pressure probes and the two force components follow
-the requested order and grid axes, respectively. `transfer_bytes` counts the logical payload of metrics,
-validation flags and, on split runs, the compact donor exchange. Normal snapshots, checkpoint traffic and the
+the requested order and grid axes, respectively. The history flag `valid` marks finite diagnostics with positive
+section densities and probe pressures. An invalid pressure donor or section centre density produces a NaN in
+the corresponding fitted pressure or peak ratio. `transfer_bytes` counts the logical payload of metrics,
+validation flags and, for multiple device parts, the compact donor exchange. Normal snapshots, checkpoint traffic and the
 solver's own exchanges are outside this count. The metadata also gives the donor and ghost counts and whether
 the steady condition was reached.
 

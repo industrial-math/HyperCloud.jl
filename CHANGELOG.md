@@ -4,9 +4,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
-- Added `:Boundary_open_flow` for static 2-D single-gas BGK block runs. Velocity-inlet and pressure-outlet
+- The new `:Boundary_open_flow` configuration key is a minor feature for static 2-D single-gas BGK block runs.
+  It requires the accompanying HyperCloudCore static fit rows. Velocity-inlet and pressure-outlet
   ghosts update at fixed intervals from interior moments. Device runs reduce and write the blocks on device,
-  split runs exchange only the stencil donors’ moments, and checkpoints preserve the update schedule and history.
+  runs with multiple parts exchange only the stencil donors’ moments, and checkpoints preserve the update schedule
+  and history while rebuilding stencils from the restored cloud.
 
 ## [0.10.1] - 2026-12-21
 

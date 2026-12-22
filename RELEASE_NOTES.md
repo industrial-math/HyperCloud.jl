@@ -7,8 +7,9 @@ release may break.
 
 ## Unreleased
 
-- Set `:Boundary_open_flow` for lagged velocity inlets and pressure outlets on 2-D BGK block runs, including
-  split device runs. The update history includes fluxes, pressure probes and optional tagged wall force.
+- Lagged velocity inlets and pressure outlets are a minor feature for 2-D BGK block runs, including split
+  device runs. The new `:Boundary_open_flow` configuration key requires HyperCloudCore's new static fit
+  rows. The update history includes fluxes, pressure probes and optional tagged wall force.
 
 ## 0.10.1 - 2026-12-21
 
