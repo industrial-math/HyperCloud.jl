@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-22
+
 - Runs warn when conservative wall pairs can underpredict shear at a sliding diffuse wall. See the
   [wall guide](docs/src/walls.md) for mirror-only walls and the shared planar closure.
 - `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
