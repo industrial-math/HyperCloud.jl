@@ -10,10 +10,18 @@ release may break.
 - Use `diffuse_wall(Tw; velocity_field = RigidWallRotation(center, omega))` on a static patch
   to prescribe rotation. Use full accommodation and a fixed temperature with `conservative = true`.
 - Partially accommodating mixture walls with prescribed velocity fields avoid a compiler crash on six-node velocity grids.
+- Conservative pair closure also warns about tangential sliding prescribed by a velocity field.
 
+## 0.10.2 - 2026-12-22
+
+- Runs warn when conservative wall pairs can underpredict shear at a sliding diffuse wall. See the
+  [wall guide](docs/src/walls.md) for mirror-only walls and the shared planar closure.
 - `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
 - Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
 - Requires the HyperCloudCore release with `PatchLoad` and `prepare_patch_loads!`. Patch checkpoints validate the original definitions on resume. The checkpoint stores patch series separately from snapshot fields.
+- Lagged velocity inlets and pressure outlets are a minor feature for 2-D BGK block runs, including split
+  device runs. The new `:Boundary_open_flow` configuration key requires HyperCloudCore's new static fit
+  rows. The update history includes fluxes, pressure probes and optional tagged wall force.
 
 ## 0.10.1 - 2026-12-21
 

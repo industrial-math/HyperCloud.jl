@@ -204,3 +204,49 @@ function _run_flux(flux_conf::Dict, context::Dict; first_block::Int = 1)
     end
     return walls
 end
+
+const _SLIDING_WALL_WARNING_COUNT = Threads.Atomic{Int}(0)
+
+function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M, T}
+    D == 1 && return nothing
+    velocities = Dict{Int, Space{D, T}}()
+    fields = Dict{Int, Any}()
+    for (tag, bc) in pg.geometry.bc_map
+        wall = HyperCloudCore._wall_op(bc)
+        wall isa DiffuseWall && wall.conservative && !(tag in shared) || continue
+        field = HyperCloudCore.wall_velocity_field(wall)
+        if field === nothing
+            velocity = _slip_velocity(wall, Val(D), T)
+            iszero(velocity) || (velocities[tag] = velocity)
+        else
+            fields[tag] = field
+        end
+    end
+    isempty(velocities) && isempty(fields) && return nothing
+
+    N = pg.meta.N
+    on_host(a) = host_view(a, N)
+    tags, normals = map(on_host, (pg.core.tags, pg.core.normals))
+    field_geometry = isempty(fields) ? nothing : map(on_host, (pg.core.positions, pg.core.wall_distances, pg.core.is_boundary))
+    for i in 1:N
+        tag = tags[i]
+        normal = normals[i]
+        velocity = get(velocities, tag, nothing)
+        if velocity === nothing
+            field = get(fields, tag, nothing)
+            field === nothing && continue
+            positions, distances, is_boundary = field_geometry
+            is_boundary[i] || continue
+            # wall_faces has validated the field at these same ghost feet.
+            foot = HyperCloudCore._wall_foot(positions[i], normal, distances[i])
+            velocity = Space{D, T}(field(foot))
+        end
+        tangent = velocity - dot(velocity, normal) * normal
+        maximum(abs, tangent) > 8 * eps(T) * maximum(abs, velocity) || continue
+        # Give each affected run its own logging ID so maxlog also works across repeated runs.
+        run_id = Threads.atomic_add!(_SLIDING_WALL_WARNING_COUNT, 1)
+        @warn "Conservative diffuse wall tag $tag has tangential velocity. The pair closure gave 16.7% lower shear in a free-molecular channel. See 'Known limitation: sliding walls' in the HyperCloud wall guide." maxlog=1 _id=(:conservative_sliding_wall, run_id)
+        return nothing
+    end
+    return nothing
+end

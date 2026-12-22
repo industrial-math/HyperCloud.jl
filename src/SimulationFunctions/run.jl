@@ -82,6 +82,12 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         context[:D] = get_D(eq)
         context[:Tableau] = build_tableau(conf.Time, context)
         run, IC = _setup!(context, physics, eq, conf, params)
+        if haskey(params, :Boundary_open_flow)
+            run isa _BlockForm && run.bk isa BGKBlocks{2} ||
+                throw(ArgumentError(":Boundary_open_flow requires a 2-D single-gas BGK run with :PDE_block_width"))
+            haskey(context, :MemoryLimit) &&
+                throw(ArgumentError(":Boundary_open_flow buffers are not included in the reserved-memory budget"))
+        end
 
         # 2. Geometry & Grid
         return _build_run_domain(conf.Grid, context) do geom
@@ -102,6 +108,9 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             context[:Limiter] = build_limiter(conf.Limiter, context)
             context[:MOOD]    = build_mood(conf.MOOD, context)
             context[:Scheme]  = build_scheme(scheme_conf, context)
+            if context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
+                _warn_sliding_wall_pairs(pg, shared)
+            end
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
