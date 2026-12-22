@@ -116,6 +116,7 @@ function _build_stepper!(context::Dict, run::_BlockRun, conf, params::ParamDict,
     _exact_sizes!(pg, adaptivity, context[:Scheme])
     bs = BlockState(bk, pg; storage = context[:Storage])
     if haskey(context, :MemoryLimit)
+        _prepare_patch_load_budget!(bk, pg, params)
         rkw = (; limit = context[:MemoryLimit]::Integer)
         haskey(context, :MemoryTolerance)  && (rkw = (; rkw..., tolerance = context[:MemoryTolerance]::Real))
         haskey(context, :SlotsPerParticle) && (rkw = (; rkw..., slots_per_particle = context[:SlotsPerParticle]::Real))
