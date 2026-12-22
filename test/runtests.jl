@@ -285,7 +285,7 @@ const KNOWN_BROKEN_METHODS = Dict{String, String}()
 # sims_walls_devices.jl are apart from sims_walls.jl, the BGK runs of sims_bgk.jl apart from the block form).
 const TEST_GROUPS = [
     "walls-conservative" => ["walls_conservative.jl"],
-    "sims-bgk"           => ["blocks.jl"],
+    "sims-bgk"           => ["blocks.jl", "open_flow.jl"],
     "walls"              => ["sims_walls.jl"],
     "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl", "sims_bgk.jl"],
     "units"              => ["units.jl", "param_identity.jl", "surface_files.jl", "bugs_kinetic.jl", "bugs_decisions.jl", "bugs_bgk_threading.jl", "sims_walls_devices.jl", "wall_options.jl"],

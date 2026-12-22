@@ -511,10 +511,12 @@ function solve_equation(
     params::AbstractDict = ParamDict(),
     patch_loads = get(params, :patch_loads, ()),
     xmins = nothing,
-    xmaxs = nothing
+    xmaxs = nothing,
+    open_flow = nothing
 ) where {D, W, T}
     # the type of the reduction from particle 1's blocks (a host copy of nb states, not of the state)
-    R  = typeof(reduce(Array(copy(view(parent(bs.data), 1:bs.N[]:(bs.nb * bs.N[])))), 1, bs.nb, 1))
+    R = open_flow === nothing ? typeof(reduce(Array(copy(view(parent(bs.data), 1:bs.N[]:(bs.nb * bs.N[])))), 1, bs.nb, 1)) :
+                                SVector{D + 2, T}
     xs, us, ts = _snapshot_slots(Space{D, T}, R, T, snapshots)
     recorder = _mood_recorder(timestepper, snapshots + 1)
     fields = _field_storage(snapshot_fields, pg, snapshots + 1, recorder; requested = _mood_requested(timestepper, params))
@@ -539,11 +541,14 @@ function solve_equation(
         return us[k]
     end
     finite()    = all(m -> all(isfinite, m), reduce_all!())
-    resume = _resume!(ck -> restore_checkpoint!(pg, bs, ck), checkpoint, xs, us, ts, fields; patch_data)
+    restore!(ck) = _open_restore!(s -> restore_checkpoint!(pg, bs, s), open_flow, ck, pg, (timestepper, bs))
+    resume = _resume!(restore!, checkpoint, xs, us, ts, fields; patch_data)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(pg, eq, div_interp, bs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
-                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(pg, bs), xs, us, ts, fields, patch_data, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder; patch_data)
+                                      open_flow, _checkpoint_kw(checkpoint, () -> _open_checkpoint(open_flow, checkpoint_state(pg, bs)),
+                                                                xs, us, ts, fields, patch_data, resume)...)
+    sim = _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs, recorder; patch_data)
+    return _open_metadata!(sim, open_flow)
 end
 
 """
@@ -561,7 +566,7 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
                         snapshots::Integer = 10, remove_ghosts::Bool = false, show_progress::Bool = true, progress_interval::Real = 1.0,
                         checkpoint::Union{Nothing, Checkpointing} = nothing, snapshot_fields = DEFAULT_SNAPSHOT_FIELDS,
                         params::AbstractDict = ParamDict(), patch_loads = get(params, :patch_loads, ()),
-                        xmins = nothing, xmaxs = nothing) where {D, W, T}
+                        xmins = nothing, xmaxs = nothing, open_flow = nothing) where {D, W, T}
     pg = first(devs.parts).pg                         # (every part holds the same cloud: the fields are read from the first)
     P  = typeof(reduce_partial(zero(State{W, T}), 1)) # (the type of the reduction, from the zero state)
     xs, us, ts = _snapshot_slots(Space{D, T}, P, T, snapshots)
@@ -569,7 +574,7 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
     fields = _field_storage(snapshot_fields, pg, snapshots + 1; requested = get(params, :MOOD_diagnostics, false) === true)
     patches = _patch_objects(patch_loads)
     patch_data = _patch_storage(patches, fields, pg, snapshots + 1)
-    moments()   = host_reduction(reduce_partial, devs)
+    moments()   = open_flow === nothing ? host_reduction(reduce_partial, devs) : _open_snapshot_moments(devs)
     step!(t, d) = (devs(t, d); nothing)
     function save!(k, t)
         _save_patch_loads!(p -> patch_load(devs, p), patches, patch_data, k)
@@ -577,11 +582,15 @@ function solve_equation(devs::BlockDevices{D, W, T}, eq, tmax::Real, dt::Real; r
         return us[k]
     end
     finite()    = all(m -> all(isfinite, m), moments())
-    resume = _resume!(ck -> restore_checkpoint!(devs, ck), checkpoint, xs, us, ts, fields; patch_data)
+    restore!(ck) = _open_restore!(s -> restore_checkpoint!(devs, s), open_flow, ck, pg, devs)
+    resume = _resume!(restore!, checkpoint, xs, us, ts, fields; patch_data)
     k_step, elapsed_time = _time_loop(step!, () -> get_time_step(devs), save!, finite,
                                       T(tmax), T(dt), is_cfl, Int(snapshots), show_progress, progress_interval;
-                                      _checkpoint_kw(checkpoint, () -> checkpoint_state(devs), xs, us, ts, fields, patch_data, resume)...)
-    return _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs; patch_data)
+                                      open_flow, open_devices = devs,
+                                      _checkpoint_kw(checkpoint, () -> _open_checkpoint(open_flow, checkpoint_state(devs)),
+                                                     xs, us, ts, fields, patch_data, resume)...)
+    sim = _run_result(xs, us, ts, fields, k_step, elapsed_time, pg, tmax, params, checkpoint, xmins, xmaxs; patch_data)
+    return _open_metadata!(sim, open_flow)
 end
 
 # Kernel body (see HyperCloudCore's Backend.jl): the reduction of particle `i` over its blocks
@@ -606,7 +615,7 @@ const _INTERRUPT_EXCEPTION = Ref{Exception}(ErrorException("the run was killed (
 # step (not after a stop). `elapsed` includes the wall time of the attempts before a resume.
 function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T, is_cfl::Bool, snapshots::Int,
                     show_progress::Bool, progress_interval::Real; resume = nothing, checkpoint! = nothing,
-                    every::Real = Inf) where {T}
+                    every::Real = Inf, open_flow = nothing, open_devices = nothing) where {T}
     t_snap = range(zero(T), tmax_val, length=snapshots+1)
     if resume === nothing
         snap_counter = 1
@@ -633,8 +642,10 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
     last_log_time = time()
     last_sim_time = t
     stopped = false      # stopped early: the stop has been reported, the final slot is not checked again
+    saved_final = false  # steady stop on a step that already has a scheduled snapshot
 
     min_step = max(T(1e-12), 4 * eps(T)) * tmax_val
+    _open_check_interval(open_flow, tmax_val)
     elapsed_time = @elapsed while t < tmax_val
         dt_step = is_cfl ? dt_inp * cfl_step() : dt_inp
         # A collapsed or non-finite step (NaN states, unbounded wave speeds) ends the run early, so no NaN
@@ -659,7 +670,8 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
             stopped = true
             break
         end
-        remaining = tmax_val - t
+        target = _open_next_time(open_flow, tmax_val)
+        remaining = target - t
         # Absorb a rounding-sized remainder into the last step. Also bound the adjustment relative
         # to the proposed step so that a very small CFL step cannot be appreciably enlarged.
         last_step = remaining - dt_step <= min(min_step, dt_step / 1000)
@@ -667,10 +679,12 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
 
         step!(t, dt_val)
 
-        t = last_step ? tmax_val : t + dt_val
+        t = last_step ? target : t + dt_val
         k_step += 1
         k_step == _INTERRUPT_AT_STEP[] && throw(_INTERRUPT_EXCEPTION[])    # (tests: killed before the snapshot and checkpoint)
 
+        # Update before checkpointing so the stored distribution and the update counter refer to the same time.
+        converged = last_step && _open_update!(open_flow, open_devices, t)
         blown_up = false
         # (a snapshot time counts as reached up to round-off of the summed steps: within a thousandth of the step, and
         # the resolution of the time. Without it a run with a fixed step that divides the snapshot interval stored a
@@ -680,9 +694,10 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
             state = save!(snap_counter, t)
             blown_up, growth_warned = _check_snapshot(state, t, tmax_val, k_step, u0_scale, growth_warned)
             snap_counter += 1
-            blown_up && break
+            saved_final = converged
+            (blown_up || saved_final) && break
         end
-        blown_up && (stopped = true; break)
+        (blown_up || converged) && (stopped = true; break)
 
         if checkpoint! !== nothing && time() - last_checkpoint >= every
             checkpoint!((; t, k_step, snap_counter, u0_scale, growth_warned, elapsed = elapsed_before + (time() - t_start), restarts))
@@ -725,7 +740,7 @@ function _time_loop(step!, cfl_step, save!, state_finite, tmax_val::T, dt_inp::T
     
     show_progress && finish!(p)
 
-    if snap_counter <= snapshots + 1
+    if !saved_final && snap_counter <= snapshots + 1
         state = save!(snapshots + 1, t)
         # The final slot is checked too (with one snapshot it is the only one after t = 0), unless the run stopped:
         # then it holds the state whose stop was just reported

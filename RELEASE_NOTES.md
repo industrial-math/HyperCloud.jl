@@ -10,6 +10,9 @@ release may break.
 - `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
 - Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
 - Requires the HyperCloudCore release with `PatchLoad` and `prepare_patch_loads!`. Patch checkpoints validate the original definitions on resume. The checkpoint stores patch series separately from snapshot fields.
+- Lagged velocity inlets and pressure outlets are a minor feature for 2-D BGK block runs, including split
+  device runs. The new `:Boundary_open_flow` configuration key requires HyperCloudCore's new static fit
+  rows. The update history includes fluxes, pressure probes and optional tagged wall force.
 
 ## 0.10.1 - 2026-12-21
 
