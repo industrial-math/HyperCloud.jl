@@ -29,7 +29,8 @@ For example, measure the fluid force on tag 1 of a 1-D domain with
 Read the time series from `sim.stats[:patch_1_fx]`. In 2-D the additional statistics
 are `:patch_1_fy` and `:patch_1_torque`. In 3-D the force has three components and torque
 uses `:patch_1_tx`, `:patch_1_ty` and `:patch_1_tz`. Loads use the stored state and its ghosts
-at the snapshot time, and their series continue from checkpoints.
+at the snapshot time, and their series continue from checkpoints. Like the body
+statistics, each scalar load component is broadcast across the stored state components.
 
 ## `PDE_` — equation
 
