@@ -180,6 +180,47 @@ end
     end
 end
 
+@testset "Open flow and snapshot patch loads resume together" begin
+    @testset "PDE_devices = $parts" for parts in (nothing, 2)
+        p = open_flow_channel_params()
+        parts === nothing || (p[:PDE_devices] = parts)
+        p[:patch_loads] = Dict(1 => Dict(:facets => [((0.0, 0.125), (-1.0, 0.0), 0.25)]))
+        p[:snapshot_fields] = (:tags, :volumes)
+        straight = run_simulation(p)
+        @test straight !== nothing
+        fx = first.(straight.stats[:patch_1_fx])
+        @test fx[1] ≈ -0.25
+        @test abs(fx[2] - fx[1]) > 1e-5
+
+        mktempdir() do dir
+            set_checkpointing!(dir; every = 1e-9)
+            try
+                HC._INTERRUPT_AT_STEP[] = 6
+                @test run_simulation(p) === nothing
+                ck = HC._read_checkpoint(HC.run_checkpoint(p))
+                @test ck["snapshot_slots"] == [1, 2]
+                @test Set(keys(ck["fields"])) == Set(p[:snapshot_fields])
+                @test only(keys(ck["patch_loads"])) == 1
+                @test first.(ck["patch_loads"][1].samples) == fx[1:2]
+                @test getproperty.(ck["state"].open_history, :time) == [p[:Boundary_open_flow][:interval]]
+
+                HC._INTERRUPT_AT_STEP[] = 0
+                resumed = run_simulation(p)
+                @test resumed !== nothing
+                @test resumed.metadata[:restarts] == 1
+                @test resumed.metadata[:open_flow] == straight.metadata[:open_flow]
+                @test (resumed.x, resumed.u, resumed.t) == (straight.x, straight.u, straight.t)
+                for name in (:patch_1_fx, :patch_1_fy, :patch_1_torque)
+                    @test resumed.stats[name] == straight.stats[name]
+                end
+            finally
+                HC._INTERRUPT_AT_STEP[] = 0
+                set_checkpointing!(nothing)
+            end
+        end
+    end
+end
+
 @testset "Open-flow Maxwellian thermodynamics" begin
     p = open_flow_channel_params()
     c = p[:Boundary_open_flow]

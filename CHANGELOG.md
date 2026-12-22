@@ -4,6 +4,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Block BGK runs with `:PDE_devices` support pairwise conservative diffuse walls with full accommodation and prescribed static faces, using the corresponding HyperCloudCore support.
+- Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
+- Patch loads require a HyperCloudCore release containing `PatchLoad` and `prepare_patch_loads!`. Raise the Core compat bound to that release before shipping HyperCloud. Patch checkpoints store definitions and samples under `patch_loads`, separate from the per-particle `fields`. Replace any patch checkpoints from the earlier development layout. Resume checks the patch definitions and sample widths. Generated load statistic names are reserved when the corresponding patch is requested.
 - The new `:Boundary_open_flow` configuration key is a minor feature for static 2-D single-gas BGK block runs.
   It requires the accompanying HyperCloudCore static fit rows. Velocity-inlet and pressure-outlet
   ghosts update at fixed intervals from interior moments. Device runs reduce and write the blocks on device,
