@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- Runs warn when conservative wall pairs can underpredict shear at a sliding diffuse wall. See the
+  [wall guide](docs/src/walls.md) for mirror-only walls and the shared planar closure.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,

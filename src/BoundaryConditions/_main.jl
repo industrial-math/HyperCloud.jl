@@ -245,6 +245,9 @@ that are a quadrature up to the wall, `:Grid_volumes => :mls`: with the default 
 not the mass. For walls with full accommodation, at rest or moving (`Moving` pieces, free bodies: the pair is then closed
 in the frame of the wall and carries the flux of its motion), with a temperature of their own or `:gas`.
 
+The per-pair closure can underpredict shear at a tangentially sliding wall, including a constant-velocity lid.
+See [Known limitation: sliding walls](@ref) for measured errors and alternatives.
+
 On fixed 2-D or 3-D boxes, the experimental run parameter `:Flux_shared_wall_tags => (3, 4)` shares one emission
 density per particle, face and species on the selected faces. Use a fixed wall temperature, full accommodation
 and velocity tangential to the face, for example `velocity = (0.1, 0.0)` on tag 4. Accepted groups close the

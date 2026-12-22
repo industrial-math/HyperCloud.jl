@@ -4,6 +4,35 @@
 # are in runtests.jl.)
 
 @testset "Walls" begin
+    @testset "Sliding-wall pair closure warning" begin
+        rest = (1.0, 0.0, 0.0, 1.0)
+        params = merge(bgk_wall_base(; tmax = 0.002), Dict{Symbol, Any}(
+            :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => 8, :PDE_vmax => 4.0,
+            :Grid_mins => (0.0, 0.0), :Grid_maxs => (1.0, 1.0), :Grid_Ns => (8, 8),
+            :Grid_periodic => (true, false), :Grid_randomness_factor => (0.0, 0.0),
+            :Grid_volumes => :mls, :IC_uL => rest, :IC_uR => rest,
+            :IC_p0 => (0.5, 0.5), :IC_n => (1.0, 0.0), :Scheme_streamed => true))
+        stationary = diffuse_wall(1.0; conservative = true)
+        sliding = diffuse_wall(1.0; conservative = true, velocity = (0.04, 0.0))
+        channel(bottom, top; shared = ()) = run_bgk_simulation(merge(params, Dict{Symbol, Any}(
+            :Grid_bc => BCD(3 => bottom, 4 => top), :Flux_shared_wall_tags => shared)))
+
+        lid_warning = (:warn, r"tag 4 .*16\.7%.*Known limitation: sliding walls")
+        # Keep the logger active across runs to verify maxlog does not hide a later run's warning.
+        @test_logs lid_warning (:warn, r"tag [34] .*16\.7%") min_level = Base.CoreLogging.Warn begin
+            @test channel(stationary, sliding) !== nothing
+            @test channel(sliding, sliding) !== nothing
+        end
+
+        for top in (stationary,
+                    diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.0)),
+                    diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.04)),
+                    diffuse_wall(1.0; velocity = (0.04, 0.0)))
+            @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, top)) !== nothing
+        end
+        @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, sliding; shared = (3, 4))) !== nothing
+    end
+
     @testset "Conservative diffuse walls (`conservative = true`): every wall pair a wall face, the content of a closed vessel" begin
         HCC = HyperCloudCore
         w1 = diffuse_wall(1.0; conservative = true)
