@@ -106,6 +106,56 @@ function check_grazing_hooks()
     apply_partial(wd) = WallCore.block_wall_apply(wd, mb, point_state, b, params, wall, rows, 1, nb, 1)
     @test apply_partial(partial_constant)[j] == 1
     @test apply_partial(partial_field) == apply_partial(partial_constant)
+
+    check_grazing_mixture_hooks(op, constant, WallPoint(wall.position, n, wall.distance, zero(n)))
+end
+
+function check_grazing_mixture_hooks(op, constant, wall)
+    # A zero node in each species tests the fully diffuse mixture apply and split
+    # incident flux with the same projection and zero geometric wall velocity.
+    odd_grid = velocity_grid(:uniform, 5, 3.0)
+    mix = BGKMixture(Val(2), (1.0, 2.0), [20.0 1.0; 1.0 17.0], (odd_grid, odd_grid); gamma = 2.0, epsilon = 0.1)
+    mb = MixtureBlocks(mix, Val(5))
+    fm = HyperCloud._cat(map(s -> first(equilibrium(s, SVector(1.0, 0.1, 0.3, 1.3))), mix.species))
+    nb = length(fm) ÷ 5
+    rows = [SVector{5}(ntuple(i -> fm[(block - 1) * 5 + i], 5)) for block in 1:nb]
+    grazing = SVector(0.0, 0.0, 1.0, 0.0, 0.0)
+    params = WallCore.block_wall_reduce(constant, mb, rows, 1, nb, 1, wall, rows)
+    @test all(params.ok)
+    for (block, flux_slot) in ((3, 1), (8, 6))
+        applied = WallCore.block_wall_apply(constant, mb, grazing, block, params, wall, nothing, 1, nb, 1)
+        @test applied[3] == 1
+        @test WallCore.block_wall_apply(op, mb, grazing, block, params, wall, nothing, 1, nb, 1) == applied
+        partial = WallCore.block_wall_partial(constant, mb, grazing, block, wall, grazing)
+        @test partial[flux_slot] > 0
+        @test WallCore.block_wall_partial(op, mb, grazing, block, wall, grazing) == partial
+    end
+end
+
+@testset "Six-node mixture ghost in a fresh process" begin
+    # Julia's LLVM SLP vectorizer could crash while first compiling this wall.
+    script = """
+        using HyperCloud, StaticArrays
+        grid = velocity_grid(:uniform, 6, 4.0)
+        mix = BGKMixture(Val(2), (1.0, 2.0), [20.0 1.0; 1.0 17.0], (grid, grid); epsilon = 0.1)
+        f = HyperCloud._cat(map(s -> first(equilibrium(s, SVector(1.0, 0.1, 0.3, 1.3))), mix.species))
+        wall = WallPoint(SVector(0.5, 0.2), SVector(0.6, 0.8), 0.05, SVector(0.0, 0.0))
+        rotation = RigidWallRotation((0.0, 0.0), 0.04)
+        op = diffuse_wall(1.0; velocity_field = rotation, accommodation = 0.6).op
+        println(sum(op(mix, f, wall, f)))
+        kernel_op = HyperCloudCore.kernel_tables(Array, op)
+        println(sum(kernel_op(mix, f, wall, f)))
+        """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=1
+           --optimize=2 --check-bounds=yes -e $script`
+    mktemp() do _, output
+        proc = run(pipeline(ignorestatus(cmd); stdout = output))
+        @test success(proc)
+        if success(proc)
+            # The constant wall at the projected velocity (-0.01472, 0.01104).
+            @test parse.(Float64, readlines(seekstart(output))) ≈ fill(2.129190738657449, 2) rtol = 64eps()
+        end
+    end
 end
 
 @testset "Prescribed diffuse wall velocity" begin

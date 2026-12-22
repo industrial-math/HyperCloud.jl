@@ -11,6 +11,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   at ghost feet for reflection and conservative emission, and at surface quadrature points for kinetic traction.
   Conservative fields require full accommodation and a fixed wall temperature.
 
+### Fixed
+
+- Avoid a Julia compiler crash when evaluating a partially accommodating mixture wall with a prescribed velocity field
+  on a six-node-per-axis velocity grid.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

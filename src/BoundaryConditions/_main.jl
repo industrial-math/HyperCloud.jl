@@ -296,7 +296,8 @@ end
 # the type. The kernels of a fully diffuse wall (`FULL = true`, accommodation 1: most walls) contain no specular share,
 # no reflection off the velocity grid and no parameters of it. The partial form (`FULL = false`) in the block pipeline
 # selects reflected components with static indices on a GPU and reuses the Newton call site across the fits of each species.
-struct _DiffuseKernel{FULL, T, V}
+# `HOST_FIELD` selects the compiler workaround for a prescribed field on host storage.
+struct _DiffuseKernel{FULL, T, V, HOST_FIELD}
     temperature::T
     velocity::V
     accommodation::T
@@ -305,8 +306,9 @@ const _FullDiffuse = _DiffuseKernel{true}
 const _PartialDiffuse = _DiffuseKernel{false}
 # (the operator in either form: the methods of the wall are written for both)
 const _AnyDiffuse = Union{DiffuseWall, _DiffuseKernel}
-Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V}) where {T, V} =
-    _DiffuseKernel{wd.accommodation == 1, T, V}(wd.temperature, wd.velocity, wd.accommodation)
+Adapt.adapt_structure(::KernelTables{AT}, wd::DiffuseWall{T, V}) where {AT, T, V} =
+    _DiffuseKernel{wd.accommodation == 1, T, V, AT === Array && V <: _PrescribedWallVelocity}(
+        wd.temperature, wd.velocity, wd.accommodation)
 # Whether the type says that the wall is fully diffuse (the plain operator: its accommodation decides at run time)
 @inline _fully_diffuse(::DiffuseWall) = false
 @inline _fully_diffuse(::_DiffuseKernel{FULL}) where {FULL} = FULL
@@ -394,11 +396,15 @@ end
     _cat(map(@inline((s, b) -> _specular(s, b, wall.normal, wall.velocity)), eq.species, _blocks(eq, f)))
 
 @inline (wd::_AnyDiffuse)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}) where {D, M, T} = wd(eq, f, wall, f)
+@inline _host_field_projection(wd::DiffuseWall) = wd.velocity isa _PrescribedWallVelocity
+@inline _host_field_projection(::_DiffuseKernel{FULL, T, V, HOST_FIELD}) where {FULL, T, V, HOST_FIELD} = HOST_FIELD
+
 @inline function (wd::_AnyDiffuse)(eq::BGKMixture{D, M, T}, f::State{M, T}, wall::WallPoint{D, T}, fw::State{M, T}) where {D, M, T}
     # (a wall at the gas temperature: that of the mixture at the wall point, for every species)
     Tw = _gas_wall(wd) ? _mixture_temperature(eq, species_moments(eq, fw)) : T(wd.temperature)
     Tw > zero(T) || return f
-    w = _diffuse_velocity(wd, wall)
+    # On the host, separate the field projection from the species ghost code to avoid a crash in LLVM 20's SLP vectorizer.
+    w = _host_field_projection(wd) ? (@noinline _diffuse_velocity(wd, wall)) : _diffuse_velocity(wd, wall)
     return _cat(map(eq.species, _blocks(eq, f), _blocks(eq, fw), Tuple(eq.masses)) do s, b, bw, m
         @inline
         _diffuse_ghost(_species_wall(wd, eq, m, Tw), s, b, bw, wall.normal, w)
@@ -407,8 +413,8 @@ end
 
 @inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, D, M, T} =
     DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.conservative)
-@inline _species_wall(wd::_DiffuseKernel{FULL, Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {FULL, Tw, V, D, M, T} =
-    _DiffuseKernel{FULL, T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
+@inline _species_wall(wd::_DiffuseKernel{FULL, Tw, V, HOST_FIELD}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {FULL, Tw, V, HOST_FIELD, D, M, T} =
+    _DiffuseKernel{FULL, T, V, HOST_FIELD}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
 
 # -------------------------------------------------------------------------
 # Host-side checks before a run

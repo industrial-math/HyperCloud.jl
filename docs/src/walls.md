@@ -46,6 +46,11 @@ params[:Grid_bc] = Dict(
 params[:Grid_volumes] = :mls
 ```
 
+Torque accuracy with conservative closure is under study. The fitted traction
+still needs to be compared with the angular momentum exchanged at the numerical
+wall. In the mirror-only free-molecular case, the torque estimated from both walls
+agreed with the analytic reference within 0.15 %.
+
 [`RigidWallRotation`](@extref HyperCloudCore HyperCloudCore.RigidWallRotation) also takes
 an axis point, an axis direction and an angular speed in 3-D. A custom field must be
 a pure, kernel-compilable isbits callable accepting world coordinates as `Space{D,T}`
