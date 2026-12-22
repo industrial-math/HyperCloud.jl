@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,

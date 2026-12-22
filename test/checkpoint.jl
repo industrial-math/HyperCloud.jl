@@ -57,6 +57,20 @@ stat(sim, name) = sim.stats[name][1]
             @test same_result(straight, resumed) && eltype(resumed.t) == Float32
         end
 
+        @testset "Tagged patch forces survive a restart and agree on split blocks" begin
+            p = merge(bgk_wall_base(; Ns = 40, tmax = 0.02), Dict{Symbol, Any}(
+                :PDE_block_width => 8, :snapshots => 4, :Grid_bc => BCD(1 => diffuse_wall(1.0), 2 => diffuse_wall(1.0)),
+                :patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))))
+            straight, resumed, _ = killed_and_resumed(p, dir; kills = (7,))
+            @test same_result(straight, resumed)
+            @test resumed.domain.stat_registry[:patch_1_fx] == :time
+            @test straight.stats[:patch_1_fx] == resumed.stats[:patch_1_fx]
+            @test all(f -> isapprox(only(f), -1.0; atol = 2e-6), straight.stats[:patch_1_fx])
+            split = run_sim(merge(p, Dict(:PDE_devices => 2)))
+            @test split !== nothing
+            @test split.stats[:patch_1_fx] ≈ straight.stats[:patch_1_fx]
+        end
+
         @testset "A moving cloud with adaptivity: the Lagrangian Sod, the particle count changes" begin
             config = euler_1d_sod()
             p = merge(config.shared, config.methods[:RK2MUSCL2_U1_EPD1],

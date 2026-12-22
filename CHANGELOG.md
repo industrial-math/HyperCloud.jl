@@ -4,6 +4,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+- Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

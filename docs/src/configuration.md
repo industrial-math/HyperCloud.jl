@@ -19,9 +19,17 @@ parameters, so any key below may appear in either place.
 | `:snapshots` | — | Number of output intervals (≥ 1); `snapshots + 1` states are stored, including `t = 0`. |
 | `:remove_ghosts` | `true` | Drop boundary/ghost particles from the stored snapshots. |
 | `:snapshot_fields` | `(:volumes, :particle_orders)` | Per-particle arrays of the grid stored with every snapshot as statistics (`:volumes`, `:particle_orders`, `:neighbor_counts`, `:is_boundary`, `:tags`, `:wall_distances`, see [`snapshot_field`](@ref)); a name, a tuple or a vector; `()` stores none. Runs that save the full kinetic states (`:save_relax`) store none by default. |
+| `:patch_loads` | `()` | Static tagged patch loads at snapshot times, including runs that remove ghosts from the stored snapshots. Pass a dictionary keyed by boundary tag with `:facets` (centroid, unit normal out of the fluid, length or area), and optional `:center`, `:fit_degree` (0 or 1), and `:reference_pressure`. Julia callers may also pass `PatchLoad` objects to `solve_equation`. |
 | `:T` | `Float64` | Floating-point type of the simulation. |
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
 | `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
+
+For example, measure the fluid force on tag 1 of a 1-D domain with
+`:patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))`.
+Read the time series from `sim.stats[:patch_1_fx]`. In 2-D the additional statistics
+are `:patch_1_fy` and `:patch_1_torque`. In 3-D the force has three components and torque
+uses `:patch_1_tx`, `:patch_1_ty` and `:patch_1_tz`. Loads use the stored state and its ghosts
+at the snapshot time, and their series continue from checkpoints.
 
 ## `PDE_` — equation
 
