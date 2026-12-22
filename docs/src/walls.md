@@ -27,7 +27,46 @@ Specular walls and walls with partial accommodation gather all ghost rows of the
 
 With the option the vessel of the orifice keeps its content to about $10^{-4}$ where the ghost states alone lose or gain percents (+4 % of helium without a limiter), the mass error of the hot-wall tube becomes second order instead of first, and the temperature at the hot wall is closer to its limit at every resolution. The block form gives the standard run. The measurements are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page (linked from its "Results" section), the cost on [Benchmarks](@ref).
 
-**Moving walls and free bodies.** The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
+### Prescribed sliding velocity on a named patch
+
+Supply `velocity_field` in place of a constant `velocity` to vary the tangential speed
+along a static boundary. For example, an MSH file with physical groups `inner` and
+`outer` can describe a fixed annulus whose inner wall rotates counterclockwise about
+`(0, 0)` at angular speed `0.04`.
+
+```julia
+params[:Grid_domain] = :shape
+params[:Grid_surfaces] = Dict("annulus" => SurfaceFile("annulus.msh"))
+params[:Grid_shape] = "surface_mesh(\"annulus\")"
+params[:Grid_bc] = Dict(
+    "annulus/inner" => diffuse_wall(1.0; velocity_field = RigidWallRotation((0.0, 0.0), 0.04),
+                                  conservative = true),
+    "annulus/outer" => diffuse_wall(1.0; conservative = true),
+)
+params[:Grid_volumes] = :mls
+```
+
+[`RigidWallRotation`](@extref HyperCloudCore HyperCloudCore.RigidWallRotation) also takes
+an axis point, an axis direction and an angular speed in 3-D. A custom field must be
+a pure, kernel-compilable isbits callable accepting world coordinates as `Space{D,T}`
+and returning a finite real `D`-vector. Direct solver construction accepts isbits
+closures. For run dictionaries use a data functor with a registered PDEStudioCore
+parameter identity. A field and its patch assignment enter the run and checkpoint identity.
+
+The ghost operator and conservative emission sample the same wall point at the ghost
+foot. They project the velocity onto the numerical wall's tangent plane. The conservative
+flux uses the static grid frame. HyperCloudCore's
+[`patch_load`](@extref HyperCloudCore HyperCloudCore.patch_load) samples the field at the
+quadrature points for kinetic traction. Apply the boundary conditions before measuring
+loads from a state whose ghosts need refreshing.
+
+A field requires a static patch. Use a prescribed temperature and full accommodation
+for conservative wall faces with a field. In this case leave `:Flux_shared_wall_tags`
+unset. Ghost-only walls with fields also support `:gas` and partial accommodation.
+
+### Moving walls and free bodies
+
+The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
 
 In 1-D what is left at a moving wall is first order and bounded. In the lid-driven cavity with a free body the gain of the ghost states (3.7 % by $t = 5$) becomes a loss of about 0.15 % per unit time once the body travels, and the body's path changes: with the option it is slower. The numbers are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page and on [Verification](@ref "Walls and moving boundaries: measurements"). Not yet: an accommodation below 1, a state split over devices (`:PDE_devices`).
 

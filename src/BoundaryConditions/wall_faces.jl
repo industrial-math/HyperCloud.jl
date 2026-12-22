@@ -85,7 +85,7 @@ end
 # The parameters of the wall's Maxwellian of unit density on the grid of `eq` (a wall at rest with a temperature of its
 # own; the others have theirs per particle)
 function _wall_maxwellian(wd::DiffuseWall, eq::BGKEquation{D, M, T}) where {D, M, T}
-    _gas_wall(wd) && return zero(SVector{D + 2, T})
+    (_gas_wall(wd) || wd.velocity_field !== nothing) && return zero(SVector{D + 2, T})
     α, ok = _wall_parameters(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature))
     ok || throw(ArgumentError("a conservative diffuse wall: the velocity grid has no discrete Maxwellian at the wall temperature $(wd.temperature)"))
     return α
@@ -95,6 +95,13 @@ function HyperCloudCore.wall_face(wd::DiffuseWall, eq::BGKEquation{D, M, T}) whe
     α = _wall_maxwellian(wd, eq)
     return DiffuseFace{1, length(α), D, T}(SVector{1}(α), _face_parts(wd, Val(D), T, SVector{1, T}(one(T)))...)
 end
+@inline function HyperCloudCore.wall_local_face(face::DiffuseFace{1}, eq::BGKEquation{D, M, T}, w::Space{D, T}) where {D, M, T}
+    α, ok = _wall_parameters(eq, w, face.temperature)
+    return DiffuseLocal{1, D + 2, T}(SVector{1}(α), ok)
+end
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{1}, bk::BGKBlocks{D, W, T}, w::Space{D, T}) where {D, W, T} =
+    HyperCloudCore.wall_local_face(face, bk.eq, w)
+
 @inline function HyperCloudCore.wall_local_face(face::DiffuseFace{1}, eq::BGKEquation{D, M, T}, Ui::State{M, T}, w) where {D, M, T}
     θ = isnan(face.temperature) ? _gas_theta(eq, moments(eq, Ui)) : face.temperature
     α, ok = _species_local(eq, face, θ, w)
@@ -133,9 +140,16 @@ end
 # The wall's Maxwellians of the species for the pairs of a particle with the species moments `sm`
 @inline function _mixture_local(face::DiffuseFace{L}, mix::BGKMixture{D, M, T, L}, sm, x) where {L, D, M, T}
     Tw = isnan(face.temperature) ? _mixture_temperature(mix, sm) : face.temperature
-    parts = map(@inline((sp, k) -> _species_local(sp, face, k * Tw, x)), mix.species, Tuple(face.kbm))
+    return _mixture_emission(face, mix, Tw, x)
+end
+@inline function _mixture_emission(face::DiffuseFace{L}, mix::BGKMixture{D, M, T, L}, Tw::T, w) where {L, D, M, T}
+    parts = map(@inline((sp, k) -> _species_local(sp, face, k * Tw, w)), mix.species, Tuple(face.kbm))
     return DiffuseLocal{L, D + 2, T}(SVector{L}(map(first, parts)), all(map(last, parts)))
 end
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, w::Space{D, T}) where {L, D, M, T} =
+    _mixture_emission(face, eq, face.temperature, w)
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, mb::MixtureBlocks{D, W, T, NB, L}, w::Space{D, T}) where {L, D, W, T, NB} =
+    HyperCloudCore.wall_local_face(face, mb.mix, w)
 @inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, Ui::State{M, T}, x) where {L, D, M, T} =
     _mixture_local(face, eq, species_moments(eq, Ui), x)
 @inline function HyperCloudCore.wall_emission(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, loc) where {L, D, M, T}

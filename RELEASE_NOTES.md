@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- Use `diffuse_wall(Tw; velocity_field = RigidWallRotation(center, omega))` on a static patch
+  to prescribe rotation. Use full accommodation and a fixed temperature with `conservative = true`.
+
 ## 0.10.1 - 2026-12-21
 
 - HyperCloudCore 0.12.3 or later is required. `:Grid_geometry_check` defaults to `:warn` for meshes,

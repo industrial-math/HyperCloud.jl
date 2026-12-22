@@ -4,6 +4,13 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- BGK and BGK mixture walls accept `velocity_field` for prescribed tangential sliding on a static patch.
+  Use `RigidWallRotation` in a named `:Grid_bc` assignment. Fields enter the run identity and are sampled
+  at ghost feet for reflection and conservative emission, and at surface quadrature points for kinetic traction.
+  Conservative fields require full accommodation and a fixed wall temperature.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

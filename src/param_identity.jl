@@ -22,9 +22,14 @@ if isdefined(PDEStudioCore, :param_identity)
     # (it is written as the type there, so the two would be one value), and the stored form stays `velocity=Nothing`
     _unset(x) = x === nothing ? Nothing : x
     # (`conservative` only when set, so that the stored form of the walls before it stays as it was)
-    PDEStudioCore.param_identity(w::DiffuseWall) = w.conservative ?
-        (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation, conservative = true) :
-        (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation)
+    function PDEStudioCore.param_identity(w::DiffuseWall)
+        id = (; temperature = w.temperature, velocity = _unset(w.velocity), accommodation = w.accommodation)
+        w.conservative && (id = (; id..., conservative = true))
+        return w.velocity_field === nothing ? id : (; id..., velocity_field = w.velocity_field)
+    end
+
+    PDEStudioCore.param_identity(r::RigidWallRotation) =
+        r.axis === nothing ? (; r.center, r.omega) : (; r.center, r.axis, r.omega)
 
     if isdefined(HyperCloudCore, :GeometryOptions)
         function PDEStudioCore.param_identity(o::HyperCloudCore.GeometryOptions)
