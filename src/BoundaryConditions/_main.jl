@@ -201,6 +201,12 @@ end
 # -------------------------------------------------------------------------
 # Diffuse (Maxwell) wall for the BGK model
 # -------------------------------------------------------------------------
+# Retain the velocity slot and type parameters of existing walls. The type of
+# a concrete boundary dictionary is part of its serialized run identity.
+struct _PrescribedWallVelocity{F}
+    field::F
+end
+
 """
     DiffuseWall(temperature; velocity = nothing, velocity_field = nothing, accommodation = 1, conservative = false)
 
@@ -254,21 +260,19 @@ density per particle, face and species on the selected faces. Use a fixed wall t
 and velocity tangential to the face, for example `velocity = (0.1, 0.0)` on tag 4. Accepted groups close the
 normal mass flux before local hand-back. Local return can perturb a matching state on jittered clouds.
 """
-struct DiffuseWall{T, V, F}
+struct DiffuseWall{T, V}
     temperature::T                 # NaN: the temperature of the gas at the wall point
     velocity::V
     accommodation::T
     conservative::Bool
-    velocity_field::F
 end
-DiffuseWall{T, V}(temperature, velocity, accommodation, conservative = false) where {T, V} =
-    DiffuseWall{T, V, Nothing}(temperature, velocity, accommodation, conservative, nothing)
-DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool) where {T, V} =
-    DiffuseWall{T, V}(temperature, velocity, accommodation, conservative)
+DiffuseWall{T, V}(temperature, velocity, accommodation) where {T, V} =
+    DiffuseWall{T, V}(temperature, velocity, accommodation, false)
 
 function DiffuseWall(temperature::Real; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Bool = false)
     temperature > 0 || throw(ArgumentError("DiffuseWall: the wall temperature must be positive (`:gas` for the temperature of the gas)"))
-    return _diffuse_wall(float(temperature), velocity, velocity_field, accommodation, conservative)
+    T = float(typeof(temperature))
+    return _diffuse_wall(T(temperature), velocity, velocity_field, accommodation, conservative)
 end
 function DiffuseWall(temperature::Symbol; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Bool = false)
     temperature === :gas || throw(ArgumentError("DiffuseWall: the temperature is a positive number or `:gas`, got $(repr(temperature))"))
@@ -282,8 +286,9 @@ function _diffuse_wall(temperature::T, velocity, field, accommodation, conservat
     velocity !== nothing && field !== nothing &&
         throw(ArgumentError("DiffuseWall: velocity and velocity_field are mutually exclusive"))
     isbits(field) || throw(ArgumentError("DiffuseWall: velocity_field must be an isbits callable"))
-    vel = velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)
-    return DiffuseWall(temperature, vel, T(accommodation), conservative, field)
+    vel = field === nothing ? (velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)) :
+          _PrescribedWallVelocity(field)
+    return DiffuseWall(temperature, vel, T(accommodation), conservative)
 end
 
 # The kernel form of a diffuse wall (HyperCloudCore's `kernel_tables`: the operator the kernels of a run get, the plain
@@ -291,36 +296,40 @@ end
 # the type. The kernels of a fully diffuse wall (`FULL = true`, accommodation 1: most walls) contain no specular share,
 # no reflection off the velocity grid and no parameters of it. The partial form (`FULL = false`) in the block pipeline
 # selects reflected components with static indices on a GPU and reuses the Newton call site across the fits of each species.
-struct _DiffuseKernel{FULL, T, V, F}
+struct _DiffuseKernel{FULL, T, V}
     temperature::T
     velocity::V
     accommodation::T
-    velocity_field::F
 end
 const _FullDiffuse = _DiffuseKernel{true}
 const _PartialDiffuse = _DiffuseKernel{false}
 # (the operator in either form: the methods of the wall are written for both)
 const _AnyDiffuse = Union{DiffuseWall, _DiffuseKernel}
-Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V, F}) where {T, V, F} =
-    _DiffuseKernel{wd.accommodation == 1, T, V, F}(wd.temperature, wd.velocity, wd.accommodation, wd.velocity_field)
+Adapt.adapt_structure(::KernelTables, wd::DiffuseWall{T, V}) where {T, V} =
+    _DiffuseKernel{wd.accommodation == 1, T, V}(wd.temperature, wd.velocity, wd.accommodation)
 # Whether the type says that the wall is fully diffuse (the plain operator: its accommodation decides at run time)
 @inline _fully_diffuse(::DiffuseWall) = false
 @inline _fully_diffuse(::_DiffuseKernel{FULL}) where {FULL} = FULL
 
 # Whether the wall takes the temperature of the gas
 @inline _gas_wall(wd::_AnyDiffuse) = isnan(wd.temperature)
-@inline _slip_velocity(w::_AnyDiffuse, ::Val{D}, ::Type{T}) where {D, T} = _slip(w.velocity, Val(D), T)
+@inline _constant_wall_velocity(w::_AnyDiffuse) = _constant_wall_velocity(w.velocity)
+@inline _constant_wall_velocity(::_PrescribedWallVelocity) = nothing
+@inline _constant_wall_velocity(v) = v
+@inline _slip_velocity(w::_AnyDiffuse, ::Val{D}, ::Type{T}) where {D, T} =
+    _slip(_constant_wall_velocity(w), Val(D), T)
 @inline _slip(::Nothing, ::Val{D}, ::Type{T}) where {D, T} = zero(Space{D, T})
 @inline _slip(v::SVector{D}, ::Val{D}, ::Type{T}) where {D, T} = Space{D, T}(v)
 
-HyperCloudCore.wall_velocity_field(wd::_AnyDiffuse) = wd.velocity_field
+@inline HyperCloudCore.wall_velocity_field(wd::_AnyDiffuse) = _wall_callable(wd.velocity)
+@inline _wall_callable(v::_PrescribedWallVelocity) = v.field
+@inline _wall_callable(v) = nothing
 
-@inline _diffuse_velocity(wd::_AnyDiffuse, wall::WallPoint) = _diffuse_velocity(wd.velocity_field, wd, wall)
+@inline _diffuse_velocity(wd::_AnyDiffuse, wall::WallPoint) = _diffuse_velocity(HyperCloudCore.wall_velocity_field(wd), wd, wall)
 @inline _diffuse_velocity(::Nothing, wd, wall::WallPoint{D, T}) where {D, T} =
     wall.velocity + _slip_velocity(wd, Val(D), T)
 @inline _diffuse_velocity(field, wd, wall::WallPoint) =
     wall.velocity + HyperCloudCore._wall_sliding_velocity(field, wall)
-
 
 # The macroscopic state of the wall's Maxwellian of unit density at the velocity `w` and thermal speed `θ` on the grid of
 # `sp`, and the parameters of that discrete Maxwellian (`ok = false` for `θ ≤ 0` or where the grid has none)
@@ -396,10 +405,10 @@ end
     end)
 end
 
-@inline _species_wall(wd::DiffuseWall{Tw, V, F}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, F, D, M, T} =
-    DiffuseWall(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.conservative, wd.velocity_field)
-@inline _species_wall(wd::_DiffuseKernel{FULL, Tw, V, F}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {FULL, Tw, V, F, D, M, T} =
-    _DiffuseKernel{FULL, T, V, F}(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.velocity_field)
+@inline _species_wall(wd::DiffuseWall{Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {Tw, V, D, M, T} =
+    DiffuseWall{T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation), wd.conservative)
+@inline _species_wall(wd::_DiffuseKernel{FULL, Tw, V}, eq::BGKMixture{D, M, T}, m::T, temp::T = T(wd.temperature)) where {FULL, Tw, V, D, M, T} =
+    _DiffuseKernel{FULL, T, V}(eq.kB * temp / m, wd.velocity, T(wd.accommodation))
 
 # -------------------------------------------------------------------------
 # Host-side checks before a run
@@ -442,12 +451,13 @@ function _check_wall_op(op::SlipWall, eq::Union{BGKEquation{D, M, T}, BGKMixture
 end
 
 function _check_wall_op(wd::DiffuseWall, eq::HyperbolicPDE{D, M, T}, tag) where {D, M, T}
-    wd.velocity === nothing || length(wd.velocity) == D ||
-        throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(wd.velocity)), the run is $D-D"))
+    velocity = _constant_wall_velocity(wd)
+    velocity === nothing || length(velocity) == D ||
+        throw(ArgumentError("DiffuseWall of boundary tag $tag: the sliding velocity has length $(length(velocity)), the run is $D-D"))
     invoke(_check_wall_op, Tuple{Any, HyperbolicPDE{D, M, T}, Any}, wd, eq, tag)
     wd.accommodation < 1 && _check_symmetric_nodes(eq, tag)
-    (_gas_wall(wd) || wd.velocity_field !== nothing) && return nothing  # field fits are checked at the ghost feet
-    w  = wd.velocity === nothing ? zero(Space{D, T}) : Space{D, T}(wd.velocity)
+    (_gas_wall(wd) || HyperCloudCore.wall_velocity_field(wd) !== nothing) && return nothing  # field fits are checked at the ghost feet
+    w  = velocity === nothing ? zero(Space{D, T}) : Space{D, T}(velocity)
     Uw = _wall_state(eq, w, T(wd.temperature))
     # Reject a fit on the non-decaying branch even if its moments are exact. Check the moments as well,
     # since a cold wall on a coarse grid can miss its target without reaching that branch.

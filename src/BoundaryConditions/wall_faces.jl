@@ -85,7 +85,7 @@ end
 # The parameters of the wall's Maxwellian of unit density on the grid of `eq` (a wall at rest with a temperature of its
 # own; the others have theirs per particle)
 function _wall_maxwellian(wd::DiffuseWall, eq::BGKEquation{D, M, T}) where {D, M, T}
-    (_gas_wall(wd) || wd.velocity_field !== nothing) && return zero(SVector{D + 2, T})
+    (_gas_wall(wd) || HyperCloudCore.wall_velocity_field(wd) !== nothing) && return zero(SVector{D + 2, T})
     α, ok = _wall_parameters(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature))
     ok || throw(ArgumentError("a conservative diffuse wall: the velocity grid has no discrete Maxwellian at the wall temperature $(wd.temperature)"))
     return α
@@ -196,8 +196,9 @@ function _run_flux(flux_conf::Dict, context::Dict)
     walls = HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, shared_wall_tags = shared)
     for tag in shared
         wall = HyperCloudCore._wall_op(pg.geometry.bc_map[tag])
-        if wall isa DiffuseWall && wall.velocity !== nothing
-            iszero(wall.velocity[cld(Int(tag), 2)]) ||
+        velocity = wall isa DiffuseWall ? _constant_wall_velocity(wall) : nothing
+        if velocity !== nothing
+            iszero(velocity[cld(Int(tag), 2)]) ||
                 throw(ArgumentError("With :Flux_shared_wall_tags, the velocity of diffuse wall tag $tag must be tangential to its face"))
         end
     end
