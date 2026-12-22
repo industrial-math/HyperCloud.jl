@@ -19,9 +19,80 @@ parameters, so any key below may appear in either place.
 | `:snapshots` | — | Number of output intervals (≥ 1); `snapshots + 1` states are stored, including `t = 0`. |
 | `:remove_ghosts` | `true` | Drop boundary/ghost particles from the stored snapshots. |
 | `:snapshot_fields` | `(:volumes, :particle_orders)` | Per-particle arrays of the grid stored with every snapshot as statistics (`:volumes`, `:particle_orders`, `:neighbor_counts`, `:is_boundary`, `:tags`, `:wall_distances`, see [`snapshot_field`](@ref)); a name, a tuple or a vector; `()` stores none. Runs that save the full kinetic states (`:save_relax`) store none by default. |
+| `:patch_loads` | `()` | Static tagged patch loads at snapshot times, including runs that remove ghosts from the stored snapshots. Pass a dictionary keyed by boundary tag with `:facets` (centroid, unit normal out of the fluid, length or area), and optional `:center`, `:fit_degree` (0 or 1), and `:reference_pressure`. Julia callers may also pass `PatchLoad` objects to `solve_equation`. |
 | `:T` | `Float64` | Floating-point type of the simulation. |
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
 | `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
+
+For example, measure the fluid force on tag 1 of a 1-D domain with
+`:patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))`.
+Read the time series from `sim.stats[:patch_1_fx]`. In 2-D the additional statistics
+are `:patch_1_fy` and `:patch_1_torque`. In 3-D the force has three components and torque
+uses `:patch_1_tx`, `:patch_1_ty` and `:patch_1_tz`. Loads use the stored state and its ghosts
+at the snapshot time, including the initial-condition ghosts at time zero. Every facet
+requires support from ghosts of its tag. Checkpoint resumes require the same patch
+definitions and restore the saved load series. The generated output names are reserved
+when requesting snapshot fields together with patch loads. Like the body
+statistics, each scalar load component is broadcast across the stored state components.
+
+## Lagged open flow
+
+Set `:Boundary_open_flow` for a static, 2-D single-gas BGK run with `:PDE_block_width > 0`. Use integer grid tags and
+assign both tags `FixedDirichlet()` in `:Grid_bc`. The initial condition supplies their values until the first update.
+For a channel of length `L` starting at `x = 0`, a typical setting is
+
+```julia
+:Boundary_open_flow => Dict{Symbol, Any}(
+    :interval => 0.5,
+    :yspan => (0.0, H),
+    :temperature => θ,
+    :inlet => Dict{Symbol, Any}(:tag => 1, :x => 2h, :velocity => 0.3),
+    :outlet => Dict{Symbol, Any}(:tag => 2, :x => L - 2h, :density => 1.0),
+    :sections => (0.05, L - 0.05),
+    :probes => ((0.05, H / 2), (L - 0.05, H / 2)),
+)
+```
+
+The inlet uses the density fitted on its donor line. A scalar inlet velocity is the peak of the parabolic
+streamwise profile over `yspan`, zero outside the span. A pair `(ux, uy)` gives a uniform velocity. The outlet
+uses the prescribed density (pressure `density * temperature`) and fits the interior momentum and density
+separately before dividing. Both ends clamp donor coordinates to the transverse span. Only the tagged ghosts
+receive the fitted discrete Maxwellians. The velocity grid must resolve a decaying fit for each prescribed state.
+Each update takes effect for the following interval. The integrator
+ends a step at every update time and at the final time, including a partial last interval. A checkpoint preserves
+the global time, the updated ghost states and the completed updates, from which the next update is found.
+The stencil indices and weights are rebuilt from the restored particle cloud.
+If a snapshot falls on an update, `:patch_loads` uses that snapshot's updated ghosts.
+
+Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature uses
+`section_samples` uniformly spaced interior samples (default 81). For span height `H`, the samples omit both
+endpoints and each has weight `dy = H / (section_samples + 1)`. The weights sum to
+`H * section_samples / (section_samples + 1)`. `probes` lists points at which to fit the interior pressure.
+Pressure probes, section samples and donor lines use a local fit to interior particles within the support radius.
+This allows extrapolation at a surface or outside the cloud where an interior stencil has support.
+Setup fails at points without support. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch
+and optionally set `reference_pressure` to subtract a uniform pressure from the traction. The force estimate
+requires a ghost-state boundary. The fit blends aligned ghosts of the selected tag and nearby interior donors.
+Every tagged facet midpoint must have support from at least one of these sources.
+For steady stopping add `:stop => Dict(:rtol => 2e-4, :mean_velocity => 0.2, :velocity_rtol => 1e-2)` with a force tag,
+two pressure probes and a reference upstream section. After two or more updates, the change in streamwise
+force and in the pressure difference between the first two probes must each be below `rtol` relative to the
+current value. The first section's mean velocity must be within `velocity_rtol` relative to `mean_velocity`.
+Both updates must have valid diagnostics.
+
+`sim.metadata[:open_flow][:history]` records each update time and pre-update diagnostics. Each section
+gives positive-x mass flux, integrated density, mass-weighted mean streamwise velocity, density and velocity
+extrema, and peak momentum divided by centre density. Pressure probes and the two force components follow
+the requested order and grid axes, respectively. The history flag `valid` marks finite diagnostics with positive
+section densities and probe pressures. An invalid pressure donor or section centre density produces a NaN in
+the corresponding fitted pressure or peak ratio. `transfer_bytes` counts the logical payload of metrics,
+validation flags and, for multiple device parts, the compact donor exchange. Normal snapshots, checkpoint traffic and the
+solver's own exchanges are outside this count. The metadata also gives the donor and ghost counts and whether
+the steady condition was reached.
+
+This option needs HyperCloudCore 0.12.4 or later. It supports the existing velocity-block device split
+(`:PDE_devices`). Use a static cloud without particle adaptivity. The auxiliary buffers require running
+without `set_memory_limit!`.
 
 ## `PDE_` — equation
 
@@ -29,7 +100,7 @@ parameters, so any key below may appear in either place.
 |:----|:--------|:--------|
 | `:name` | all | `:linear`, `:burgers`, `:euler`, `:bgk` or `:bgk_mixture` (keys of the last two: [`build_equation`](@ref)). Required. |
 | `:blocks_per_launch` | `:bgk`, `:bgk_mixture` | Block form only. The number of blocks a launch of the scheme's pre-pass and flux pass covers. Use `:auto` (the default, resolved by HyperCloudCore), `0` (all available blocks at once) or a positive integer. The launch uses one copy of the scratch per block. See [BGK launch width](PDEs/bgk.md#Launch-width). |
-| `:devices` | `:bgk`, `:bgk_mixture` | Block form only. Splits blocks over the devices of one node with a positive integer `n` for device ids `0:n−1` or a vector of device ids. On GPU storage register its device selector with [`set_device_selector!`](@ref). `Array` storage uses host parts. Fully diffuse walls at prescribed temperatures exchange compact per-ghost sums for bits-type precisions. Gas-temperature walls keep the wall-point row exchange. Split runs support moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later. They refuse particle adaptivity, memory limits, conservative walls and active MOOD diagnostics. |
+| `:devices` | `:bgk`, `:bgk_mixture` | Block form only. Splits blocks over the devices of one node with a positive integer `n` for device ids `0:n−1` or a vector of device ids. On GPU storage register its device selector with [`set_device_selector!`](@ref). `Array` storage uses host parts. Fully diffuse walls at prescribed temperatures exchange compact per-ghost sums for bits-type precisions. Gas-temperature walls keep the wall-point row exchange. Split runs support moving boundary pieces and free bodies with HyperCloudCore 0.11.2 or later. Pairwise conservative diffuse walls are supported with full accommodation and prescribed static faces. Particle adaptivity, memory limits and active MOOD diagnostics require a single stepper. |
 | `:block_width` | `:bgk`, `:bgk_mixture` | Runs the block form (HyperCloudCore's block pipeline) with `W` components per block; `0` (the default) is the standard form, other equations refuse a width. The width enters the parameter hash like every key, so a block run is stored apart from the standard run of the same configuration. See [BGK](PDEs/bgk.md). |
 | `:D` | `:burgers`, `:euler`, `:bgk`, `:bgk_mixture` | Spatial dimension. Linear advection infers `D` from `:velocities`. |
 | `:velocities` | `:linear` | One entry per dimension describing ``A_d``; see [Linear Advection](PDEs/advection.md). |

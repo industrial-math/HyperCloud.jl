@@ -82,6 +82,12 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         context[:D] = get_D(eq)
         context[:Tableau] = build_tableau(conf.Time, context)
         run, IC = _setup!(context, physics, eq, conf, params)
+        if haskey(params, :Boundary_open_flow)
+            run isa _BlockForm && run.bk isa BGKBlocks{2} ||
+                throw(ArgumentError(":Boundary_open_flow requires a 2-D single-gas BGK run with :PDE_block_width"))
+            haskey(context, :MemoryLimit) &&
+                throw(ArgumentError(":Boundary_open_flow buffers are not included in the reserved-memory budget"))
+        end
 
         # 2. Geometry & Grid
         return _build_run_domain(conf.Grid, context) do geom
@@ -185,6 +191,7 @@ _finished(run::_KineticRun) = "Kinetic Simulation (D=$(get_D(run.eq)))"
 _finished(run::_BGKRun)     = "BGK Simulation (D=$(get_D(run.eq)))"
 
 function _build_stepper!(context::Dict, run::_PointRun, conf, params::ParamDict, pg, IC, adaptivity)
+    haskey(context, :MemoryLimit) && _prepare_patch_load_budget!(run.eq, pg, params)
     method = build_run_timestepper(context; time_conf = conf.Time)
     _initialize!(run, pg, IC)
     return method
