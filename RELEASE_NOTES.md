@@ -8,6 +8,8 @@ release may break.
 ## Unreleased
 
 - `:PDE_devices` supports pairwise conservative diffuse walls with full accommodation and prescribed static faces.
+- Record static tagged patch force and torque at snapshots through `:patch_loads`, with checkpoint support on point, block and split block runs.
+- Requires the HyperCloudCore release with `PatchLoad` and `prepare_patch_loads!`. Patch checkpoints validate the original definitions on resume. The checkpoint stores patch series separately from snapshot fields.
 
 ## 0.10.1 - 2026-12-21
 
