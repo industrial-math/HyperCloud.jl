@@ -302,9 +302,12 @@ end
     @testset "Split BGK options are checked before initializing any part" begin
         moving_piece = "Moving(Tagged(HalfSpace((T(1),), (T(1),)), 2), translating((-T(0.5),)))"
         free_piece = "free_body(Tagged(HalfSpace((T(1),), (T(1),)), 2); mass = 4, center = (1,))"
+        static_faces = ArgumentError("BlockDevices: conservative wall faces across parts require prescribed static faces (moving or gas-temperature faces are unsupported)")
         cases = (
             :adaptivity => ErrorException("the particle adaptivity is not available on a state split over devices"),
-            :gas_conservative => ArgumentError("BlockDevices: conservative wall faces across parts require prescribed static faces (moving or gas-temperature faces are unsupported)"),
+            :gas_conservative => static_faces,
+            :moving_conservative => static_faces,
+            :shared_conservative => ArgumentError("BlockDevices: conservative wall faces across parts require pairwise closure (omit `shared_wall_tags`)"),
             :memory => ErrorException("a memory limit is not available on a state split over devices yet (set_memory_limit!(nothing))"),
             :moving => nothing,
             :free => nothing,
@@ -316,14 +319,23 @@ end
             p[:PDE_block_width] = 8
             p[:PDE_devices] = 2
             p[:Weight_range] = 2.5
-            wall = option == :gas_conservative ? diffuse_wall(:gas; conservative = true) : diffuse_wall(1.0)
+            wall = diffuse_wall(option == :gas_conservative ? :gas : 1.0;
+                                conservative = option in (:gas_conservative, :moving_conservative, :shared_conservative))
             p[:Grid_bc] = Dict{Int, AbstractBoundaryCondition}(1 => wall, 2 => wall)
-            if option in (:moving, :free)
-                right = option == :moving ? moving_piece : free_piece
+            if option in (:moving, :free, :moving_conservative)
+                right = option == :free ? free_piece : moving_piece
                 p[:Grid_domain] = :shape
                 p[:Grid_mins] = (0.0,)
                 p[:Grid_maxs] = (1.5,)
                 p[:Grid_shape] = "intersect(Tagged(Cuboid((T(0),), (T(1.5),)), 1), $right)"
+            elseif option == :shared_conservative
+                rest = (1.0, 0.0, 0.0, 1.0)
+                merge!(p, Dict{Symbol, Any}(
+                    :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => 8, :PDE_velocity_grid => :gauss_hermite,
+                    :Grid_mins => (0.0, 0.0), :Grid_maxs => (0.5, 1.0), :Grid_Ns => (8, 16),
+                    :Grid_periodic => (true, false), :Grid_randomness_factor => (0.0, 0.0),
+                    :Grid_bc => BCD(3 => wall, 4 => wall), :Flux_shared_wall_tags => (3, 4),
+                    :IC_uL => rest, :IC_uR => rest, :IC_p0 => (0.125, 0.5), :IC_n => (1.0, 0.0)))
             elseif option == :adaptivity
                 p[:Grid_mover] = :lagrangian
                 p[:Adapt_enabled] = true

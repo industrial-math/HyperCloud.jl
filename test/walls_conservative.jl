@@ -53,6 +53,19 @@
         @test sum(HCC._halves(RusanovFlux(), BlockOf(bk, b), BlockOf(bk, b), Y[b], Val(1)) for b in 1:4) ≈ half
         # (the species and the face of the block form are the BGK equation's, through `parent_equation`)
         @test HCC.wall_species(bk) == 1 && HCC.wall_face(w1.op, bk) == face
+        @testset "Split parts must prescribe the same wall temperatures" begin
+            function temperature_part(blocks, right_temperature)
+                walls = BCD(1 => w1, 2 => diffuse_wall(right_temperature; conservative = true))
+                geom = get_rectangular_domain(Float64, (0.0,), (1.0,); bc_map = walls)
+                pg = ParticleGrid(geom, (0.05,), ExponentialWeightFunction(1.0, 0.125), 8)
+                wf = wall_faces(RusanovFlux(), bk, pg; first_block = first(blocks))
+                sc = MUSCL(Float64, 1, 8, 2, NoLimiter(), wf)
+                ts = BlockTimeStepper(bk, sc, MOOD(), (), RK3_SSP_Tableau(Float64); blocks)
+                return BlockPart(pg, ts, BlockState(bk, pg; blocks))
+            end
+            @test_throws "same prescribed wall face parameters" BlockDevices(bk, [temperature_part(1:2, 1.0),
+                                                                                   temperature_part(3:4, 2.0)])
+        end
         # the mixture: every species with its own Maxwellian and its own density
         lam = [19.96 1.153; 1.153 17.52]
         mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)

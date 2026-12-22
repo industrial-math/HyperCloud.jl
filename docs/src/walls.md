@@ -161,15 +161,17 @@ The body is advanced once per step with the load of the step's start (the semi-i
 
 ## Fully diffuse walls on split BGK states
 
-With HyperCloudCore 0.11.2 or later, a fully diffuse wall at a prescribed temperature exchanges one sum
+With HyperCloudCore 0.11.2 or later, a fully diffuse ghost wall at a prescribed temperature exchanges one sum
 per ghost on a BGK state split over two or more devices with a bits-type precision. Each device contributes
 the incident mass flux of its blocks for each species. The wall uses the total flux to set the density of the
 emitted Maxwellian. Changing the partition can change the flux sum at round-off scale.
 
-For `:gas` walls and non-bits precisions, each device gathers the wall-point rows for its share of the
+For ghost walls using `:gas` or non-bits precisions, each device gathers the wall-point rows for its share of the
 ghosts. This preserves the order of the gas-moment reduction. At low gas temperatures, even a small change
 in those moments can change whether the Maxwellian fit is accepted or the mirrored distribution is used.
-Conservative walls require a whole state.
+
+Split BGK runs support conservative diffuse walls with full accommodation, static faces, prescribed temperatures
+and pairwise closure. Moving conservative walls, conservative `:gas` walls and shared-tag closure require a single part.
 
 ## Measurements
 
