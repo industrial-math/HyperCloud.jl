@@ -183,6 +183,9 @@ function _patch_objects(specs::Union{Tuple, AbstractVector})
     return Tuple(specs)
 end
 
+_prepare_patch_load_budget!(eq, pg, params) =
+    HyperCloudCore._prepare_patch_load_budget!(eq, pg, _patch_objects(get(params, :patch_loads, ())))
+
 function _patch_storage(patches, ::Type{T}, slots) where {T}
     allunique(p.tag for p in patches) || throw(ArgumentError("patch_loads repeats a boundary tag"))
     return [Symbol(:patch_, p.tag, :_load) => Vector{Vector{T}}(undef, slots) for p in patches]

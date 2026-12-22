@@ -66,6 +66,13 @@ stat(sim, name) = sim.stats[name][1]
             @test resumed.domain.stat_registry[:patch_1_fx] == :time
             @test straight.stats[:patch_1_fx] == resumed.stats[:patch_1_fx]
             @test all(f -> isapprox(first(f), -1.0; atol = 2e-6), straight.stats[:patch_1_fx])
+            set_memory_limit!(2^20)
+            reserved = try
+                run_sim(p)
+            finally
+                set_memory_limit!(nothing)
+            end
+            @test reserved !== nothing && reserved.stats[:patch_1_fx] == straight.stats[:patch_1_fx]
             split = run_sim(merge(p, Dict(:PDE_devices => 2)))
             @test split !== nothing
             @test split.stats[:patch_1_fx] ≈ straight.stats[:patch_1_fx]
