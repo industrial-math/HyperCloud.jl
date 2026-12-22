@@ -27,6 +27,16 @@ same_stats(a, b) = all(n -> haskey(a.stats, n) == haskey(b.stats, n) && (!haskey
 same_result(a, b) = a !== nothing && b !== nothing && isequal(a.x, b.x) && isequal(a.u, b.u) && isequal(a.t, b.t) && same_stats(a, b)
 stat(sim, name) = sim.stats[name][1]
 
+# Prescribe a spatially constant but changing pressure to give both tags a known force and torque
+# at every snapshot, including the saved prefix.
+struct _CheckpointPressureStep <: HyperCloudCore.TimeStepper end
+function (::_CheckpointPressureStep)(eq, pg, t, dt)
+    view(pg.rhos, 1:pg.meta.N) .+= Ref(SVector(0.0, 0.0, 0.0, 2.5dt))
+    return nothing
+end
+HyperCloud.snapshot_field(::Val{:patch_1_load}, pg::ParticleGrid) = pg.core.volumes
+HyperCloud.snapshot_field(::Val{:patch_1_fx}, pg::ParticleGrid) = pg.core.volumes
+
 @testset "Checkpoints" begin
     @testset "Settings and the Checkpointing handle" begin
         @test get_checkpointing() === nothing
@@ -61,8 +71,10 @@ stat(sim, name) = sim.stats[name][1]
             p = merge(bgk_wall_base(; Ns = 40, tmax = 0.02), Dict{Symbol, Any}(
                 :PDE_block_width => 8, :snapshots => 4, :Grid_bc => BCD(1 => diffuse_wall(1.0), 2 => diffuse_wall(1.0)),
                 :patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))))
-            straight, resumed, _ = killed_and_resumed(p, dir; kills = (7,))
+            straight, resumed, attempts = killed_and_resumed(p, dir; kills = (7,))
+            @test only(attempts) === nothing
             @test same_result(straight, resumed)
+            @test get(resumed.metadata, :restarts, 0) == 1
             @test resumed.domain.stat_registry[:patch_1_fx] == :time
             @test straight.stats[:patch_1_fx] == resumed.stats[:patch_1_fx]
             @test all(f -> isapprox(first(f), -1.0; atol = 2e-6), straight.stats[:patch_1_fx])
@@ -76,6 +88,67 @@ stat(sim, name) = sim.stats[name][1]
             split = run_sim(merge(p, Dict(:PDE_devices => 2)))
             @test split !== nothing
             @test split.stats[:patch_1_fx] ≈ straight.stats[:patch_1_fx]
+        end
+
+        @testset "Manual patch restart preserves a changing 2-D load on two tags" begin
+            eq = HC.EulerEquation(Val(2), Float64)
+            bc = BCD(t => FixedDirichlet() for t in 1:4)
+            geom = get_rectangular_domain(Float64, (0.0, 0.0), (1.0, 1.0); bc_map = bc)
+            function grid()
+                pg = ParticleGrid(geom, (0.1, 0.1), ExponentialWeightFunction(1.0, 0.25), 4)
+                fill!(pg.rhos, SVector(1.0, 0.0, 0.0, 2.5))
+                return pg
+            end
+            facet1, facet2 = ((0.0, 0.25), (-1.0, 0.0), 1.0), ((1.0, 0.75), (1.0, 0.0), 1.0)
+            left = PatchLoad(1, [facet1])
+            right = PatchLoad(2, [facet2])
+            patches = (left, right)
+            ck = Checkpointing(joinpath(dir, "manual-patch.jld2"); every = 1e-9)
+            run(pg = grid(); checkpoint = nothing, patch_loads = patches, snapshot_fields = (:patch_1_load,)) =
+                solve_equation(_CheckpointPressureStep(), eq, pg, 1.0, 0.125; snapshots = 4, show_progress = false,
+                               remove_ghosts = true, checkpoint, patch_loads, snapshot_fields)
+
+            straight = run()
+            HC._INTERRUPT_AT_STEP[] = 6
+            try
+                @test_throws ["the run was killed"] run(; checkpoint = ck)
+            finally
+                HC._INTERRUPT_AT_STEP[] = 0
+            end
+            data = HC.JLD2.load(ck.path)
+            @test data["loop"].k_step == 5 && data["snapshot_slots"] == [1, 2, 3]
+            @test first.(data["patch_loads"][1].samples) ≈ [-1.0, -1.25, -1.5]
+            @test all(length(v) == length(x) for (v, x) in zip(data["fields"][:patch_1_load], data["xs"]))
+
+            fresh = grid()
+            @test_throws ["different patch load definition", "tag 1"] run(fresh; checkpoint = ck,
+                patch_loads = (PatchLoad(1, [facet1]; reference_pressure = 1.0), right))
+            @test fresh.rhos[1] == SVector(1.0, 0.0, 0.0, 2.5)  # validation precedes solver restoration
+            @test_throws ["different patch load tags"] run(; checkpoint = ck, patch_loads = (right,))
+            @test_throws ["snapshot field :patch_1_fx", "collides"] run(; snapshot_fields = (:patch_1_fx,))
+
+            samples = data["patch_loads"][2].samples
+            valid = samples[2]
+            for bad in (valid[1:2], [valid; 0.0])
+                samples[2] = bad
+                HC.JLD2.jldsave(ck.path; (Symbol(k) => v for (k, v) in data)...)
+                @test_throws ["width 3", "tag 2"] run(fresh; checkpoint = ck)
+                @test fresh.rhos[1] == SVector(1.0, 0.0, 0.0, 2.5)
+            end
+            samples[2] = valid
+            HC.JLD2.jldsave(ck.path; (Symbol(k) => v for (k, v) in data)...)
+            resumed = run(; checkpoint = ck, patch_loads = reverse(patches))
+            @test same_result(straight, resumed) && get(resumed.metadata, :restarts, 0) == 1
+            @test resumed.stats[:patch_1_load] == straight.stats[:patch_1_load]
+            for (name, factor) in ((:patch_1_fx, -1.0), (:patch_1_torque, 0.25), (:patch_2_fx, 1.0), (:patch_2_torque, -0.75))
+                @test resumed.stats[name] == straight.stats[name]
+                @test first.(resumed.stats[name]) ≈ factor .* (1 .+ resumed.t)
+            end
+            remove_checkpoint(ck)
+
+            fixed = grid()
+            reserve!(fixed; limit = 2 * memory_estimate(fixed).bytes, tolerance = 0)
+            @test_throws CapacityError run(fixed)
         end
 
         @testset "A moving cloud with adaptivity: the Lagrangian Sod, the particle count changes" begin
