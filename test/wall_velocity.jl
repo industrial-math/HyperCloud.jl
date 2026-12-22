@@ -208,6 +208,9 @@ end
     end
 
     @testset "Named patch identity and restart" begin
+        # Keep a dispatch barrier between the test closure and each simulation runner.
+        # The direct calls in this test reproduced a native exit on KA CPU.
+        run_annulus(p) = Base.invokelatest(HyperCloud.run_simulation, p)
         mktempdir() do dir
             file = annulus_surface(joinpath(dir, "annulus.msh"), (64, 96))
             p = annulus_params(file; gap_cells = 3, Nv = 6)
@@ -221,8 +224,8 @@ end
                                                      "annulus/inner" => p[:Grid_bc]["annulus/outer"])))
             @test allunique(calculate_hash.((p, changed, swapped)))
 
-            macroscopics = run_simulation(p)
-            block = run_simulation(merge(p, Dict(:PDE_block_width => 4)))
+            macroscopics = run_annulus(p)
+            block = run_annulus(merge(p, Dict(:PDE_block_width => 4)))
             @test macroscopics !== nothing && block !== nothing
             @test macroscopics.x == block.x
             @test all(isapprox.(macroscopics.u, block.u; atol = 2e-12))
@@ -233,26 +236,40 @@ end
                 @test maximum(abs.(mass .- first(mass))) <= 2e-12
             end
             mirror = annulus_params(file; gap_cells = 3, Nv = 6, conservative = false)
-            whole = run_simulation(merge(mirror, Dict(:PDE_block_width => 4)))
-            split = run_simulation(merge(mirror, Dict(:PDE_block_width => 4, :PDE_devices => 2)))
+            whole = run_annulus(merge(mirror, Dict(:PDE_block_width => 4)))
+            split = run_annulus(merge(mirror, Dict(:PDE_block_width => 4, :PDE_devices => 2)))
             @test whole !== nothing && split !== nothing
             @test whole.x == split.x && all(isapprox.(whole.u, split.u; atol = 2e-12))
 
             p[:save_relax] = true
             p[:remove_ghosts] = false
-            uninterrupted = run_simulation(p)
+            uninterrupted = run_annulus(p)
             set_checkpointing!(dir; every = 1e-9)
             try
                 @test allunique(HyperCloud.run_checkpoint(merge(q, Dict(:save_relax => true, :remove_ghosts => false))).path
                                 for q in (p, changed, swapped))
                 HyperCloud._INTERRUPT_AT_STEP[] = 3
-                @test run_simulation(p) === nothing
+                @test run_annulus(p) === nothing
                 @test isfile(HyperCloud.run_checkpoint(p).path)
                 HyperCloud._INTERRUPT_AT_STEP[] = 0
-                resumed = run_simulation(p)
+                resumed = run_annulus(p)
                 @test uninterrupted !== nothing && resumed !== nothing
                 @test resumed.metadata[:restarts] == 1
                 @test isequal((resumed.x, resumed.u, resumed.t), (uninterrupted.x, uninterrupted.u, uninterrupted.t))
+
+                eq = build_equation(HyperCloud.extract_namespace(p, :PDE), ctx)
+                ctx[:M] = length(first(uninterrupted.u[end]))
+                ctx[:Domain] = d
+                ctx[:WeightConf] = HyperCloud.extract_namespace(p, :Weight)
+                pg = HyperCloud.build_run_grid(HyperCloud.extract_namespace(p, :Grid), ctx)
+                patches = map(tag -> PatchLoad(d.shape, tag; reference_pressure = 1.0), (1, 2))
+                function torque_at(sim, k)
+                    @test view(pg.core.positions, 1:pg.meta.N) == sim.x[k]
+                    copyto!(parent(pg.rhos), 1, sim.u[k], 1, pg.meta.N)
+                    return map(patch -> only(patch_load(eq, pg, patch).torque), patches)
+                end
+                # Both runs have freshly applied ghosts at their non-initial snapshots.
+                @test all(k -> isequal(torque_at(resumed, k), torque_at(uninterrupted, k)), 2:length(resumed.t))
             finally
                 HyperCloud._INTERRUPT_AT_STEP[] = 0
                 set_checkpointing!(nothing)
