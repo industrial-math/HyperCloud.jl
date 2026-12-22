@@ -4,6 +4,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+## 0.10.2 - 2026-12-22
+
 ### Added
 
 - Warn once per run when the conservative pair closure is used with a tangentially sliding diffuse wall.
