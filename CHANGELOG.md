@@ -10,13 +10,18 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   sampled and weighted `dy / 2`, the interior samples keep weight `dy = H / (section_samples + 1)`. Before, the
   endpoints were left out, so `integrated_density` covered only `H * section_samples / (section_samples + 1)` and the
   mass-weighted `mean_velocity` of a Poiseuille inflow was too high by `1 / (section_samples + 1)` (1.2 % for the
-  default 81 samples: 0.20244 instead of 0.2 for a parabola with peak 0.3, independent of the resolution). The
-  stopping rule's velocity condition (default 1 %) could then never be met and steady runs reported
-  `converged = false`. Now the mean of an exact parabola is low by `1 / (section_samples + 1)^2` (0.015 %).
-  `mass_flux` changes only by the fitted wall momentum (zero at a no-slip wall); `integrated_density` now includes
-  the wall density and grows by about `1 / section_samples`. The density and velocity extrema and the peak ratio
-  are unchanged. The fields and their order are unchanged; each section needs two more fitted points, so setup
-  also checks stencil support at the span endpoints.
+  default 81 samples: 0.20244 instead of 0.2 for a parabola with peak 0.3, independent of the resolution). A
+  stopping rule with `velocity_rtol` below 1.2 % (it has no default) could then never be met and steady runs
+  reported `converged = false`. Now the quadrature of exact parabola samples at constant density is low by
+  `1 / (section_samples + 1)^2` (0.015 %); the section values still carry the error of the local fit to the donor
+  field, which near a wall on a coarse cloud can be larger. `mass_flux` changes by the fitted wall momentum (zero
+  for exact no-slip data, not necessarily for the fit); `integrated_density` now includes the wall density and
+  grows by about `1 / section_samples`. The density and velocity extrema and the peak ratio are unchanged. A
+  non-positive or non-finite fitted density at a span endpoint makes that section's `mass_flux`,
+  `integrated_density` and `mean_velocity` NaN, so the diagnostics are invalid and the run is not steady. The
+  fields and their order are unchanged; each section needs two more fitted points, so setup also checks stencil
+  support at the span endpoints. A run resumed from a checkpoint written before this change keeps the old section
+  values in its history and appends new ones; start a fresh run for a consistent history.
 
 ## 0.10.4 - 2026-12-23
 

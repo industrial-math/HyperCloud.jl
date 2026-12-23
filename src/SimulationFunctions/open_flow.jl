@@ -276,8 +276,10 @@ end
     ρmin, ρmax, umin, umax, mmax = T(Inf), T(-Inf), T(Inf), T(-Inf), T(-Inf)
     # Rows per section: span ends k = 0 and samples + 1, interior samples between them, then the centre.
     start = offset + (i - 1) * (samples + 3)
+    ends = true
     for k in (0, samples + 1)
         u = _open_at(_open_U, start + k + 1, fit, values, zero(SVector{4, T}))
+        ends &= _open_positive(u[1])
         mom += u[2] / 2
         mass += u[1] / 2
     end
@@ -291,6 +293,8 @@ end
     end
     ρcenter = _open_at(@inline(u -> u[1]), start + samples + 3, fit, values, zero(T))
     peak = _open_positive(ρcenter) ? mmax / ρcenter : T(NaN)
+    # A non-positive fitted density at a span end poisons the integrals (and so `valid`); the extrema stay interior.
+    mom, mass = ends ? mom : T(NaN), ends ? mass : T(NaN)
     @inbounds out[i] = SVector(mom * dy, mass * dy, mom / mass, ρmin, ρmax, umin, umax, peak)
     return nothing
 end

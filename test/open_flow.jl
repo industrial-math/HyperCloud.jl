@@ -362,3 +362,25 @@ end
     s, metrics = open_section_parabola(81; H, rho)
     @test abs(s.mean_velocity / mean - 1) < 2e-4 # the velocity condition of the stopping rule, at 0.02 %
 end
+
+@testset "Open-flow section: a non-positive span-end density invalidates the section" begin
+    # The span ends enter the trapezoid but not the extrema, so `density_min > 0` alone cannot catch them.
+    for bad in (-0.01, 0.0, NaN, Inf), row in (:lower, :upper)
+        rows = [SVector(1.2, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0) for _ in 1:12] # ends, 9 interior samples, centre
+        rows[row === :lower ? 1 : 11] = SVector(bad, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+        n = length(rows)
+        part = (; ghosts = Int[], bk = (; eq = (; gamma = 1.4)), sections = [zero(SVector{8, Float64})],
+                 probes = Float64[], forces = SVector{2, Float64}[], areas = SVector{2, Float64}[],
+                 fit = (; offsets = collect(1:(n + 1)), indices = collect(1:n), weights = ones(n)), moments = rows)
+        metrics, _ = HC._open_measure!(part, (; dy = 0.041, probe_offset = n, force_offset = n),
+                                       (; sections = [0.5], samples = 9, probes = SVector{2, Float64}[],
+                                          pressure_ref = 0.0))
+        s = only(metrics.sections)
+        @test !metrics.valid
+        @test isnan(s.mass_flux) && isnan(s.integrated_density) && isnan(s.mean_velocity)
+        @test s.density_min == s.density_max == 1.2 # extrema stay over the interior samples
+        # The steady rule needs valid metrics; stub the pressure and force it reads.
+        m = (; metrics..., pressure = [2.0, 1.0], force = (1.0, 0.0))
+        @test !HC._open_steady(m, (; m..., valid = true), (; rtol = 10.0, mean_velocity = 0.1, velocity_rtol = 10.0))
+    end
+end
