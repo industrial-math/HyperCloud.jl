@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- Use `conservative = :mirror_handback` on all walls of a supported static single-gas BGK
+  vessel to conserve MLS mass and recover sliding-wall shear. See the [wall guide](docs/src/walls.md).
 - Use `diffuse_wall(Tw; velocity_field = RigidWallRotation(center, omega))` on a static patch
   to prescribe rotation. Use full accommodation and a fixed temperature with `conservative = true`.
 - Partially accommodating mixture walls with prescribed velocity fields avoid a compiler crash on six-node velocity grids.

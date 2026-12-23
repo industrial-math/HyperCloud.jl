@@ -24,7 +24,7 @@ if isdefined(PDEStudioCore, :param_identity)
     # (`conservative` only when set, so that the stored form of the walls before it stays as it was)
     function PDEStudioCore.param_identity(w::DiffuseWall)
         id = (; temperature = w.temperature, velocity = _unset(_constant_wall_velocity(w)), accommodation = w.accommodation)
-        w.conservative && (id = (; id..., conservative = true))
+        w.conservative && (id = (; id..., conservative = _mirror_handback(w) ? :mirror_handback : true))
         field = HyperCloudCore.wall_velocity_field(w)
         return field === nothing ? id : (; id..., velocity_field = field)
     end
