@@ -7,6 +7,11 @@ release may break.
 
 ## Unreleased
 
+- Use `diffuse_wall(Tw; velocity_field = RigidWallRotation(center, omega))` on a static patch
+  to prescribe rotation. Use full accommodation and a fixed temperature with `conservative = true`.
+- Partially accommodating mixture walls with prescribed velocity fields avoid a compiler crash on six-node velocity grids.
+- Conservative pair closure also warns about tangential sliding prescribed by a velocity field.
+
 ## 0.10.2 - 2026-12-22
 
 - Runs warn when conservative wall pairs can underpredict shear at a sliding diffuse wall. See the

@@ -20,10 +20,10 @@ HyperCloudCore.wall_face_local(wd::DiffuseWall) = _gas_wall(wd)
     DiffuseFace{L, P, D, T}
 
 The wall face of a conservative [`DiffuseWall`](@ref) (HyperCloudCore's `wall_face`). For a wall at rest with a
-temperature of its own: per species the exponential parameters of the wall's Maxwellian of unit density (its
-emission, `wall_emission`). For a moving wall and a wall at the temperature of the gas the Maxwellian is made per
-particle ([`DiffuseLocal`](@ref)) from what the face holds of the wall: its temperature (`NaN`: the gas's), `k_B / m`
-per species and its sliding velocity (the velocity of the wall's piece comes from HyperCloudCore).
+prescribed temperature and constant velocity, it stores the exponential parameters of each species' unit-density
+Maxwellian (`wall_emission`). For a velocity field the Maxwellian is made at each ghost's wall point. A moving or
+gas-temperature face makes its Maxwellian per layer particle. The local fits use the temperature (`NaN` for `:gas`),
+`k_B / m` per species and any constant sliding velocity stored in the face.
 """
 struct DiffuseFace{L, P, D, T}
     alpha::SVector{L, SVector{P, T}}
@@ -35,9 +35,9 @@ end
 """
     DiffuseLocal{L, P, T}
 
-The Maxwellian of unit density of a moving wall, or of a wall at the temperature of the gas, for the pairs of one
-particle (HyperCloudCore's `wall_local_face`): per species its exponential parameters; `ok = false` where the velocity
-grid has no such Maxwellian (the wall then emits nothing, and the pairs exchange nothing).
+The exponential parameters of each species' unit-density Maxwellian (HyperCloudCore's `wall_local_face`).
+For a prescribed velocity field these belong to a ghost's wall point. A moving wall or a wall at the gas
+temperature fits them for a layer particle. An unrealizable fit has `ok = false` and emits zero mass.
 """
 struct DiffuseLocal{L, P, T}
     alpha::SVector{L, SVector{P, T}}
@@ -85,7 +85,7 @@ end
 # The parameters of the wall's Maxwellian of unit density on the grid of `eq` (a wall at rest with a temperature of its
 # own; the others have theirs per particle)
 function _wall_maxwellian(wd::DiffuseWall, eq::BGKEquation{D, M, T}) where {D, M, T}
-    _gas_wall(wd) && return zero(SVector{D + 2, T})
+    (_gas_wall(wd) || HyperCloudCore.wall_velocity_field(wd) !== nothing) && return zero(SVector{D + 2, T})
     α, ok = _wall_parameters(eq, _slip_velocity(wd, Val(D), T), T(wd.temperature))
     ok || throw(ArgumentError("a conservative diffuse wall: the velocity grid has no discrete Maxwellian at the wall temperature $(wd.temperature)"))
     return α
@@ -95,6 +95,13 @@ function HyperCloudCore.wall_face(wd::DiffuseWall, eq::BGKEquation{D, M, T}) whe
     α = _wall_maxwellian(wd, eq)
     return DiffuseFace{1, length(α), D, T}(SVector{1}(α), _face_parts(wd, Val(D), T, SVector{1, T}(one(T)))...)
 end
+@inline function HyperCloudCore.wall_local_face(face::DiffuseFace{1}, eq::BGKEquation{D, M, T}, w::Space{D, T}) where {D, M, T}
+    α, ok = _wall_parameters(eq, w, face.temperature)
+    return DiffuseLocal{1, D + 2, T}(SVector{1}(α), ok)
+end
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{1}, bk::BGKBlocks{D, W, T}, w::Space{D, T}) where {D, W, T} =
+    HyperCloudCore.wall_local_face(face, bk.eq, w)
+
 @inline function HyperCloudCore.wall_local_face(face::DiffuseFace{1}, eq::BGKEquation{D, M, T}, Ui::State{M, T}, w) where {D, M, T}
     θ = isnan(face.temperature) ? _gas_theta(eq, moments(eq, Ui)) : face.temperature
     α, ok = _species_local(eq, face, θ, w)
@@ -133,9 +140,16 @@ end
 # The wall's Maxwellians of the species for the pairs of a particle with the species moments `sm`
 @inline function _mixture_local(face::DiffuseFace{L}, mix::BGKMixture{D, M, T, L}, sm, x) where {L, D, M, T}
     Tw = isnan(face.temperature) ? _mixture_temperature(mix, sm) : face.temperature
-    parts = map(@inline((sp, k) -> _species_local(sp, face, k * Tw, x)), mix.species, Tuple(face.kbm))
+    return _mixture_emission(face, mix, Tw, x)
+end
+@inline function _mixture_emission(face::DiffuseFace{L}, mix::BGKMixture{D, M, T, L}, Tw::T, w) where {L, D, M, T}
+    parts = map(@inline((sp, k) -> _species_local(sp, face, k * Tw, w)), mix.species, Tuple(face.kbm))
     return DiffuseLocal{L, D + 2, T}(SVector{L}(map(first, parts)), all(map(last, parts)))
 end
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, w::Space{D, T}) where {L, D, M, T} =
+    _mixture_emission(face, eq, face.temperature, w)
+@inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, mb::MixtureBlocks{D, W, T, NB, L}, w::Space{D, T}) where {L, D, W, T, NB} =
+    HyperCloudCore.wall_local_face(face, mb.mix, w)
 @inline HyperCloudCore.wall_local_face(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, Ui::State{M, T}, x) where {L, D, M, T} =
     _mixture_local(face, eq, species_moments(eq, Ui), x)
 @inline function HyperCloudCore.wall_emission(face::DiffuseFace{L}, eq::BGKMixture{D, M, T, L}, loc) where {L, D, M, T}
@@ -182,8 +196,9 @@ function _run_flux(flux_conf::Dict, context::Dict; first_block::Int = 1)
     walls = HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, first_block, shared_wall_tags = shared)
     for tag in shared
         wall = HyperCloudCore._wall_op(pg.geometry.bc_map[tag])
-        if wall isa DiffuseWall && wall.velocity !== nothing
-            iszero(wall.velocity[cld(Int(tag), 2)]) ||
+        velocity = wall isa DiffuseWall ? _constant_wall_velocity(wall) : nothing
+        if velocity !== nothing
+            iszero(velocity[cld(Int(tag), 2)]) ||
                 throw(ArgumentError("With :Flux_shared_wall_tags, the velocity of diffuse wall tag $tag must be tangential to its face"))
         end
     end
@@ -195,23 +210,37 @@ const _SLIDING_WALL_WARNING_COUNT = Threads.Atomic{Int}(0)
 function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M, T}
     D == 1 && return nothing
     velocities = Dict{Int, Space{D, T}}()
+    fields = Dict{Int, Any}()
     for (tag, bc) in pg.geometry.bc_map
         wall = HyperCloudCore._wall_op(bc)
         wall isa DiffuseWall && wall.conservative && !(tag in shared) || continue
-        # Extend this velocity check to sample at the wall point when prescribed velocity_field is supported.
-        velocity = _slip_velocity(wall, Val(D), T)
-        iszero(velocity) || (velocities[tag] = velocity)
+        field = HyperCloudCore.wall_velocity_field(wall)
+        if field === nothing
+            velocity = _slip_velocity(wall, Val(D), T)
+            iszero(velocity) || (velocities[tag] = velocity)
+        else
+            fields[tag] = field
+        end
     end
-    isempty(velocities) && return nothing
+    isempty(velocities) && isempty(fields) && return nothing
 
-    tags, normals = parent(pg.core.tags), parent(pg.core.normals)
-    tags = tags isa Vector ? tags : Array(tags)
-    normals = normals isa Vector ? normals : Array(normals)
-    for i in 1:pg.meta.N
+    N = pg.meta.N
+    on_host(a) = host_view(a, N)
+    tags, normals = map(on_host, (pg.core.tags, pg.core.normals))
+    field_geometry = isempty(fields) ? nothing : map(on_host, (pg.core.positions, pg.core.wall_distances, pg.core.is_boundary))
+    for i in 1:N
         tag = tags[i]
-        velocity = get(velocities, tag, nothing)
-        velocity === nothing && continue
         normal = normals[i]
+        velocity = get(velocities, tag, nothing)
+        if velocity === nothing
+            field = get(fields, tag, nothing)
+            field === nothing && continue
+            positions, distances, is_boundary = field_geometry
+            is_boundary[i] || continue
+            # wall_faces has validated the field at these same ghost feet.
+            foot = HyperCloudCore._wall_foot(positions[i], normal, distances[i])
+            velocity = Space{D, T}(field(foot))
+        end
         tangent = velocity - dot(velocity, normal) * normal
         maximum(abs, tangent) > 8 * eps(T) * maximum(abs, velocity) || continue
         # Give each affected run its own logging ID so maxlog also works across repeated runs.

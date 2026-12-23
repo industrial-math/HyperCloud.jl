@@ -246,7 +246,7 @@ HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::BGKBlocks{D, W, T}) where 
 @inline function HyperCloudCore.block_wall_reduce(wd::_AnyDiffuse, bk::BGKBlocks{D, W, T}, Y, N, nb, g, wall, Yw) where {D, W, T}
     eq = bk.eq
     n  = wall.normal
-    w  = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w  = _diffuse_velocity(wd, wall)
     # (a wall at the gas temperature: that of the interior distribution at the wall point, from its blocks)
     θw = _gas_wall(wd) ? _gas_theta(eq, block_moments(bk, Yw, N, nb, g)) : T(wd.temperature)
     α, ρw, ok, spec = _diffuse_block_parameters(wd, eq, θw, @inline(() -> block_moments(bk, Y, N, nb, g)),
@@ -258,7 +258,7 @@ end
 @inline _specular_blocks(::_PartialDiffuse, Y) = _WallBlockSelect(Y)
 @inline function HyperCloudCore.block_wall_apply(wd::_AnyDiffuse, bk::BGKBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
     (@inbounds prm.ok[1]) || return U
-    w = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w = _diffuse_velocity(wd, wall)
     return _diffuse_block(bk.eq, U, (b - 1) * W, prm.alpha[1], prm.rho_w[1], T(wd.accommodation), _species_spec(prm, 1),
                           _specular_blocks(wd, Y), N, g, 0, w, wall.normal)
 end
@@ -267,7 +267,7 @@ HyperCloudCore.wall_reduction_type(wd::_AnyDiffuse, ::MixtureBlocks{D, W, T, NB,
 @inline function HyperCloudCore.block_wall_reduce(wd::_AnyDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, Y, N, nb, g, wall, Yw) where {D, W, T, NB, L}
     mix = mb.mix
     n   = wall.normal
-    w   = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w   = _diffuse_velocity(wd, wall)
     # (a wall at the gas temperature: the mixture's at the wall point, from the blocks of the fit there)
     Tw  = _gas_wall(wd) ? _mixture_temperature(mix, species_block_moments(mb, Yw, N, nb, g)) : T(wd.temperature)
     # (the species' moments of the incident state: for the specular share of an accommodation below one only)
@@ -287,7 +287,7 @@ end
 @inline function HyperCloudCore.block_wall_apply(wd::_AnyDiffuse, mb::MixtureBlocks{D, W, T}, U::State{W, T}, b::Int, prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T}
     s, bl, boff = _species_block(mb, b)
     (@inbounds prm.ok[s]) || return U          # (a species without a wall Maxwellian is mirrored, the others are not: as the standard form)
-    w     = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w     = _diffuse_velocity(wd, wall)
     α, ρw, spec = (@inbounds prm.alpha[s]), (@inbounds prm.rho_w[s]), _species_spec(prm, s)
     return _select(@inline(sp -> _diffuse_block(sp, U, (bl - 1) * W, α, ρw, T(wd.accommodation), spec, Y, N, g, boff, w, wall.normal)), mb.mix.species, s)
 end
@@ -296,7 +296,7 @@ end
 @inline function HyperCloudCore.block_wall_apply(wd::_PartialDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, U::State{W, T}, b::Int,
                                                  prm::DiffuseBlockParams, wall, Y, N, nb, g) where {D, W, T, NB, L}
     s, bl, boff = _species_block(mb, b)
-    w = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w = _diffuse_velocity(wd, wall)
     return _select(ntuple(@inline(i -> i), Val(L)), s) do i
         @inline
         @inbounds prm.ok[i] || return U
@@ -347,11 +347,11 @@ end
     return SVector{D + 3, T}(Φ, m...)
 end
 @inline function HyperCloudCore.block_wall_partial(wd::_FullDiffuse, bk::BGKBlocks{D, W, T}, ::State{W, T}, b::Int, wall, Uw::State{W, T}) where {D, W, T}
-    return _species_wall_partial(wd, bk.eq, Uw, (b - 1) * W, wall.velocity + _slip_velocity(wd, Val(D), T), wall.normal)
+    return _species_wall_partial(wd, bk.eq, Uw, (b - 1) * W, _diffuse_velocity(wd, wall), wall.normal)
 end
 @inline function HyperCloudCore.block_wall_partial(wd::_FullDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, ::State{W, T}, b::Int, wall, Uw::State{W, T}) where {D, W, T, NB, L}
     s, bl = species_of_block(mb, b)
-    w = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w = _diffuse_velocity(wd, wall)
     m = _select(@inline(sp -> _species_wall_partial(wd, sp, Uw, (bl - 1) * W, w, wall.normal)), mb.mix.species, s)
     # The global block belongs to one species. Its moment and flux slots are the only nonzero ones.
     return SVector{L * (D + 3), T}(ntuple(Val(L * (D + 3))) do i
@@ -368,14 +368,14 @@ end
     return α, ρw, ok
 end
 @inline function HyperCloudCore.block_wall_finalize(wd::_FullDiffuse, bk::BGKBlocks{D, W, T}, v::SVector, wall) where {D, W, T}
-    w  = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w  = _diffuse_velocity(wd, wall)
     θw = _gas_wall(wd) ? _gas_theta(bk.eq, _partial_moments(v, 1, Val(D))) : T(wd.temperature)
     α, ρw, ok = _species_wall_final(bk.eq, θw, (@inbounds v[1]), w, wall.normal)
     return DiffuseBlockParams(SVector{1}(α), SVector{1}(ρw), SVector{1}(ok), nothing)
 end
 @inline function HyperCloudCore.block_wall_finalize(wd::_FullDiffuse, mb::MixtureBlocks{D, W, T, NB, L}, v::SVector, wall) where {D, W, T, NB, L}
     mix = mb.mix
-    w   = wall.velocity + _slip_velocity(wd, Val(D), T)
+    w   = _diffuse_velocity(wd, wall)
     Tw  = _gas_wall(wd) ? _mixture_temperature(mix, ntuple(@inline(s -> _partial_moments(v, s, Val(D))), Val(L))) : T(wd.temperature)
     res = ntuple(Val(L)) do s
         @inline

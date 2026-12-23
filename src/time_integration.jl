@@ -558,7 +558,8 @@ The time loop of a block state split over devices: `devs(t, dt)` advances, and t
 over all blocks of the per-block contribution `reduce_partial(U, b)` (a kernel function of the state `U` of block `b`
 of a particle, the moments: `(U, b) -> block_moments(bk, U, b)`), summed over every device's blocks and then on the host
 (HyperCloudCore's `host_reduction`). The split stepper supports fixed and moving boundary pieces, including free bodies.
-It excludes particle adaptivity, conservative walls and MOOD diagnostics. The other keywords and the returned
+It supports pairwise conservative faces on static walls with prescribed temperatures, including velocity fields.
+It excludes particle adaptivity and MOOD diagnostics. The other keywords and the returned
 `LSimData` as for the block state (a `checkpoint` holds the blocks of all parts: it resumes on any split, or on
 a single block state; the snapshot fields are those of the first part's grid, the same cloud on every part).
 """

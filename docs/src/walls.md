@@ -27,7 +27,53 @@ Specular walls and walls with partial accommodation gather all ghost rows of the
 
 With the option the vessel of the orifice keeps its content to about $10^{-4}$ where the ghost states alone lose or gain percents (+4 % of helium without a limiter), the mass error of the hot-wall tube becomes second order instead of first, and the temperature at the hot wall is closer to its limit at every resolution. The block form gives the standard run. The measurements are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page (linked from its "Results" section), the cost on [Benchmarks](@ref).
 
-**Moving walls and free bodies.** The option also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
+### Prescribed sliding velocity on a named patch
+
+Supply `velocity_field` in place of a constant `velocity` to vary the tangential speed
+along a static boundary. For example, an MSH file with physical groups `inner` and
+`outer` can describe a fixed annulus whose inner wall rotates counterclockwise about
+`(0, 0)` at angular speed `0.04`.
+
+```julia
+params[:Grid_domain] = :shape
+params[:Grid_surfaces] = Dict("annulus" => SurfaceFile("annulus.msh"))
+params[:Grid_shape] = "surface_mesh(\"annulus\")"
+params[:Grid_bc] = Dict(
+    "annulus/inner" => diffuse_wall(1.0; velocity_field = RigidWallRotation((0.0, 0.0), 0.04),
+                                  conservative = true),
+    "annulus/outer" => diffuse_wall(1.0; conservative = true),
+)
+params[:Grid_volumes] = :mls
+```
+
+Torque accuracy with conservative closure is under study. The fitted traction
+still needs to be compared with the angular momentum exchanged at the numerical
+wall. In the mirror-only free-molecular case, the torque estimated from both walls
+agreed with the analytic reference within 0.15 %.
+
+[`RigidWallRotation`](@extref HyperCloudCore HyperCloudCore.RigidWallRotation) also takes
+an axis point, an axis direction and an angular speed in 3-D. A custom field must be
+a pure, kernel-compilable isbits callable accepting world coordinates as `Space{D,T}`
+and returning a finite real `D`-vector. Direct solver construction accepts isbits
+closures. For run dictionaries use a data functor with a registered PDEStudioCore
+parameter identity. A field and its patch assignment enter the run and checkpoint identity.
+
+The ghost operator and conservative emission sample the same wall point at the ghost
+foot. They project the velocity onto the numerical wall's tangent plane. The conservative
+flux uses the static grid frame. HyperCloudCore's
+[`patch_load`](@extref HyperCloudCore HyperCloudCore.patch_load) samples the field at the
+quadrature points for kinetic traction. Apply the boundary conditions before measuring
+loads from a state whose ghosts need refreshing.
+
+A field requires a static patch. Leave `:Flux_shared_wall_tags` unset whenever
+a field is present. Use a prescribed temperature and full accommodation for conservative
+wall faces with a field, including block runs split with `:PDE_devices`. Ghost-only walls
+also support `:gas` and partial accommodation. Request patch loads at snapshot times
+through [`:patch_loads`](@ref "Configuration Reference").
+
+### Moving walls and free bodies
+
+Conservative closure also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
 
 In 1-D what is left at a moving wall is first order and bounded. In the lid-driven cavity with a free body the gain of the ghost states (3.7 % by $t = 5$) becomes a loss of about 0.15 % per unit time once the body travels, and the body's path changes: with the option it is slower. The numbers are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page and on [Verification](@ref "Walls and moving boundaries: measurements"). Pairwise closure on static walls with a prescribed temperature supports `:PDE_devices`. Moving faces, `:gas` temperatures, and `:Flux_shared_wall_tags` require one part. Conservative diffuse walls require full accommodation.
 
@@ -64,9 +110,10 @@ Using either option requires a HyperCloudCore release that includes both feature
 ## Known limitation: sliding walls
 
 The default per-pair closure for `conservative = true` can underpredict shear and torque at
-tangentially sliding diffuse walls, including lids with a constant `velocity`. It uses
-coordinate-wise half fluxes along oblique MLS slots and scales the emission to cancel the full slot
-mass flux, which has a tangential contribution. This changes the tangential momentum exchange.
+tangentially sliding diffuse walls. Runs warn once when they detect a tangential component of
+`velocity` or of `velocity_field` sampled at the ghost's wall point. The closure uses coordinate-wise
+half fluxes along oblique MLS slots and scales the emission to cancel the full slot mass flux,
+which has a tangential contribution. This changes the tangential momentum exchange.
 
 In free-molecular CPU runs with 24 × 24 velocity nodes over ±5, a flat periodic channel with lid
 speed 0.04 gave shear errors of −16.7 % with the pair closure, +0.11 % with mirror-only walls and

@@ -31,6 +31,20 @@
             @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, top)) !== nothing
         end
         @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, sliding; shared = (3, 4))) !== nothing
+
+        @testset "Prescribed sliding velocity at the wall foot" begin
+            sliding_field = RigidWallRotation((0.0, 0.0), 0.04)
+            @test_logs lid_warning min_level = Base.CoreLogging.Warn begin
+                @test channel(stationary, diffuse_wall(1.0; conservative = true, velocity_field = sliding_field)) !== nothing
+            end
+
+            # At the lid (y = 1) this field is purely normal. At the ghost positions it also slides.
+            normal_field = RigidWallRotation((0.0, 1.0), 0.04)
+            for top in (diffuse_wall(1.0; conservative = true, velocity_field = normal_field),
+                        diffuse_wall(1.0; velocity_field = sliding_field))
+                @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, top)) !== nothing
+            end
+        end
     end
 
     @testset "Conservative diffuse walls (`conservative = true`): every wall pair a wall face, the content of a closed vessel" begin
