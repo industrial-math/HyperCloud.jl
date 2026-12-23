@@ -4,6 +4,49 @@
 # are in runtests.jl.)
 
 @testset "Walls" begin
+    @testset "Sliding-wall pair closure warning" begin
+        rest = (1.0, 0.0, 0.0, 1.0)
+        params = merge(bgk_wall_base(; tmax = 0.002), Dict{Symbol, Any}(
+            :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => 8, :PDE_vmax => 4.0,
+            :Grid_mins => (0.0, 0.0), :Grid_maxs => (1.0, 1.0), :Grid_Ns => (8, 8),
+            :Grid_periodic => (true, false), :Grid_randomness_factor => (0.0, 0.0),
+            :Grid_volumes => :mls, :IC_uL => rest, :IC_uR => rest,
+            :IC_p0 => (0.5, 0.5), :IC_n => (1.0, 0.0), :Scheme_streamed => true))
+        stationary = diffuse_wall(1.0; conservative = true)
+        sliding = diffuse_wall(1.0; conservative = true, velocity = (0.04, 0.0))
+        channel(bottom, top; shared = ()) = run_bgk_simulation(merge(params, Dict{Symbol, Any}(
+            :Grid_bc => BCD(3 => bottom, 4 => top), :Flux_shared_wall_tags => shared)))
+
+        lid_warning = (:warn, r"tag 4 .*16\.7%.*Known limitation: sliding walls")
+        # Keep the logger active across runs to verify maxlog does not hide a later run's warning.
+        @test_logs lid_warning (:warn, r"tag [34] .*16\.7%") min_level = Base.CoreLogging.Warn begin
+            @test channel(stationary, sliding) !== nothing
+            @test channel(sliding, sliding) !== nothing
+        end
+
+        for top in (stationary,
+                    diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.0)),
+                    diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.04)),
+                    diffuse_wall(1.0; velocity = (0.04, 0.0)))
+            @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, top)) !== nothing
+        end
+        @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, sliding; shared = (3, 4))) !== nothing
+
+        @testset "Prescribed sliding velocity at the wall foot" begin
+            sliding_field = RigidWallRotation((0.0, 0.0), 0.04)
+            @test_logs lid_warning min_level = Base.CoreLogging.Warn begin
+                @test channel(stationary, diffuse_wall(1.0; conservative = true, velocity_field = sliding_field)) !== nothing
+            end
+
+            # At the lid (y = 1) this field is purely normal. At the ghost positions it also slides.
+            normal_field = RigidWallRotation((0.0, 1.0), 0.04)
+            for top in (diffuse_wall(1.0; conservative = true, velocity_field = normal_field),
+                        diffuse_wall(1.0; velocity_field = sliding_field))
+                @test (@test_logs min_level = Base.CoreLogging.Warn channel(stationary, top)) !== nothing
+            end
+        end
+    end
+
     @testset "Conservative diffuse walls (`conservative = true`): every wall pair a wall face, the content of a closed vessel" begin
         HCC = HyperCloudCore
         w1 = diffuse_wall(1.0; conservative = true)
@@ -44,7 +87,7 @@
         # (a weight against the sorting direction sends nothing: no exchange)
         g, λ, a = HCC._wall_pair_ghost(RusanovFlux(), eq, face, f, SVector(-0.7), SVector(1.0))
         @test g == f && iszero(λ) && iszero(a)
-        @test_throws ArgumentError HCC.wall_face(DiffuseWall(1.0; accommodation = 0.5, conservative = true), eq)
+        @test_throws "needs full accommodation (got 0.5)" HCC.wall_face(DiffuseWall(1.0; accommodation = 0.5, conservative = true), eq)
         # the block form: the blocks of the same emission and mass
         bk = BGKBlocks(eq, Val(8))
         Y  = [State{8, Float64}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:HCC.num_blocks(bk)]
@@ -53,6 +96,19 @@
         @test sum(HCC._halves(RusanovFlux(), BlockOf(bk, b), BlockOf(bk, b), Y[b], Val(1)) for b in 1:4) ≈ half
         # (the species and the face of the block form are the BGK equation's, through `parent_equation`)
         @test HCC.wall_species(bk) == 1 && HCC.wall_face(w1.op, bk) == face
+        @testset "Split parts must prescribe the same wall temperatures" begin
+            function temperature_part(blocks, right_temperature)
+                walls = BCD(1 => w1, 2 => diffuse_wall(right_temperature; conservative = true))
+                geom = get_rectangular_domain(Float64, (0.0,), (1.0,); bc_map = walls)
+                pg = ParticleGrid(geom, (0.05,), ExponentialWeightFunction(1.0, 0.125), 8)
+                wf = wall_faces(RusanovFlux(), bk, pg; first_block = first(blocks))
+                sc = MUSCL(Float64, 1, 8, 2, NoLimiter(), wf)
+                ts = BlockTimeStepper(bk, sc, MOOD(), (), RK3_SSP_Tableau(Float64); blocks)
+                return BlockPart(pg, ts, BlockState(bk, pg; blocks))
+            end
+            @test_throws "same prescribed wall face parameters" BlockDevices(bk, [temperature_part(1:2, 1.0),
+                                                                                   temperature_part(3:4, 2.0)])
+        end
         # the mixture: every species with its own Maxwellian and its own density
         lam = [19.96 1.153; 1.153 17.52]
         mix = BGKMixture(Val(1), (1.0, 10.0), lam, (velocity_grid(:uniform, 16, 6.0), velocity_grid(:uniform, 16, 3.0)); epsilon = 1e-2)
@@ -203,6 +259,16 @@
             sim
         end
         @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(sims[2].u[end], sims[1].u[end])) < 1e-9
+        # The uneven split cuts inside a species. The halves and the band residual must be summed species by species.
+        split = run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(
+            :PDE_block_width => 8, :PDE_devices => 3,
+            :Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)))))
+        @test split !== nothing
+        if split !== nothing
+            @test split.x == sims[2].x && split.stats[:volumes] == sims[2].stats[:volumes]
+            @test maximum(norm(u - v, Inf) for (a, b) in zip(split.u, sims[2].u) for (u, v) in zip(a, b)) < 1e-11
+            @test abs(change(split, 1)) < 1e-11 && abs(change(split, 2)) < 1e-11
+        end
         # --- moving walls. A piston closing a tube at 0.2 until the shock has come back from the end wall (the mass by the
         #     trapezoid rule up to the faces): −5.0e-3 with the ghost states, +4.3e-4 with conservative walls
         function piston_run(conservative; Tw = 1.0, w = 0.2, extra...)
@@ -257,9 +323,6 @@
             end
             @test abs(side(true) / 0.9 - 1) < 6e-4 && abs(side(false) / 0.45 - 1) < 8e-4          # (measured +2.4e-4, +2.7e-4)
         end
-        # not on a state split over devices yet
-        @test run_bgk_simulation(merge(mbase, Dict{Symbol, Any}(:Grid_bc => BCD(1 => cons(1.0), 2 => cons(2.0)), :PDE_block_width => 8,
-                                                                :PDE_devices => 2))) === nothing
     end
 
     @testset "A mixture of one species with conservative walls (standard pipeline): wall_scale is not ambiguous" begin

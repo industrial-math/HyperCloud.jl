@@ -50,7 +50,7 @@
         return sum(i -> sim.u[end][i][2] / sim.u[end][i][1], near_lid) / (length(near_lid) * lid_speed)
     end
     mass(sim, k) = dot(first.(sim.stats[:volumes][k]), first.(sim.u[k]))
-    off = run_bgk_simulation(params)
+    off = @test_logs (:warn, r"tag 4 .*16\.7%") min_level = Base.CoreLogging.Warn run_bgk_simulation(params)
     on = run_bgk_simulation(selected)
     @test off !== nothing && on !== nothing
     if off !== nothing && on !== nothing

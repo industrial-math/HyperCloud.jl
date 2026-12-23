@@ -83,16 +83,18 @@ end
 
 # Writes the checkpoint: the solver state (`checkpoint_state`), the loop state and the snapshots stored so far (only the
 # assigned slots), to a temporary file that then replaces the old checkpoint
-function _write_checkpoint(ck::Checkpointing, state, loop, xs, us, ts, fields = ())
+function _write_checkpoint(ck::Checkpointing, state, loop, xs, us, ts, fields = (); patch_data = ())
     dir = dirname(ck.path)
     isempty(dir) || mkpath(dir)
     taken = findall(k -> isassigned(us, k), eachindex(us))
     tmp = ck.path * ".tmp"
+    patches = isempty(patch_data) ? (;) :
+        (; patch_loads = Dict(p.tag => (; p.definition, samples = p.samples[taken]) for p in patch_data))
     JLD2.jldsave(tmp; format = _CHECKPOINT_FILE_FORMAT, key = ck.key, state, loop,
                  snapshot_slots = taken, xs = xs[taken], us = us[taken], ts = ts[taken],
                  fields = Dict{Symbol, Any}(name => store[taken] for (name, store) in fields),
                  hypercloud = string(pkgversion(@__MODULE__)), hypercloudcore = string(pkgversion(HyperCloudCore)),
-                 backend = _backend_name(get_backend()), written = string(Dates.now()))
+                 backend = _backend_name(get_backend()), written = string(Dates.now()), patches...)
     mv(tmp, ck.path; force = true)
     return nothing
 end
@@ -130,7 +132,7 @@ end
 # The resumed part of `solve_equation`: restores the solver state with `restore!(state)` and the stored snapshots into
 # `xs`, `us`, `ts` and the snapshot fields; returns the loop state to resume with, or `nothing` (no checkpoint: the run
 # starts at t = 0)
-function _resume!(restore!, ck::Union{Nothing, Checkpointing}, xs, us, ts, fields = ())
+function _resume!(restore!, ck::Union{Nothing, Checkpointing}, xs, us, ts, fields = (); patch_data = ())
     ck === nothing && return nothing
     data = _read_checkpoint(ck)
     if data === nothing
@@ -142,12 +144,28 @@ function _resume!(restore!, ck::Union{Nothing, Checkpointing}, xs, us, ts, field
         haskey(stored, name) || throw(ArgumentError("the checkpoint $(ck.path) holds the snapshot fields $(sort!(collect(keys(stored)))), " *
                                                     "not :$name (the run asks for $(first.(fields)))"))
     end
+    slots = data["snapshot_slots"]
+    all(k -> 1 <= k <= length(us), slots) ||
+        throw(ArgumentError("the checkpoint $(ck.path) has snapshot slots outside 1:$(length(us))"))
+    patches = get(data, "patch_loads", Dict{Int, Any}())
+    Set(keys(patches)) == Set(p.tag for p in patch_data) ||
+        throw(ArgumentError("the checkpoint $(ck.path) has different patch load tags"))
+    for p in patch_data
+        saved = patches[p.tag]
+        isequal(saved.definition, p.definition) ||
+            throw(ArgumentError("the checkpoint $(ck.path) has a different patch load definition for tag $(p.tag)"))
+        length(saved.samples) == length(slots) && all(v -> v isa AbstractVector && length(v) == p.width, saved.samples) ||
+            throw(ArgumentError("the checkpoint $(ck.path) expected $(length(slots)) patch load samples " *
+                                "of width $(p.width) for tag $(p.tag)"))
+    end
     restore!(data["state"])
-    for (j, k) in enumerate(data["snapshot_slots"])
-        k <= length(us) || throw(ArgumentError("the checkpoint $(ck.path) holds snapshot $k, the run stores $(length(us))"))
+    for (j, k) in enumerate(slots)
         xs[k], us[k], ts[k] = data["xs"][j], data["us"][j], data["ts"][j]
         for (name, store) in fields
             store[k] = stored[name][j]
+        end
+        for p in patch_data
+            p.samples[k] = patches[p.tag].samples[j]
         end
     end
     loop = data["loop"]

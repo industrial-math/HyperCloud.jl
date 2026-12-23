@@ -274,12 +274,25 @@ end
                                                      "annulus/inner" => p[:Grid_bc]["annulus/outer"])))
             @test allunique(calculate_hash.((p, changed, swapped)))
 
+            patches = map(tag -> PatchLoad(d.shape, tag; reference_pressure = 1.0), (1, 2))
+            p[:patch_loads] = Dict(patch.tag => Dict(
+                :facets => collect(zip(patch.points, patch.normals, patch.weights)),
+                :center => patch.center, :reference_pressure => patch.reference_pressure,
+            ) for patch in patches)
             macroscopics = run_annulus(p)
             block = run_annulus(merge(p, Dict(:PDE_block_width => 4)))
-            @test macroscopics !== nothing && block !== nothing
+            split_conservative = run_annulus(merge(p, Dict(:PDE_block_width => 4, :PDE_devices => 2)))
+            @test macroscopics !== nothing && block !== nothing && split_conservative !== nothing
             @test macroscopics.x == block.x
             @test all(isapprox.(macroscopics.u, block.u; atol = 2e-12))
-            for sim in (macroscopics, block)
+            @test split_conservative.x == block.x
+            @test all(isapprox.(split_conservative.u, block.u; atol = 2e-12))
+            for name in (:patch_1_torque, :patch_2_torque)
+                history = first.(block.stats[name])
+                @test all(isfinite, history)
+                @test first.(split_conservative.stats[name]) ≈ history atol = 2e-12
+            end
+            for sim in (macroscopics, block, split_conservative)
                 mass = map(sim.u, sim.stats[:volumes]) do state, volumes
                     sum(first(state[i]) * first(volumes[i]) for i in eachindex(state, volumes))
                 end
@@ -306,13 +319,14 @@ end
                 @test uninterrupted !== nothing && resumed !== nothing
                 @test resumed.metadata[:restarts] == 1
                 @test isequal((resumed.x, resumed.u, resumed.t), (uninterrupted.x, uninterrupted.u, uninterrupted.t))
+                @test isequal(resumed.stats[:patch_1_torque], uninterrupted.stats[:patch_1_torque])
+                @test isequal(resumed.stats[:patch_2_torque], uninterrupted.stats[:patch_2_torque])
 
                 eq = build_equation(HyperCloud.extract_namespace(p, :PDE), ctx)
                 ctx[:M] = length(first(uninterrupted.u[end]))
                 ctx[:Domain] = d
                 ctx[:WeightConf] = HyperCloud.extract_namespace(p, :Weight)
                 pg = HyperCloud.build_run_grid(HyperCloud.extract_namespace(p, :Grid), ctx)
-                patches = map(tag -> PatchLoad(d.shape, tag; reference_pressure = 1.0), (1, 2))
                 function torque_at(sim, k)
                     @test view(pg.core.positions, 1:pg.meta.N) == sim.x[k]
                     copyto!(parent(pg.rhos), 1, sim.u[k], 1, pg.meta.N)
@@ -320,6 +334,11 @@ end
                 end
                 # Both runs have freshly applied ghosts at their non-initial snapshots.
                 @test all(k -> isequal(torque_at(resumed, k), torque_at(uninterrupted, k)), 2:length(resumed.t))
+                @test all(2:length(resumed.t)) do k
+                    torque = torque_at(resumed, k)
+                    saved = (first(resumed.stats[:patch_1_torque][k]), first(resumed.stats[:patch_2_torque][k]))
+                    all(isapprox.(torque, saved; atol = 2e-12))
+                end
             finally
                 HyperCloud._INTERRUPT_AT_STEP[] = 0
                 set_checkpointing!(nothing)
