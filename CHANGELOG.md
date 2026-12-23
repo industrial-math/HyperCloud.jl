@@ -12,6 +12,17 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   Requires fixed temperature and full accommodation.
   The opt-in mode has its own run and checkpoint identity. Existing boolean options retain their
   identities, and sliding pairwise walls still warn about the measured 16.7 % shear deficit.
+
+### Fixed
+
+- Reject inconsistent diffuse-wall closure flags at construction and require the Core
+  hand-back hook before enabling the mode. Report incompatible hand-back run parameters
+  before setup when the boundary map is available directly.
+
+## 0.10.3 - 2026-12-23
+
+### Added
+
 - BGK and BGK mixture walls accept `velocity_field` for prescribed tangential sliding on a static patch.
   Use `RigidWallRotation` in a named `:Grid_bc` assignment. Fields enter the run identity and are sampled
   at ghost feet for reflection and conservative emission, and at surface quadrature points for kinetic traction.
@@ -20,9 +31,6 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Fixed
 
-- Reject inconsistent diffuse-wall closure flags at construction and require the Core
-  hand-back hook before enabling the mode. Report incompatible hand-back run parameters
-  before setup when the boundary map is available directly.
 - Avoid a Julia compiler crash when evaluating a partially accommodating mixture wall with a prescribed velocity field
   on a six-node-per-axis velocity grid.
 
