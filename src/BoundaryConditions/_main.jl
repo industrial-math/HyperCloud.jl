@@ -207,6 +207,8 @@ struct _PrescribedWallVelocity{F}
     field::F
 end
 
+@enum _DiffuseWallPolicy _MirrorOnly _Pairwise _MirrorHandback
+
 """
     DiffuseWall(temperature; velocity = nothing, velocity_field = nothing, accommodation = 1, conservative = false)
 
@@ -256,7 +258,10 @@ not the mass. For walls with full accommodation, at rest or moving (`Moving` pie
 in the frame of the wall and carries the flux of its motion), with a temperature of their own or `:gas`.
 
 The per-pair closure can underpredict shear at a tangentially sliding wall, including a constant-velocity lid.
-See [Known limitation: sliding walls](@ref) for measured errors and alternatives.
+For single-gas BGK with a fixed-temperature wall, `conservative = :mirror_handback` retains
+mirror transport and returns each stage's mass residual through the physical entering half.
+This option requires HyperCloudCore's `wall_closure_mode` hook.
+See [Known limitation: sliding walls](@ref) for measurements.
 
 On fixed 2-D or 3-D boxes, the experimental run parameter `:Flux_shared_wall_tags => (3, 4)` shares one emission
 density per particle, face and species on the selected faces. Use a fixed wall temperature, full accommodation
@@ -268,18 +273,44 @@ struct DiffuseWall{T, V}
     velocity::V
     accommodation::T
     conservative::Bool
+    policy::_DiffuseWallPolicy
+
+    function DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, policy::_DiffuseWallPolicy) where {T, V}
+        enabled = convert(Bool, conservative)
+        enabled == (policy !== _MirrorOnly) ||
+            throw(ArgumentError("DiffuseWall: conservative must agree with the wall closure policy"))
+        if policy === _MirrorHandback && !isdefined(HyperCloudCore, :wall_closure_mode)
+            throw(ArgumentError("DiffuseWall: conservative = :mirror_handback requires HyperCloudCore with wall_closure_mode"))
+        end
+        return new{T, V}(temperature, velocity, accommodation, enabled, policy)
+    end
 end
 DiffuseWall{T, V}(temperature, velocity, accommodation) where {T, V} =
     DiffuseWall{T, V}(temperature, velocity, accommodation, false)
 
-function DiffuseWall(temperature::Real; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Bool = false)
+function DiffuseWall{T, V}(temperature, velocity, accommodation, conservative) where {T, V}
+    enabled = convert(Bool, conservative)
+    return DiffuseWall{T, V}(temperature, velocity, accommodation, enabled, _diffuse_wall_policy(enabled))
+end
+DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool) where {T, V} =
+    DiffuseWall{T, V}(temperature, velocity, accommodation, conservative)
+DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool, policy::_DiffuseWallPolicy) where {T, V} =
+    DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, policy)
+
+_diffuse_wall_policy(conservative::Bool) = conservative ? _Pairwise : _MirrorOnly
+function _diffuse_wall_policy(conservative::Symbol)
+    conservative === :mirror_handback && return _MirrorHandback
+    throw(ArgumentError("diffuse_wall: unknown conservative mode $(repr(conservative)); use false, true or :mirror_handback"))
+end
+
+function DiffuseWall(temperature::Real; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Union{Bool, Symbol} = false)
     temperature > 0 || throw(ArgumentError("DiffuseWall: the wall temperature must be positive (`:gas` for the temperature of the gas)"))
     T = float(typeof(temperature))
     return _diffuse_wall(T(temperature), velocity, velocity_field, accommodation, conservative)
 end
-function DiffuseWall(temperature::Symbol; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Bool = false)
+function DiffuseWall(temperature::Symbol; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Union{Bool, Symbol} = false)
     temperature === :gas || throw(ArgumentError("DiffuseWall: the temperature is a positive number or `:gas`, got $(repr(temperature))"))
-    velocity_field !== nothing && conservative &&
+    velocity_field !== nothing && conservative === true &&
         throw(ArgumentError("a conservative diffuse wall with a velocity field needs a prescribed wall temperature"))
     return _diffuse_wall(NaN, velocity, velocity_field, accommodation, conservative)
 end
@@ -291,7 +322,8 @@ function _diffuse_wall(temperature::T, velocity, field, accommodation, conservat
     isbits(field) || throw(ArgumentError("DiffuseWall: velocity_field must be an isbits callable"))
     vel = field === nothing ? (velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)) :
           _PrescribedWallVelocity(field)
-    return DiffuseWall(temperature, vel, T(accommodation), conservative)
+    policy = _diffuse_wall_policy(conservative)
+    return DiffuseWall(temperature, vel, T(accommodation), policy !== _MirrorOnly, policy)
 end
 
 # The kernel form of a diffuse wall (HyperCloudCore's `kernel_tables`: the operator the kernels of a run get, the plain
@@ -514,9 +546,17 @@ A diffusely reflecting kinetic wall:
 `diffuse_wall(:gas)` emits at the gas temperature at the wall point and can exchange heat with a non-equilibrium
 distribution. At `accommodation = 0` the emitted components are specular, but the incident components come from
 the mirrored state. [`slip_wall`](@ref) instead reflects both sets of components.
+
+Set `conservative = :mirror_handback` on all active physical tags of a closed single-gas BGK run
+to conserve MLS mass while retaining mirror transport at sliding walls. Use full accommodation,
+a fixed positive wall temperature, static geometry and cloud, streamed MUSCL2 with Rusanov or
+AlignedRusanov, and disabled MOOD and adaptivity. A constant velocity must be tangential to the tag's normals. For
+curved walls use `velocity_field`. Standard and whole block states on one device are supported.
+See [Mirror transport with residual hand-back](@ref) for the run configuration and limits.
+`conservative = false` selects ordinary mirror transport and `true` selects the pairwise closure.
 """
 diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, velocity_field = nothing, accommodation::Real = 1,
-             conservative::Bool = false, degree::Int = 1, bounded::Bool = true) =
+             conservative::Union{Bool, Symbol} = false, degree::Int = 1, bounded::Bool = true) =
     MirrorBC(DiffuseWall(temperature; velocity, velocity_field, accommodation, conservative); degree, bounded)
 
 include("blocks.jl")

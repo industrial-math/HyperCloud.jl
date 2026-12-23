@@ -4,6 +4,21 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Select `diffuse_wall(Tw; conservative = :mirror_handback)` on every physical wall of a closed,
+  static single-gas BGK vessel to retain reconstructed mirror shear and conserve MLS mass.
+  Supports Rusanov and AlignedRusanov with the corresponding HyperCloudCore wall faces.
+  Requires fixed temperature and full accommodation.
+  The opt-in mode has its own run and checkpoint identity. Existing boolean options retain their
+  identities, and sliding pairwise walls still warn about the measured 16.7 % shear deficit.
+
+### Fixed
+
+- Reject inconsistent diffuse-wall closure flags at construction and require the Core
+  hand-back hook before enabling the mode. Report incompatible hand-back run parameters
+  before setup when the boundary map is available directly.
+
 ## 0.10.3 - 2026-12-23
 
 ### Added

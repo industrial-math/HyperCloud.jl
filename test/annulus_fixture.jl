@@ -56,7 +56,8 @@ function annulus_block_case(p, ::Val{W}) where {W}
     ctx[:Equation] = bk
     flux = hc._run_flux(hc.extract_namespace(p, :Flux), ctx)
     order = p[:Scheme_order]
-    scheme = MUSCL(Float64, 2, W, order, NoLimiter(), flux; streamed = true)
+    scheme = MUSCL(Float64, 2, W, order, NoLimiter(), flux; streamed = true,
+                   conservative_plain_weights = get(p, :Scheme_conservative_plain_weights, false))
     tableau = build_tableau(hc.extract_namespace(p, :Time), ctx)
     explicit, implicit = hc.bgk_sources(bk, tableau)
     ts = BlockTimeStepper(bk, scheme, MOOD(), (explicit..., implicit...), tableau)

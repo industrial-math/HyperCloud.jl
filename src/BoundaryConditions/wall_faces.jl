@@ -13,7 +13,24 @@
 # wall at the temperature of the gas at the particle's temperature), the conserved quantities (the number density of
 # every species) and the scaling of a mixture's state species by species.
 
-HyperCloudCore.closes_wall_pairs(wd::DiffuseWall) = wd.conservative
+HyperCloudCore.closes_wall_pairs(wd::DiffuseWall) = wd.policy === _Pairwise
+_mirror_handback(wd::DiffuseWall) = wd.policy === _MirrorHandback
+
+function _handback_wall_support(wd::DiffuseWall, eq)
+    eq isa Union{BGKEquation, BGKBlocks} || return "requires single-gas BGK (:PDE_name => :bgk); mixtures are unsupported"
+    wd.accommodation == 1 || return "requires full accommodation (accommodation = 1)"
+    isfinite(wd.temperature) && wd.temperature > 0 || return "requires a fixed positive wall temperature (:gas is unsupported)"
+    return true
+end
+
+# Keep the legacy modes usable with Core releases that predate the hook.
+if isdefined(HyperCloudCore, :wall_closure_mode)
+    HyperCloudCore.wall_closure_mode(wd::DiffuseWall) =
+        _mirror_handback(wd) ? :mirror_handback : wd.conservative ? :pairwise : :none
+    HyperCloudCore.mirror_handback_support(wd::DiffuseWall, eq) = _handback_wall_support(wd, eq)
+    HyperCloudCore.mirror_handback_velocity(wd::DiffuseWall, ::HyperbolicPDE{D, M, T}) where {D, M, T} =
+        _slip_velocity(wd, Val(D), T)
+end
 HyperCloudCore.wall_face_local(wd::DiffuseWall) = _gas_wall(wd)
 
 """
@@ -213,7 +230,7 @@ function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M
     fields = Dict{Int, Any}()
     for (tag, bc) in pg.geometry.bc_map
         wall = HyperCloudCore._wall_op(bc)
-        wall isa DiffuseWall && wall.conservative && !(tag in shared) || continue
+        wall isa DiffuseWall && HyperCloudCore.closes_wall_pairs(wall) && !(tag in shared) || continue
         field = HyperCloudCore.wall_velocity_field(wall)
         if field === nothing
             velocity = _slip_velocity(wall, Val(D), T)

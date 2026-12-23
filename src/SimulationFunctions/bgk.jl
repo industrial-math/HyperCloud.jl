@@ -102,6 +102,15 @@ end
 const _BlockForm = Union{_BlockRun, _DeviceRun}
 
 _finished(run::_BlockRun)  = "BGK Simulation (block form, D=$(get_D(run.eq)))"
+# An explicit single device can still run the whole state with one BlockTimeStepper.
+function _whole_device_run(run::_DeviceRun, context)
+    activate = _device_activator(only(run.devices), run.storage)
+    activate === nothing || activate()
+    context[:Storage] = run.storage
+    sources = bgk_sources(run.bk, context[:Tableau]; storage = run.storage)
+    return _BlockRun(run.eq, run.bk, sources)
+end
+
 _finished(run::_DeviceRun) = "BGK Simulation (block form on $(length(run.devices)) device part(s), D=$(get_D(run.eq)))"
 _scheme_conf(::_BlockForm, params::ParamDict) = _block_scheme_conf(params)
 # (the host grid of a split state on a device storage is built on a CPU backend, as `build_run_grid` builds any device

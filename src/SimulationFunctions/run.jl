@@ -71,30 +71,46 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
     Threads.atomic_add!(_SURFACE_GUARDS, 1)
     try
         @info "--- Running $(_banner(physics)) ---"
+        conf = _namespaces(params)
+        handback_requested = _handback_requested(conf.Grid)
+        handback_requested && _check_handback_options(conf, params)
         context = Dict{Symbol, Any}()
         context[:T] = T
         context[:Storage] = storage_for(get_backend())   # a GPU backend runs on its device
         apply_memory_limit!(context)                      # set_memory_limit!: reserve the buffers once
-        conf = _namespaces(params)
 
         # 1. Equation, initial condition, the stepped equation and its sources (see `_setup!`)
         eq = build_equation(conf.PDE, context)
         context[:D] = get_D(eq)
         context[:Tableau] = build_tableau(conf.Time, context)
-        run, IC = _setup!(context, physics, eq, conf, params)
-        if haskey(params, :Boundary_open_flow)
-            run isa _BlockForm && run.bk isa BGKBlocks{2} ||
-                throw(ArgumentError(":Boundary_open_flow requires a 2-D single-gas BGK run with :PDE_block_width"))
-            haskey(context, :MemoryLimit) &&
-                throw(ArgumentError(":Boundary_open_flow buffers are not included in the reserved-memory budget"))
-        end
+        configured_run, IC = _setup!(context, physics, eq, conf, params)
 
         # 2. Geometry & Grid
         return _build_run_domain(conf.Grid, context) do geom
-            _check_wall_ops(run.eq, geom)
+            handback = any(_handback_bc, values(geom.bc_map))
+            if handback
+                # String BC specifications become inspectable when the domain builder resolves them.
+                handback_requested || _check_handback_options(conf, params)
+                eq isa BGKEquation ||
+                    throw(ArgumentError("mirror_handback requires single-gas BGK (:PDE_name => :bgk)"))
+                (HyperCloudCore.has_moving_pieces(geom) || HyperCloudCore.has_free_bodies(geom)) &&
+                    throw(ArgumentError("mirror_handback requires static :Grid_shape geometry or a static :Grid_domain"))
+            end
+            run = handback && configured_run isa _DeviceRun ? _whole_device_run(configured_run, context) : configured_run
+            if haskey(params, :Boundary_open_flow)
+                run isa _BlockForm && run.bk isa BGKBlocks{2} ||
+                    throw(ArgumentError(":Boundary_open_flow requires a 2-D single-gas BGK run with :PDE_block_width"))
+                haskey(context, :MemoryLimit) &&
+                    throw(ArgumentError(":Boundary_open_flow buffers are not included in the reserved-memory budget"))
+            end
+            handback || _check_wall_ops(run.eq, geom)
             context[:Domain] = geom
             context[:WeightConf] = conf.Weight
             pg = _build_grid(run, conf.Grid, context)    # also sets context[:Grid]
+            if handback
+                _check_handback_grid(pg, run.eq)
+                _check_wall_ops(run.eq, geom)
+            end
             adaptivity = build_adaptivity(conf.Adapt, context)
 
             # 3. Spatial Schemes
@@ -107,6 +123,8 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             context[:Flux]    = _run_flux(conf.Flux, context)
             context[:Limiter] = build_limiter(conf.Limiter, context)
             context[:MOOD]    = build_mood(conf.MOOD, context)
+            handback && !(context[:MOOD].criterion isa HyperCloudCore.NoMOOD) &&
+                throw(ArgumentError("mirror_handback requires disabled MOOD (:MOOD_criterion => :none)"))
             context[:Scheme]  = build_scheme(scheme_conf, context)
             if context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
                 _warn_sliding_wall_pairs(pg, shared)
@@ -221,6 +239,85 @@ _save_relax(params::ParamDict) = get(params, :save_relax, false)
 # =========================================================================
 # CONFIGURATION CHECKS
 # =========================================================================
+
+_handback_bc(bc) = bc isa MirrorBC && bc.op isa DiffuseWall && _mirror_handback(bc.op)
+
+# Match the domain builder's precedence for pre-built domains and the two BC keys.
+function _handback_requested(grid_conf)
+    for value in values(grid_conf)
+        value isa GeometricDomain && return any(_handback_bc, values(value.bc_map))
+    end
+    raw = get(grid_conf, :bc, get(grid_conf, :bc_map, nothing))
+    return raw isa AbstractDict && any(_handback_bc, values(raw))
+end
+
+function _check_handback_options(conf, params)
+    get(conf.PDE, :name, nothing) === :bgk ||
+        throw(ArgumentError("mirror_handback requires single-gas BGK (:PDE_name => :bgk); mixtures are unsupported"))
+    get(conf.Flux, :shared_wall_tags, ()) === () ||
+        throw(ArgumentError("mirror_handback requires :Flux_shared_wall_tags to be an empty tuple"))
+    haskey(params, :Boundary_open_flow) &&
+        throw(ArgumentError("mirror_handback is incompatible with :Boundary_open_flow"))
+    get(conf.Adapt, :enabled, false) &&
+        throw(ArgumentError("mirror_handback requires :Adapt_enabled => false"))
+    devices = get(conf.PDE, :devices, nothing)
+    ((devices isa Integer && devices > 1) || (devices isa AbstractVector && length(devices) > 1)) &&
+        throw(ArgumentError("mirror_handback requires one whole block state on one device; remove the :PDE_devices split"))
+    get(conf.MOOD, :criterion, :none) === :none ||
+        throw(ArgumentError("mirror_handback requires :MOOD_criterion => :none"))
+    if get(conf.MOOD, :strategy, :none) !== :none
+        get(conf.MOOD, :components, nothing) === nothing ||
+            throw(ArgumentError("mirror_handback requires disabled MOOD; remove :MOOD_components"))
+        Bool(get(conf.MOOD, :shock_only, false)) &&
+            throw(ArgumentError("mirror_handback requires disabled MOOD; remove :MOOD_shock_only"))
+        Bool(get(conf.MOOD, :before_implicit, false)) &&
+            throw(ArgumentError("mirror_handback requires disabled MOOD; remove :MOOD_before_implicit"))
+    end
+    get(conf.Grid, :mover, :none) === :none ||
+        throw(ArgumentError("mirror_handback requires :Grid_mover => :none"))
+    get(conf.Grid, :volumes, :shepard) === :mls ||
+        throw(ArgumentError("mirror_handback requires :Grid_volumes => :mls"))
+    flux_name = get(conf.Flux, :name, nothing)
+    (flux_name === :Rusanov || flux_name === :AlignedRusanov) ||
+        throw(ArgumentError("mirror_handback requires :Flux_name => :Rusanov or :Flux_name => :AlignedRusanov"))
+    scheme = _block_width(conf.PDE) > 0 ? _block_scheme_conf(params) : extract_namespace(params, :Scheme)
+    get(scheme, :name, nothing) === :MUSCL ||
+        throw(ArgumentError("mirror_handback requires :Scheme_name => :MUSCL"))
+    get(scheme, :order, nothing) === 2 ||
+        throw(ArgumentError("mirror_handback requires :Scheme_order => 2"))
+    get(scheme, :streamed, false) === true ||
+        throw(ArgumentError("mirror_handback requires :Scheme_streamed => true"))
+    return nothing
+end
+
+function _check_handback_grid(pg::ParticleGrid{D, M, T}, eq) where {D, M, T}
+    pg.mover isa NoGridMover ||
+        throw(ArgumentError("mirror_handback requires :Grid_mover => :none"))
+    N = pg.meta.N
+    tags, boundary, normals = map(a -> host_view(a, N), (pg.core.tags, pg.core.is_boundary, pg.core.normals))
+    active = unique(tags[boundary])
+    isempty(active) && throw(ArgumentError("mirror_handback requires active physical wall tags in :Grid_bc"))
+    for tag in active
+        bc = get(pg.geometry.bc_map, tag, nothing)
+        _handback_bc(bc) ||
+            throw(ArgumentError("mirror_handback requires all active physical tags to opt in; check :Grid_bc tag $tag"))
+        support = _handback_wall_support(bc.op, eq)
+        support === true || throw(ArgumentError("mirror_handback on physical tag $tag $support"))
+        constant = _constant_wall_velocity(bc.op)
+        constant === nothing && continue
+        length(constant) == D && all(isfinite, constant) ||
+            throw(ArgumentError("mirror_handback on physical tag $tag requires a finite $D-component velocity"))
+        velocity = Space{D, T}(constant)
+        iszero(velocity) && continue
+        tolerance = 64eps(T) * maximum(abs, velocity)
+        for i in eachindex(tags)
+            boundary[i] && tags[i] == tag || continue
+            abs(dot(normals[i], velocity)) <= tolerance ||
+                throw(ArgumentError("mirror_handback on physical tag $tag requires tangential velocity; use velocity_field for curved walls"))
+        end
+    end
+    return nothing
+end
 
 function _check_conservative_plain_weights(conf::Dict, pg, adaptivity)
     enabled = get(conf, :conservative_plain_weights, false)

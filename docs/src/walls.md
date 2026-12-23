@@ -27,6 +27,38 @@ Specular walls and walls with partial accommodation gather all ghost rows of the
 
 With the option the vessel of the orifice keeps its content to about $10^{-4}$ where the ghost states alone lose or gain percents (+4 % of helium without a limiter), the mass error of the hot-wall tube becomes second order instead of first, and the temperature at the hot wall is closer to its limit at every resolution. The block form gives the standard run. The measurements are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page (linked from its "Results" section), the cost on [Benchmarks](@ref).
 
+### Mirror transport with residual hand-back
+
+Use `diffuse_wall(Tw; conservative = :mirror_handback)` on all physical wall tags of a
+closed single-gas BGK vessel when both MLS mass conservation and sliding-wall shear
+matter. The ordinary reconstructed mirror state supplies the transport flux. Each
+stage measures its residual and returns it through the entering velocity half of
+the wall Maxwellian. Periodic seams do not need a wall condition.
+
+Use `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
+`:Scheme_streamed => true` and either `:Flux_name => :Rusanov` or `:Flux_name => :AlignedRusanov`.
+Both fluxes use displacement ordering at full reconstruction order. AlignedRusanov uses the
+directed divergence weight if either endpoint has a reduced reconstruction order. The divergence fit must
+have reciprocal support in the interior. On clouds that need it, enable
+[`:Scheme_conservative_plain_weights`](@ref "Shared wall density and conservative interior weights").
+Standard states and whole block states on one device are supported. Block launches may
+process the blocks in chunks while retaining the complete stage.
+
+Every active physical tag needs the same closure, a fixed positive temperature and
+full accommodation. A constant `velocity` must be tangential to every normal of the
+tag. Use `velocity_field` for a curved wall. The runner rejects mixtures (including
+one-species wrappers), `:gas`, partial accommodation, mirror-only or pairwise tags,
+open or specular boundaries, Dirichlet boundaries, `:Boundary_open_flow`, nonempty
+`:Flux_shared_wall_tags`, active MOOD, grid movers, moving or free geometry, and adaptivity.
+With a pre-built `:Grid_domain`, set the wall conditions in the domain's own boundary map.
+See HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces)
+for the operator requirements.
+
+On a three-thread KernelAbstractions CPU run of the 152-particle Float64 channel with
+576 velocity populations in blocks of 16, median RK2 steps took 19.34 ms with hand-back,
+19.49 ms with pairwise closure and 17.40 ms with mirror-only walls. These are Core
+fixture timings. Accelerator cost has yet to be measured.
+
 ### Prescribed sliding velocity on a named patch
 
 Supply `velocity_field` in place of a constant `velocity` to vary the tangential speed
@@ -40,10 +72,15 @@ params[:Grid_surfaces] = Dict("annulus" => SurfaceFile("annulus.msh"))
 params[:Grid_shape] = "surface_mesh(\"annulus\")"
 params[:Grid_bc] = Dict(
     "annulus/inner" => diffuse_wall(1.0; velocity_field = RigidWallRotation((0.0, 0.0), 0.04),
-                                  conservative = true),
-    "annulus/outer" => diffuse_wall(1.0; conservative = true),
+                                  conservative = :mirror_handback),
+    "annulus/outer" => diffuse_wall(1.0; conservative = :mirror_handback),
 )
 params[:Grid_volumes] = :mls
+params[:Scheme_name] = :MUSCL
+params[:Scheme_order] = 2
+params[:Scheme_streamed] = true
+params[:Scheme_conservative_plain_weights] = true
+params[:Flux_name] = :Rusanov
 ```
 
 Torque accuracy with conservative closure is under study. The fitted traction
@@ -67,13 +104,14 @@ loads from a state whose ghosts need refreshing.
 
 A field requires a static patch. Leave `:Flux_shared_wall_tags` unset whenever
 a field is present. Use a prescribed temperature and full accommodation for conservative
-wall faces with a field, including block runs split with `:PDE_devices`. Ghost-only walls
-also support `:gas` and partial accommodation. Request patch loads at snapshot times
-through [`:patch_loads`](@ref "Configuration Reference").
+wall faces with a field. For conservative fields, splitting blocks over multiple
+`:PDE_devices` requires pairwise closure (`conservative = true`). The hand-back example
+uses one device. Ghost-only walls also support `:gas` and partial accommodation. Request
+patch loads at snapshot times through [`:patch_loads`](@ref "Configuration Reference").
 
 ### Moving walls and free bodies
 
-Conservative closure also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
+Pairwise closure also works on the walls of `Moving` pieces and of free bodies, and with `diffuse_wall(:gas; conservative = true)`. A pair with a moving wall is closed in the frame of the wall: what the particle sends relative to the wall (the velocities with `(v − w)·n > 0`, the per-velocity upwind flux of the frame) returns with the wall's Maxwellian at the wall's velocity there (for `:gas` at the temperature of the particle), so the pair carries the flux of the wall's motion and the gas in front of an advancing wall is compressed by exactly what the wall sweeps (HyperCloudCore's page "Wall Faces", "Moving walls").
 
 In 1-D what is left at a moving wall is first order and bounded. In the lid-driven cavity with a free body the gain of the ghost states (3.7 % by $t = 5$) becomes a loss of about 0.15 % per unit time once the body travels, and the body's path changes: with the option it is slower. The numbers are on HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces) page and on [Verification](@ref "Walls and moving boundaries: measurements"). Pairwise closure on static walls with a prescribed temperature supports `:PDE_devices`. Moving faces, `:gas` temperatures, and `:Flux_shared_wall_tags` require one part. Conservative diffuse walls require full accommodation.
 
@@ -124,9 +162,13 @@ incidence. In an annulus with radii 1 and 1.5 and inner-wall speed 0.04, the pai
 MLS mass to roundoff but gave torque about 18 % low and an imbalance between the inner and outer
 walls. The mirror-only torque error was −0.15 %.
 
-Use `conservative = false` (mirror only) when shear or torque matters. For supported flat box walls,
-use [`:Flux_shared_wall_tags`](@ref "Shared wall density and conservative interior weights")
-when you also need conservative closure.
+For a supported closed single-gas BGK vessel, select
+[mirror transport with residual hand-back](@ref "Mirror transport with residual hand-back")
+to preserve MLS mass while recovering the sliding-wall shear. On the same periodic
+channel, hand-back gave a bulk shear of `0.01609217` versus the discrete reference
+`0.01607498`, with an absolute MLS mass change of `3.1e-16` at `t = 3`.
+Mirror-only walls are available through `conservative = false`. Supported flat box walls can also use
+[`:Flux_shared_wall_tags`](@ref "Shared wall density and conservative interior weights").
 
 ## Known limit: moving diffusive walls on jittered clouds
 
