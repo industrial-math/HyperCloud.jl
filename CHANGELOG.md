@@ -4,6 +4,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+## 0.10.3 - 2026-12-23
+
 ### Added
 
 - BGK and BGK mixture walls accept `velocity_field` for prescribed tangential sliding on a static patch.
