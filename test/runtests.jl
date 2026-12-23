@@ -284,7 +284,7 @@ const KNOWN_BROKEN_METHODS = Dict{String, String}()
 # with one CI job per group the longest group sets the wall time: keep them balanced (the runs on a split state of
 # sims_walls_devices.jl are apart from sims_walls.jl, the BGK runs of sims_bgk.jl apart from the block form).
 const TEST_GROUPS = [
-    "walls-conservative" => ["walls_conservative.jl", "wall_velocity.jl"],
+    "walls-conservative" => ["walls_conservative.jl", "wall_velocity.jl", "mirror_handback.jl", "mirror_handback_studies.jl"],
     "sims-bgk"           => ["blocks.jl", "open_flow.jl"],
     "walls"              => ["sims_walls.jl"],
     "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl", "sims_bgk.jl"],

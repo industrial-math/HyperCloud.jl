@@ -73,7 +73,11 @@ params[:Grid_bc] = Dict(
     "annulus/outer" => diffuse_wall(1.0; conservative = :mirror_handback),
 )
 params[:Grid_volumes] = :mls
+params[:Scheme_name] = :MUSCL
+params[:Scheme_order] = 2
+params[:Scheme_streamed] = true
 params[:Scheme_conservative_plain_weights] = true
+params[:Flux_name] = :Rusanov
 ```
 
 Torque accuracy with conservative closure is under study. The fitted traction
@@ -156,8 +160,10 @@ walls. The mirror-only torque error was −0.15 %.
 
 For a supported closed single-gas BGK vessel, select
 [mirror transport with residual hand-back](@ref "Mirror transport with residual hand-back")
-to preserve MLS mass while recovering the sliding-wall shear. Mirror-only walls are
-available through `conservative = false`. Supported flat box walls can also use
+to preserve MLS mass while recovering the sliding-wall shear. On the same periodic
+channel, hand-back gave a bulk shear of `0.01609217` versus the discrete reference
+`0.01607498`, with an absolute MLS mass change of `3.1e-16` at `t = 3`.
+Mirror-only walls are available through `conservative = false`. Supported flat box walls can also use
 [`:Flux_shared_wall_tags`](@ref "Shared wall density and conservative interior weights").
 
 ## Known limit: moving diffusive walls on jittered clouds

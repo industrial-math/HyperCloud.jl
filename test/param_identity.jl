@@ -14,6 +14,10 @@
         @test text(bcs) == "Dict{Int64, AbstractBoundaryCondition}(1 => FixedDirichlet, 2 => OutflowBC)"
         @test text(slip_wall()) == "MirrorBC(op=SlipWall)"
         @test text(diffuse_wall(300.0)) == "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0))"
+        @test text(diffuse_wall(300.0; conservative = true)) ==
+            "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0, conservative=true))"
+        @test text(diffuse_wall(300.0; conservative = :mirror_handback)) ==
+            "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0, conservative=:mirror_handback))"
         # ... and what isn't a default tells runs apart: the degree and boundedness of a mirror, an extrapolation's degree
         @test text(MirrorBC(SlipWall(); degree = 2)) == "MirrorBC(op=SlipWall, degree=2, bounded=true)"
         @test hash_of(MirrorBC(SlipWall(); bounded = false)) != hash_of(slip_wall())
