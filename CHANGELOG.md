@@ -19,6 +19,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Fixed
 
+- Reject inconsistent diffuse-wall closure flags at construction and require the Core
+  hand-back hook before enabling the mode. Report incompatible hand-back run parameters
+  before setup when the boundary map is available directly.
 - Avoid a Julia compiler crash when evaluating a partially accommodating mixture wall with a prescribed velocity field
   on a six-node-per-axis velocity grid.
 

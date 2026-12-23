@@ -260,6 +260,7 @@ in the frame of the wall and carries the flux of its motion), with a temperature
 The per-pair closure can underpredict shear at a tangentially sliding wall, including a constant-velocity lid.
 For single-gas BGK with a fixed-temperature wall, `conservative = :mirror_handback` retains
 mirror transport and returns each stage's mass residual through the physical entering half.
+This option requires HyperCloudCore's `wall_closure_mode` hook.
 See [Known limitation: sliding walls](@ref) for measurements.
 
 On fixed 2-D or 3-D boxes, the experimental run parameter `:Flux_shared_wall_tags => (3, 4)` shares one emission
@@ -273,14 +274,28 @@ struct DiffuseWall{T, V}
     accommodation::T
     conservative::Bool
     policy::_DiffuseWallPolicy
+
+    function DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, policy::_DiffuseWallPolicy) where {T, V}
+        enabled = convert(Bool, conservative)
+        enabled == (policy !== _MirrorOnly) ||
+            throw(ArgumentError("DiffuseWall: conservative must agree with the wall closure policy"))
+        if policy === _MirrorHandback && !isdefined(HyperCloudCore, :wall_closure_mode)
+            throw(ArgumentError("DiffuseWall: conservative = :mirror_handback requires HyperCloudCore with wall_closure_mode"))
+        end
+        return new{T, V}(temperature, velocity, accommodation, enabled, policy)
+    end
 end
 DiffuseWall{T, V}(temperature, velocity, accommodation) where {T, V} =
     DiffuseWall{T, V}(temperature, velocity, accommodation, false)
 
-DiffuseWall{T, V}(temperature, velocity, accommodation, conservative::Bool) where {T, V} =
-    DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, _diffuse_wall_policy(conservative))
+function DiffuseWall{T, V}(temperature, velocity, accommodation, conservative) where {T, V}
+    enabled = convert(Bool, conservative)
+    return DiffuseWall{T, V}(temperature, velocity, accommodation, enabled, _diffuse_wall_policy(enabled))
+end
 DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool) where {T, V} =
     DiffuseWall{T, V}(temperature, velocity, accommodation, conservative)
+DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool, policy::_DiffuseWallPolicy) where {T, V} =
+    DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, policy)
 
 _diffuse_wall_policy(conservative::Bool) = conservative ? _Pairwise : _MirrorOnly
 function _diffuse_wall_policy(conservative::Symbol)

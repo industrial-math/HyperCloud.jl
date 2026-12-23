@@ -33,30 +33,50 @@ function test_handback_rejection(params, messages...)
 end
 
 @testset "Mirror hand-back diffuse walls" begin
-    bottom = diffuse_wall(1.0; conservative = :mirror_handback)
     legacy = diffuse_wall(1.0; conservative = true)
     mirror = diffuse_wall(1.0)
-    @test bottom.op.conservative isa Bool && bottom.op.conservative
-    @test DiffuseWall(1.0, nothing, 1.0, true).conservative
-    @test DiffuseWall{Float64, Nothing}(1, nothing, 1, true).conservative
+    @testset "Positional constructors" begin
+        @test DiffuseWall(1.0, nothing, 1.0, true).conservative
+        @test DiffuseWall{Float64, Nothing}(1, nothing, 1, true).conservative
+        @test DiffuseWall{Float64, Nothing}(1, nothing, 1, 1).conservative
+        @test !DiffuseWall{Float64, Nothing}(1, nothing, 1, 0).conservative
+        @test_throws InexactError DiffuseWall{Float64, Nothing}(1, nothing, 1, 2)
+    end
     @test_throws "unknown conservative mode :other" diffuse_wall(1.0; conservative = :other)
 
-    if isdefined(HC.PDEStudioCore, :param_identity)
-        field = RigidWallRotation((0.0, 0.0), 0.04)
-        id = HC.PDEStudioCore.param_identity
-        for mode in (false, true, :mirror_handback)
-            bc = diffuse_wall(1.0; conservative = mode, velocity_field = field)
-            expected = (; temperature = 1.0, velocity = Nothing, accommodation = 1.0)
-            mode === false || (expected = (; expected..., conservative = mode))
-            @test id(bc.op) === (; expected..., velocity_field = field)
-        end
-        @test allunique(calculate_hash(Dict(:Grid_bc => BCD(4 => bc))) for bc in (bottom, legacy, mirror))
-    end
-
-    p = handback_channel(:mirror_handback)
     if !isdefined(HyperCloudCore, :wall_closure_mode)
-        test_handback_rejection(p, "requires HyperCloudCore with wall_closure_mode")
+        @testset "Direct construction requires the Core hook" begin
+            message = "conservative = :mirror_handback requires HyperCloudCore with wall_closure_mode"
+            @test_throws message DiffuseWall(1.0; conservative = :mirror_handback)
+            @test_throws message diffuse_wall(1.0; conservative = :mirror_handback)
+            @test_throws message MirrorBC(DiffuseWall(1.0, nothing, 1.0, true, HC._MirrorHandback))
+            @test_throws message DiffuseWall{Float64, Nothing}(1, nothing, 1, true, HC._MirrorHandback)
+            @test !HyperCloudCore.closes_wall_pairs(mirror.op)
+            @test HyperCloudCore.closes_wall_pairs(legacy.op)
+        end
     else
+        bottom = diffuse_wall(1.0; conservative = :mirror_handback)
+        @test bottom.op.conservative isa Bool && bottom.op.conservative
+        @testset "Consistent closure policy" begin
+            for (enabled, policy) in ((false, bottom.op.policy), (false, legacy.op.policy), (true, mirror.op.policy))
+                message = "conservative must agree with the wall closure policy"
+                @test_throws message DiffuseWall(1.0, nothing, 1.0, enabled, policy)
+                @test_throws message DiffuseWall{Float64, Nothing}(1, nothing, 1, enabled, policy)
+            end
+        end
+        if isdefined(HC.PDEStudioCore, :param_identity)
+            field = RigidWallRotation((0.0, 0.0), 0.04)
+            id = HC.PDEStudioCore.param_identity
+            for mode in (false, true, :mirror_handback)
+                bc = diffuse_wall(1.0; conservative = mode, velocity_field = field)
+                expected = (; temperature = 1.0, velocity = Nothing, accommodation = 1.0)
+                mode === false || (expected = (; expected..., conservative = mode))
+                @test id(bc.op) === (; expected..., velocity_field = field)
+            end
+            @test allunique(calculate_hash(Dict(:Grid_bc => BCD(4 => bc))) for bc in (bottom, legacy, mirror))
+        end
+
+        p = handback_channel(:mirror_handback)
         @test HyperCloudCore.wall_closure_mode.((mirror, legacy, bottom)) === (:none, :pairwise, :mirror_handback)
         @test !HyperCloudCore.closes_wall_pairs(bottom)
         @testset "Runner capability checks" begin
@@ -70,14 +90,42 @@ end
                 test_handback_rejection(merge(p, Dict(:Grid_bc => BCD(3 => bottom, 4 => other))),
                                         "physical tag 4 requires", reason)
             end
-            for (options, reason) in (
-                    ((:Flux_shared_wall_tags => (3,),), ":Flux_shared_wall_tags"),
-                    ((:MOOD_criterion => :PAD, :MOOD_strategy => :EPD0), ":MOOD_criterion"),
-                    ((:Boundary_open_flow => (),), ":Boundary_open_flow"),
-                    ((:Grid_mover => :lagrangian,), ":Grid_mover"),
-                    ((:Adapt_enabled => true,), ":Adapt_enabled"),
-                    ((:PDE_block_width => 4, :PDE_devices => 2), ":PDE_devices"))
-                test_handback_rejection(merge(p, Dict(options...)), reason)
+            @testset "Static options before setup" begin
+                # Invalid equation and grid values expose checks that run too late.
+                setup_sentinel = merge(p, Dict(:PDE_Nv => nothing, :Grid_Ns => nothing))
+                for (options, reason) in (
+                        ((:Flux_shared_wall_tags => (3,),), ":Flux_shared_wall_tags"),
+                        ((:MOOD_criterion => :PAD,), ":MOOD_criterion"),
+                        ((:MOOD_criterion => :PAD, :MOOD_strategy => :EPD0), ":MOOD_criterion"),
+                        ((:MOOD_strategy => :EPD0, :MOOD_components => (1,)), ":MOOD_components"),
+                        ((:MOOD_strategy => :EPD0, :MOOD_shock_only => true), ":MOOD_shock_only"),
+                        ((:MOOD_strategy => :EPD0, :MOOD_before_implicit => true), ":MOOD_before_implicit"),
+                        ((:Grid_mover => :lagrangian,), ":Grid_mover"),
+                        ((:Adapt_enabled => true,), ":Adapt_enabled"),
+                        ((:PDE_block_width => 4, :PDE_devices => 2), ":PDE_devices"),
+                        ((:PDE_block_width => 4, :PDE_devices => [0, 1]), ":PDE_devices"),
+                        ((:Scheme_order => 1,), ":Scheme_order"),
+                        ((:Scheme_streamed => false,), ":Scheme_streamed"),
+                        ((:Scheme_name => :Central,), ":Scheme_name"),
+                        ((:Flux_name => :AlignedRusanov,), ":Flux_name"),
+                        ((:Grid_volumes => :shepard,), ":Grid_volumes"))
+                    test_handback_rejection(merge(setup_sentinel, Dict(options...)), "mirror_handback", reason)
+                end
+
+                alias = copy(setup_sentinel)
+                alias[:Grid_bc_map] = pop!(alias, :Grid_bc)
+                test_handback_rejection(merge(alias, Dict(:Grid_volumes => :shepard)), "mirror_handback", ":Grid_volumes")
+                named = merge(setup_sentinel, Dict(:Grid_bc => Dict("annulus/inner" => bottom), :Scheme_order => 1))
+                test_handback_rejection(named, "mirror_handback", ":Scheme_order")
+                domain = HC._build_run_domain(HC.extract_namespace(p, :Grid), Dict{Symbol, Any}(:D => 2, :T => Float64))
+                prebuilt = merge(setup_sentinel, Dict(:Grid_domain => domain, :Grid_bc => BCD(), :Flux_name => :AlignedRusanov))
+                test_handback_rejection(prebuilt, "mirror_handback", ":Flux_name")
+            end
+
+            @testset "Open flow rejected before parsing" begin
+                # A valid block form bypasses the ordinary open-flow guard.
+                test_handback_rejection(merge(p, Dict(:PDE_block_width => 4, :Boundary_open_flow => ())),
+                                        "mirror_handback is incompatible with :Boundary_open_flow")
             end
             for L in (1, 2)
                 mix = mixture_wave_params(8; masses = ntuple(Float64, L), lambda = ones(L, L),
@@ -95,7 +143,8 @@ end
                          "free_body(Tagged(Cuboid((T(0.9),), (T(1.1),)), 3); density = 5)")
                 moving = merge(bgk_wall_base(), Dict{Symbol, Any}(
                     :Grid_domain => :shape, :Grid_shape => "Cuboid((T(0),), (T(2),)) - " * body,
-                    :Grid_mins => (0.0,), :Grid_maxs => (2.0,), :Grid_bc => BCD(1 => bottom, 2 => bottom, 3 => bottom)))
+                    :Grid_mins => (0.0,), :Grid_maxs => (2.0,), :Grid_bc => BCD(1 => bottom, 2 => bottom, 3 => bottom),
+                    :Grid_volumes => :mls, :Scheme_streamed => true))
                 test_handback_rejection(moving, "requires static :Grid_shape geometry")
             end
         end
@@ -112,7 +161,7 @@ end
             mktempdir() do dir
                 file = annulus_surface(joinpath(dir, "annulus.msh"), (40, 60))
                 annulus = annulus_params(file; gap_cells = 3, Nv = 6, conservative = :mirror_handback)
-                annulus[:Scheme_streamed] = true
+                pop!(annulus, :Scheme_streamed, nothing) # exercise the block streaming default
                 annulus[:Scheme_conservative_plain_weights] = true
                 annulus[:PDE_block_width] = 4
                 annulus[:PDE_blocks_per_launch] = 2
@@ -136,6 +185,15 @@ end
                     @test (@test_logs (:error, r"Error during BGK") match_mode = :any run_simulation(annulus)) === nothing
                     @test isfile(path)
                     HC._INTERRUPT_AT_STEP[] = 0
+                    for mode in (false, true)
+                        legacy_walls = Dict(tag => diffuse_wall(bc.op.temperature; conservative = mode,
+                                                               velocity_field = HyperCloudCore.wall_velocity_field(bc.op))
+                                            for (tag, bc) in annulus[:Grid_bc])
+                        legacy_ck = HC.run_checkpoint(merge(annulus, Dict(:Grid_bc => legacy_walls)))
+                        @test !isfile(legacy_ck.path)
+                        cp(path, legacy_ck.path)
+                        @test_throws "belongs to another run" HC._read_checkpoint(legacy_ck)
+                    end
                     resumed = run_simulation(annulus)
                     @test resumed !== nothing
                     @test resumed.metadata[:restarts] == 1
@@ -149,4 +207,12 @@ end
             end
         end
     end
+end
+
+@testset "Named field example device support" begin
+    guide = read(joinpath(@__DIR__, "..", "docs", "src", "walls.md"), String)
+    field_section = split(split(guide, "### Prescribed sliding velocity on a named patch"; limit = 2)[2],
+                          "\n### "; limit = 2)[1]
+    @test count("conservative = :mirror_handback", field_section) == 2
+    @test occursin(r"splitting blocks over multiple\s+`:PDE_devices` requires pairwise closure", field_section)
 end

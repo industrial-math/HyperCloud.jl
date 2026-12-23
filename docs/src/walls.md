@@ -47,8 +47,9 @@ full accommodation. A constant `velocity` must be tangential to every normal of 
 tag. Use `velocity_field` for a curved wall. The runner rejects mixtures (including
 one-species wrappers), `:gas`, partial accommodation, mirror-only or pairwise tags,
 open or specular boundaries, Dirichlet boundaries, `:Boundary_open_flow`, nonempty
-`:Flux_shared_wall_tags`, active MOOD, grid movers, moving or free geometry, adaptivity
-and multi-device state splits. See HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces)
+`:Flux_shared_wall_tags`, active MOOD, grid movers, moving or free geometry, and adaptivity.
+With a pre-built `:Grid_domain`, set the wall conditions in the domain's own boundary map.
+See HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces)
 for the operator requirements.
 
 On a three-thread KernelAbstractions CPU run of the 152-particle Float64 channel with
@@ -101,9 +102,10 @@ loads from a state whose ghosts need refreshing.
 
 A field requires a static patch. Leave `:Flux_shared_wall_tags` unset whenever
 a field is present. Use a prescribed temperature and full accommodation for conservative
-wall faces with a field, including block runs split with `:PDE_devices`. Ghost-only walls
-also support `:gas` and partial accommodation. Request patch loads at snapshot times
-through [`:patch_loads`](@ref "Configuration Reference").
+wall faces with a field. For conservative fields, splitting blocks over multiple
+`:PDE_devices` requires pairwise closure (`conservative = true`). The hand-back example
+uses one device. Ghost-only walls also support `:gas` and partial accommodation. Request
+patch loads at snapshot times through [`:patch_loads`](@ref "Configuration Reference").
 
 ### Moving walls and free bodies
 
