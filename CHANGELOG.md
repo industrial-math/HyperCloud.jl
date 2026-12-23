@@ -4,6 +4,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+## 0.10.4 - 2026-12-23
+
 ### Added
 
 - Select `diffuse_wall(Tw; conservative = :mirror_handback)` on every physical wall of a closed,
