@@ -1,5 +1,5 @@
 # Opt-in wall studies with the full velocity quadrature. Run under the
-# walls-conservative group with HYPERCLOUD_HANDBACK_STUDY=lid,6,12.
+# walls-conservative group with HYPERCLOUD_HANDBACK_STUDY=lid,aligned-lid,6,12.
 const _HANDBACK_STUDIES = split(get(ENV, "HYPERCLOUD_HANDBACK_STUDY", ""), ',')
 
 struct _ConstantLidVelocity end
@@ -46,50 +46,53 @@ function lid_checkpoint(p, dir, target_step)
     return ck["state"]
 end
 
-function lid_study()
+function lid_run(mode; times = (2.25, 2.625, 3.0))
     dt = 1 / 1024
     patches = lid_patch.((3, 4))
-    runs = map((:mirror_handback, :field, false, true, :shared)) do mode
-        selection = mode === :field ? :mirror_handback : mode === :shared ? true : mode
-        field = mode === :field ? _ConstantLidVelocity() : nothing
-        p = handback_channel(selection; field, Nv = 24, tmax = 3 + dt)
-        delete!(p, :Time_CFL)
-        p[:Time_dt] = dt
-        p[:PDE_block_width] = 16
-        mode === :shared && (p[:Flux_shared_wall_tags] = (3, 4))
-        ctx = Dict{Symbol, Any}(:D => 2, :M => 16, :T => Float64)
-        eq = build_equation(HC.extract_namespace(p, :PDE), ctx)
-        bk = BGKBlocks(eq, Val(16))
-        grid_conf = HC.extract_namespace(p, :Grid)
-        ctx[:Domain] = HC._build_run_domain(grid_conf, ctx)
-        ctx[:WeightConf] = HC.extract_namespace(p, :Weight)
-        pg = HC.build_run_grid(grid_conf, ctx)
-        state = BlockState(bk, pg)
-        positions = collect(pg.core.positions[1:pg.meta.N])
-        m0 = sum(pg.core.volumes[i] for i in 1:pg.meta.N if !pg.core.is_boundary[i])
-        samples = mktempdir() do dir
-            try
-                results = map((2.25, 2.625, 3.0)) do t
-                    saved = lid_checkpoint(p, dir, round(Int, t / dt))
-                    restore_checkpoint!(pg, state, saved)
-                    @test saved.positions == positions
-                    stats = lid_statistics(bk, pg, state, patches)
-                    @info "Sliding lid" mode t initial_mass = m0 stats
-                    flush(stderr)
-                    stats
-                end
-                HC._INTERRUPT_AT_STEP[] = 0
-                sim = run_simulation(p)
-                @test sim !== nothing
-                @test sim.t[end] == p[:tmax]
-                return results
-            finally
-                HC._INTERRUPT_AT_STEP[] = 0
-                set_checkpointing!(nothing)
+    selection = mode in (:field, :aligned) ? :mirror_handback : mode === :shared ? true : mode
+    field = mode === :field ? _ConstantLidVelocity() : nothing
+    p = handback_channel(selection; field, Nv = 24, tmax = last(times) + dt)
+    delete!(p, :Time_CFL)
+    p[:Time_dt] = dt
+    p[:PDE_block_width] = 16
+    mode === :aligned && (p[:Flux_name] = :AlignedRusanov)
+    mode === :shared && (p[:Flux_shared_wall_tags] = (3, 4))
+    ctx = Dict{Symbol, Any}(:D => 2, :M => 16, :T => Float64)
+    eq = build_equation(HC.extract_namespace(p, :PDE), ctx)
+    bk = BGKBlocks(eq, Val(16))
+    grid_conf = HC.extract_namespace(p, :Grid)
+    ctx[:Domain] = HC._build_run_domain(grid_conf, ctx)
+    ctx[:WeightConf] = HC.extract_namespace(p, :Weight)
+    pg = HC.build_run_grid(grid_conf, ctx)
+    state = BlockState(bk, pg)
+    positions = collect(pg.core.positions[1:pg.meta.N])
+    m0 = sum(pg.core.volumes[i] for i in 1:pg.meta.N if !pg.core.is_boundary[i])
+    samples = mktempdir() do dir
+        try
+            results = map(times) do t
+                saved = lid_checkpoint(p, dir, round(Int, t / dt))
+                restore_checkpoint!(pg, state, saved)
+                @test saved.positions == positions
+                stats = lid_statistics(bk, pg, state, patches)
+                @info "Sliding lid" mode t initial_mass = m0 stats
+                flush(stderr)
+                stats
             end
+            HC._INTERRUPT_AT_STEP[] = 0
+            sim = run_simulation(p)
+            @test sim !== nothing
+            @test sim.t[end] == p[:tmax]
+            return results
+        finally
+            HC._INTERRUPT_AT_STEP[] = 0
+            set_checkpointing!(nothing)
         end
-        return (; positions, m0, samples)
     end
+    return (; positions, m0, samples)
+end
+
+function lid_study()
+    runs = map(lid_run, (:mirror_handback, :field, false, true, :shared))
     handback, field, mirror, pairwise, shared = runs
     @test all(r -> r.positions == handback.positions, runs)
     for r in (handback, field)
@@ -243,6 +246,14 @@ end
 
 if "lid" in _HANDBACK_STUDIES
     @testset "Free-molecular periodic sliding lid" lid_study()
+end
+if "aligned-lid" in _HANDBACK_STUDIES
+    @testset "AlignedRusanov sliding lid" begin
+        result = lid_run(:aligned; times = (3.0,))
+        final = only(result.samples)
+        @test final.shear ≈ 0.01607498 rtol = 0.005
+        @test abs(final.mass - result.m0) <= 64eps(Float64) * result.m0
+    end
 end
 for g in (6, 12)
     if string(g) in _HANDBACK_STUDIES

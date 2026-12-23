@@ -277,8 +277,9 @@ function _check_handback_options(conf, params)
         throw(ArgumentError("mirror_handback requires :Grid_mover => :none"))
     get(conf.Grid, :volumes, :shepard) === :mls ||
         throw(ArgumentError("mirror_handback requires :Grid_volumes => :mls"))
-    get(conf.Flux, :name, nothing) === :Rusanov ||
-        throw(ArgumentError("mirror_handback requires :Flux_name => :Rusanov"))
+    flux_name = get(conf.Flux, :name, nothing)
+    (flux_name === :Rusanov || flux_name === :AlignedRusanov) ||
+        throw(ArgumentError("mirror_handback requires :Flux_name => :Rusanov or :Flux_name => :AlignedRusanov"))
     scheme = _block_width(conf.PDE) > 0 ? _block_scheme_conf(params) : extract_namespace(params, :Scheme)
     get(scheme, :name, nothing) === :MUSCL ||
         throw(ArgumentError("mirror_handback requires :Scheme_name => :MUSCL"))

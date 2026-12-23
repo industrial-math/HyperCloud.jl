@@ -8,7 +8,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 - Select `diffuse_wall(Tw; conservative = :mirror_handback)` on every physical wall of a closed,
   static single-gas BGK vessel to retain reconstructed mirror shear and conserve MLS mass.
-  Requires the corresponding HyperCloudCore wall faces, fixed temperature and full accommodation.
+  Supports Rusanov and AlignedRusanov with the corresponding HyperCloudCore wall faces.
+  Requires fixed temperature and full accommodation.
   The opt-in mode has its own run and checkpoint identity. Existing boolean options retain their
   identities, and sliding pairwise walls still warn about the measured 16.7 % shear deficit.
 - BGK and BGK mixture walls accept `velocity_field` for prescribed tangential sliding on a static patch.

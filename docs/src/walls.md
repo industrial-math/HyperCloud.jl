@@ -36,7 +36,9 @@ stage measures its residual and returns it through the entering velocity half of
 the wall Maxwellian. Periodic seams do not need a wall condition.
 
 Use `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
-`:Scheme_streamed => true` and `:Flux_name => :Rusanov`. The divergence fit must
+`:Scheme_streamed => true` and either `:Flux_name => :Rusanov` or `:Flux_name => :AlignedRusanov`.
+Both fluxes use displacement ordering at full reconstruction order. AlignedRusanov uses the
+directed divergence weight if either endpoint has a reduced reconstruction order. The divergence fit must
 have reciprocal support in the interior. On clouds that need it, enable
 [`:Scheme_conservative_plain_weights`](@ref "Shared wall density and conservative interior weights").
 Standard states and whole block states on one device are supported. Block launches may

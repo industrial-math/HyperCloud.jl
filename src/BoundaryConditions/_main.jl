@@ -549,8 +549,8 @@ the mirrored state. [`slip_wall`](@ref) instead reflects both sets of components
 
 Set `conservative = :mirror_handback` on all active physical tags of a closed single-gas BGK run
 to conserve MLS mass while retaining mirror transport at sliding walls. Use full accommodation,
-a fixed positive wall temperature, static geometry and cloud, streamed MUSCL2 with Rusanov, and
-disabled MOOD and adaptivity. A constant velocity must be tangential to the tag's normals. For
+a fixed positive wall temperature, static geometry and cloud, streamed MUSCL2 with Rusanov or
+AlignedRusanov, and disabled MOOD and adaptivity. A constant velocity must be tangential to the tag's normals. For
 curved walls use `velocity_field`. Standard and whole block states on one device are supported.
 See [Mirror transport with residual hand-back](@ref) for the run configuration and limits.
 `conservative = false` selects ordinary mirror transport and `true` selects the pairwise closure.

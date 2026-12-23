@@ -107,7 +107,7 @@ end
                         ((:Scheme_order => 1,), ":Scheme_order"),
                         ((:Scheme_streamed => false,), ":Scheme_streamed"),
                         ((:Scheme_name => :Central,), ":Scheme_name"),
-                        ((:Flux_name => :AlignedRusanov,), ":Flux_name"),
+                        ((:Flux_name => :Upwind,), ":Flux_name => :Rusanov or :Flux_name => :AlignedRusanov"),
                         ((:Grid_volumes => :shepard,), ":Grid_volumes"))
                     test_handback_rejection(merge(setup_sentinel, Dict(options...)), "mirror_handback", reason)
                 end
@@ -118,8 +118,8 @@ end
                 named = merge(setup_sentinel, Dict(:Grid_bc => Dict("annulus/inner" => bottom), :Scheme_order => 1))
                 test_handback_rejection(named, "mirror_handback", ":Scheme_order")
                 domain = HC._build_run_domain(HC.extract_namespace(p, :Grid), Dict{Symbol, Any}(:D => 2, :T => Float64))
-                prebuilt = merge(setup_sentinel, Dict(:Grid_domain => domain, :Grid_bc => BCD(), :Flux_name => :AlignedRusanov))
-                test_handback_rejection(prebuilt, "mirror_handback", ":Flux_name")
+                prebuilt = merge(setup_sentinel, Dict(:Grid_domain => domain, :Grid_bc => BCD(), :Flux_name => :Upwind))
+                test_handback_rejection(prebuilt, "mirror_handback", ":Flux_name => :Rusanov or :Flux_name => :AlignedRusanov")
             end
 
             @testset "Open flow rejected before parsing" begin
@@ -146,6 +146,25 @@ end
                     :Grid_mins => (0.0,), :Grid_maxs => (2.0,), :Grid_bc => BCD(1 => bottom, 2 => bottom, 3 => bottom),
                     :Grid_volumes => :mls, :Scheme_streamed => true))
                 test_handback_rejection(moving, "requires static :Grid_shape geometry")
+            end
+        end
+
+        @testset "AlignedRusanov through the runner" begin
+            aligned = merge(p, Dict(:Flux_name => :AlignedRusanov))
+            domain = HC._build_run_domain(HC.extract_namespace(p, :Grid), Dict{Symbol, Any}(:D => 2, :T => Float64))
+            block = merge(aligned, Dict(:Grid_domain => domain, :Grid_bc => BCD(),
+                                        :PDE_block_width => 4, :PDE_blocks_per_launch => 2))
+            for params in (aligned, block)
+                sim = @test_logs min_level = Base.CoreLogging.Warn run_simulation(params)
+                @test sim !== nothing
+                sim === nothing && continue
+                @test sim.t[end] == p[:tmax]
+                @test sim.params[:Flux_name] === :AlignedRusanov
+                @test calculate_hash(sim.params) == calculate_hash(params)
+                @test calculate_hash(sim.params) != calculate_hash(merge(params, Dict(:Flux_name => :Rusanov)))
+                m = handback_mass(sim)
+                @test maximum(abs.(m .- first(m))) <= 64eps(Float64) * first(m)
+                @test maximum(u -> abs(u[2]), sim.u[end]) > 1e-4
             end
         end
 
