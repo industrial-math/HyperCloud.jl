@@ -1,6 +1,6 @@
 name = "HyperCloud"
 uuid = "46243fee-3493-4f45-a265-764054f6ddcc"
-version = "0.10.3"
+version = "0.10.4"
 authors = ["Pascal Jung <dev@blackslash.win>"]
 
 [deps]
