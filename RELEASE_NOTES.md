@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- Open-flow section metrics include the span endpoints (trapezoid rule): `mean_velocity` of a Poiseuille inflow
+  is no longer 1.2 % high and the steady stopping rule can converge; `integrated_density` now covers the full height.
+
 ## 0.10.3 - 2026-12-23
 
 - Use `diffuse_wall(Tw; velocity_field = RigidWallRotation(center, omega))` on a static patch

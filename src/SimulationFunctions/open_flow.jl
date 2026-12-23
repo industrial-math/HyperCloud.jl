@@ -142,9 +142,10 @@ function _open_flow_plan(c, pg::ParticleGrid{2, W, T}) where {W, T}
         side === c.inlet && (inlet_count = length(ghosts))
     end
     all(v -> all(isfinite, v), velocities) || throw(ArgumentError("open-flow inlet velocity must be finite"))
+    # Trapezoid rows per section: both span ends (weight dy / 2), the interior samples (dy), then the centre.
     dy = (c.yhi - c.ylo) / (c.samples + 1)
     for x in c.sections
-        for k in 1:c.samples
+        for k in 0:(c.samples + 1)
             add_row!(rows, Space{2, T}(x, c.ylo + dy * k))
         end
         add_row!(rows, Space{2, T}(x, (c.ylo + c.yhi) / 2))
@@ -273,16 +274,22 @@ end
     T = typeof(dy)
     mom, mass = zero(T), zero(T)
     ρmin, ρmax, umin, umax, mmax = T(Inf), T(-Inf), T(Inf), T(-Inf), T(-Inf)
-    start = offset + (i - 1) * (samples + 1)
+    # Rows per section: span ends k = 0 and samples + 1, interior samples between them, then the centre.
+    start = offset + (i - 1) * (samples + 3)
+    for k in (0, samples + 1)
+        u = _open_at(_open_U, start + k + 1, fit, values, zero(SVector{4, T}))
+        mom += u[2] / 2
+        mass += u[1] / 2
+    end
     for k in 1:samples
-        u = _open_at(_open_U, start + k, fit, values, zero(SVector{4, T}))
+        u = _open_at(_open_U, start + k + 1, fit, values, zero(SVector{4, T}))
         mom += u[2]
         mass += u[1]
         ρmin, ρmax = min(ρmin, u[1]), max(ρmax, u[1])
         umin, umax = min(umin, u[2] / u[1]), max(umax, u[2] / u[1])
         mmax = max(mmax, u[2])
     end
-    ρcenter = _open_at(@inline(u -> u[1]), start + samples + 1, fit, values, zero(T))
+    ρcenter = _open_at(@inline(u -> u[1]), start + samples + 3, fit, values, zero(T))
     peak = _open_positive(ρcenter) ? mmax / ρcenter : T(NaN)
     @inbounds out[i] = SVector(mom * dy, mass * dy, mom / mass, ρmin, ρmax, umin, umax, peak)
     return nothing

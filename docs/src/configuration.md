@@ -64,10 +64,11 @@ the global time, the updated ghost states and the completed updates, from which 
 The stencil indices and weights are rebuilt from the restored particle cloud.
 If a snapshot falls on an update, `:patch_loads` uses that snapshot's updated ghosts.
 
-Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature uses
-`section_samples` uniformly spaced interior samples (default 81). For span height `H`, the samples omit both
-endpoints and each has weight `dy = H / (section_samples + 1)`. The weights sum to
-`H * section_samples / (section_samples + 1)`. `probes` lists points at which to fit the interior pressure.
+Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature is the
+trapezoid rule over the full span height `H`: `section_samples` uniformly spaced interior samples (default 81) with
+weight `dy = H / (section_samples + 1)` each, plus both span endpoints with weight `dy / 2`. The weights sum to `H`,
+so a section through a converged Poiseuille profile reports its mean velocity to within `1 / (section_samples + 1)^2`
+relative. The density and velocity extrema and the peak momentum use the interior samples only. `probes` lists points at which to fit the interior pressure.
 Pressure probes, section samples and donor lines use a local fit to interior particles within the support radius.
 This allows extrapolation at a surface or outside the cloud where an interior stencil has support.
 Setup fails at points without support. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch

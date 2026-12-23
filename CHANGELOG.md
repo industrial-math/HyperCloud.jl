@@ -4,6 +4,20 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Open-flow sections now integrate over the full span height with the trapezoid rule: the two span endpoints are
+  sampled and weighted `dy / 2`, the interior samples keep weight `dy = H / (section_samples + 1)`. Before, the
+  endpoints were left out, so `integrated_density` covered only `H * section_samples / (section_samples + 1)` and the
+  mass-weighted `mean_velocity` of a Poiseuille inflow was too high by `1 / (section_samples + 1)` (1.2 % for the
+  default 81 samples: 0.20244 instead of 0.2 for a parabola with peak 0.3, independent of the resolution). The
+  stopping rule's velocity condition (default 1 %) could then never be met and steady runs reported
+  `converged = false`. Now the mean of an exact parabola is low by `1 / (section_samples + 1)^2` (0.015 %).
+  `mass_flux` changes only by the fitted wall momentum (zero at a no-slip wall); `integrated_density` now includes
+  the wall density and grows by about `1 / section_samples`. The density and velocity extrema and the peak ratio
+  are unchanged. The fields and their order are unchanged; each section needs two more fitted points, so setup
+  also checks stencil support at the span endpoints.
+
 ## 0.10.4 - 2026-12-23
 
 ### Added
