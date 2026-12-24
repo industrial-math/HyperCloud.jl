@@ -64,10 +64,13 @@ the global time, the updated ghost states and the completed updates, from which 
 The stencil indices and weights are rebuilt from the restored particle cloud.
 If a snapshot falls on an update, `:patch_loads` uses that snapshot's updated ghosts.
 
-Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature uses
-`section_samples` uniformly spaced interior samples (default 81). For span height `H`, the samples omit both
-endpoints and each has weight `dy = H / (section_samples + 1)`. The weights sum to
-`H * section_samples / (section_samples + 1)`. `probes` lists points at which to fit the interior pressure.
+Optional `sections` lists the streamwise locations of vertical flux sections. The section quadrature is the
+trapezoid rule over the full span height `H`: `section_samples` uniformly spaced interior samples (default 81) with
+weight `dy = H / (section_samples + 1)` each, plus both span endpoints with weight `dy / 2`. The weights sum to `H`.
+For exact samples of a Poiseuille profile at constant density the quadrature gives a mean velocity low by
+`1 / (section_samples + 1)^2` relative; the section values still carry the error of the local fit to the donor field,
+which near a wall on a coarse cloud can be larger. The density and velocity extrema and the peak momentum use the
+interior samples only. `probes` lists points at which to fit the interior pressure.
 Pressure probes, section samples and donor lines use a local fit to interior particles within the support radius.
 This allows extrapolation at a surface or outside the cloud where an interior stencil has support.
 Setup fails at points without support. For a static `PolylineShape` set `force_tag` to integrate kinetic traction over that patch
@@ -84,8 +87,9 @@ Both updates must have valid diagnostics.
 gives positive-x mass flux, integrated density, mass-weighted mean streamwise velocity, density and velocity
 extrema, and peak momentum divided by centre density. Pressure probes and the two force components follow
 the requested order and grid axes, respectively. The history flag `valid` marks finite diagnostics with positive
-section densities and probe pressures. An invalid pressure donor or section centre density produces a NaN in
-the corresponding fitted pressure or peak ratio. `transfer_bytes` counts the logical payload of metrics,
+section densities and probe pressures. A non-positive or non-finite fitted density at a span endpoint makes that
+section's mass flux, integrated density and mean velocity NaN, so the diagnostics are invalid. An invalid pressure
+donor or section centre density produces a NaN in the corresponding fitted pressure or peak ratio. `transfer_bytes` counts the logical payload of metrics,
 validation flags and, for multiple device parts, the compact donor exchange. Normal snapshots, checkpoint traffic and the
 solver's own exchanges are outside this count. The metadata also gives the donor and ghost counts and whether
 the steady condition was reached.

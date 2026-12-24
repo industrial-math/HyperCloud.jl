@@ -46,7 +46,7 @@ function open_flow_host_reference(params)
         times, history = [0.0], NamedTuple[]
         states() = [block_moments(bk, bs, i) for i in 1:N]
         ylo, yhi = c.ylo, c.yhi
-        ys = range(ylo, yhi; length = 83)[2:end-1]
+        ys = range(ylo, yhi; length = 83) # trapezoid over the full span, wall ends included
         while last(times) < params[:tmax]
             push!(times, min(params[:tmax], length(times) * c.interval))
             solve_equation(method, bk, pg, bs, times[end] - times[end-1], conf.Time[:dt];
@@ -54,7 +54,8 @@ function open_flow_host_reference(params)
                 reduce = (Y, N, nb, i) -> block_moments(bk, Y, N, nb, i))
             u = states()
             pressure = [SVector((eq.gamma - 1) * (v[4] - 0.5 * (v[2]^2 + v[3]^2) / v[1])) for v in u]
-            mass_flux = [sum(y -> fit(u, (x, y))[2], ys) * step(ys) for x in c.sections]
+            mass_flux = [(sum(y -> fit(u, (x, y))[2], ys) - (fit(u, (x, ylo))[2] + fit(u, (x, yhi))[2]) / 2) * step(ys)
+                         for x in c.sections]
             push!(history, (; pressure = [only(fit(pressure, p)) for p in c.probes], mass_flux))
             for i in 1:N
                 isb[i] || continue
@@ -304,18 +305,18 @@ end
     c[:force_tag] = 4
     @test_throws ArgumentError HC._open_flow_options(p, Float64)
 
-    plan = (; dy = 0.5, probe_offset = 2, force_offset = 4)
+    plan = (; dy = 0.5, probe_offset = 4, force_offset = 6)
     config = (; sections = [0.0], samples = 1, probes = [(0.0, 0.0), (1.0, 0.0)], pressure_ref = 0.0)
     part = (; ghosts = Int[], bk = (; eq = (; gamma = 2.0)), sections = [zero(SVector{8, Float64})],
              probes = zeros(2), forces = [SVector(0.0, 0.0)], areas = [SVector(1.0, 0.0)],
-             fit = (; offsets = collect(1:6), indices = [1, 2, 1, 3, 1], weights = ones(5)),
+             fit = (; offsets = collect(1:8), indices = [1, 1, 1, 2, 1, 3, 1], weights = ones(7)),
              moments = [SVector(1.0, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0),
                         SVector(1.0, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0),
                         SVector(1.0, 0.1, 0.0, 0.9, 1.0, 0.0, 1.0)])
     good, _ = HC._open_measure!(part, plan, config)
     stop = (; rtol = 10.0, mean_velocity = 0.1, velocity_rtol = 0.1)
     @test good.valid
-    @test first(good.sections).integrated_density == 0.5
+    @test first(good.sections).integrated_density == 1.0 # full span H = 2dy, wall ends weighted 1/2
     @test HC._open_steady(good, good, stop)
     part.moments[3] = Base.setindex(part.moments[3], 0.0, 4) # negative probe pressure
     invalid, _ = HC._open_measure!(part, plan, config)
@@ -327,4 +328,59 @@ end
     invalid, _ = HC._open_measure!(part, plan, config)
     @test !invalid.valid
     @test isnan(first(invalid.sections).peak_momentum_over_center_density)
+end
+
+# Fitted section rows that return an exact Poiseuille profile: span ends (u = 0), interior samples, centre.
+function open_section_parabola(samples; H = 0.41, ylo = 0.1, umax = 0.3, rho = 1.2)
+    dy = H / (samples + 1)
+    u(y) = 4umax * (y - ylo) * (ylo + H - y) / H^2
+    rows = [SVector(rho, rho * u(ylo + k * dy), 0.0, 1.0, 1.0, 0.0, 1.0) for k in 0:(samples + 1)]
+    push!(rows, SVector(rho, rho * umax, 0.0, 1.0, 1.0, 0.0, 1.0))
+    n = length(rows)
+    plan = (; dy, probe_offset = n, force_offset = n)
+    config = (; sections = [0.5], samples, probes = SVector{2, Float64}[], pressure_ref = 0.0)
+    part = (; ghosts = Int[], bk = (; eq = (; gamma = 1.4)), sections = [zero(SVector{8, Float64})],
+             probes = Float64[], forces = SVector{2, Float64}[], areas = SVector{2, Float64}[],
+             fit = (; offsets = collect(1:(n + 1)), indices = collect(1:n), weights = ones(n)), moments = rows)
+    metrics, _ = HC._open_measure!(part, plan, config)
+    return only(metrics.sections), metrics
+end
+
+@testset "Open-flow section quadrature covers the full span" begin
+    # The mean of a parabola with peak 0.3 is 0.2. Leaving out the wall ends overestimated it by
+    # (samples + 2) / (samples + 1) - 1 (1.2 % for 81 samples) and the velocity stopping rule failed.
+    H, rho, mean = 0.41, 1.2, 0.2
+    for samples in (1, 9, 81)
+        s, metrics = open_section_parabola(samples; H, rho)
+        @test s.integrated_density ≈ rho * H rtol=1e-14
+        @test s.mass_flux ≈ rho * mean * H * (1 - 1 / (samples + 1)^2) rtol=1e-13 # trapezoid error
+        @test s.mean_velocity ≈ mean * (1 - 1 / (samples + 1)^2) rtol=1e-13
+        @test 0 < s.velocity_min <= s.velocity_max ≈ 0.3 # extrema stay over the interior samples
+        @test s.peak_momentum_over_center_density ≈ s.velocity_max
+        @test metrics.valid
+    end
+    s, metrics = open_section_parabola(81; H, rho)
+    @test abs(s.mean_velocity / mean - 1) < 2e-4 # the velocity condition of the stopping rule, at 0.02 %
+end
+
+@testset "Open-flow section: a non-positive span-end density invalidates the section" begin
+    # The span ends enter the trapezoid but not the extrema, so `density_min > 0` alone cannot catch them.
+    for bad in (-0.01, 0.0, NaN, Inf), row in (:lower, :upper)
+        rows = [SVector(1.2, 0.1, 0.0, 1.0, 1.0, 0.0, 1.0) for _ in 1:12] # ends, 9 interior samples, centre
+        rows[row === :lower ? 1 : 11] = SVector(bad, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+        n = length(rows)
+        part = (; ghosts = Int[], bk = (; eq = (; gamma = 1.4)), sections = [zero(SVector{8, Float64})],
+                 probes = Float64[], forces = SVector{2, Float64}[], areas = SVector{2, Float64}[],
+                 fit = (; offsets = collect(1:(n + 1)), indices = collect(1:n), weights = ones(n)), moments = rows)
+        metrics, _ = HC._open_measure!(part, (; dy = 0.041, probe_offset = n, force_offset = n),
+                                       (; sections = [0.5], samples = 9, probes = SVector{2, Float64}[],
+                                          pressure_ref = 0.0))
+        s = only(metrics.sections)
+        @test !metrics.valid
+        @test isnan(s.mass_flux) && isnan(s.integrated_density) && isnan(s.mean_velocity)
+        @test s.density_min == s.density_max == 1.2 # extrema stay over the interior samples
+        # The steady rule needs valid metrics; stub the pressure and force it reads.
+        m = (; metrics..., pressure = [2.0, 1.0], force = (1.0, 0.0))
+        @test !HC._open_steady(m, (; m..., valid = true), (; rtol = 10.0, mean_velocity = 0.1, velocity_rtol = 10.0))
+    end
 end
