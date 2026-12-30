@@ -126,7 +126,6 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             handback && !(context[:MOOD].criterion isa HyperCloudCore.NoMOOD) &&
                 throw(ArgumentError("mirror_handback requires disabled MOOD (:MOOD_criterion => :none)"))
             context[:Scheme]  = build_scheme(scheme_conf, context)
-            _warn_wall_closures(pg, conf.Grid, scheme_conf, shared)
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
@@ -141,6 +140,8 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             dt = is_cfl ? T(conf.Time[:CFL]) : T(conf.Time[:dt])
             tmax = T(_tmax(conf.Time, params))
             is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
+            # The set-up is accepted: warn about wall closures that run but give a wrong or non-balancing result
+            _warn_wall_closures(pg, eq, context, conf, scheme_conf, shared)
 
             # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
             ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s

@@ -15,66 +15,85 @@
         stationary = diffuse_wall(1.0; conservative = true)
         sliding = diffuse_wall(1.0; conservative = true, velocity = (0.04, 0.0))
         mirror = diffuse_wall(1.0)
-        channel(bottom, top; shared = (), extra...) = run_bgk_simulation(merge(params, Dict{Symbol, Any}(
-            :Grid_bc => BCD(3 => bottom, 4 => top), :Flux_shared_wall_tags => shared), Dict{Symbol, Any}(extra)))
+        run_with(changes...) = run_bgk_simulation(merge(params, Dict{Symbol, Any}(changes...)))
+        channel(bottom, top; shared = (), extra...) =
+            run_with(:Grid_bc => BCD(3 => bottom, 4 => top), :Flux_shared_wall_tags => shared, extra...)
 
-        # The runs' warnings (the run must have finished: a failed run logs an error and returns `nothing`)
-        function warnings(f)
+        # Everything a run logs at Warn and above, and its result
+        function logged(f)
             logger = Test.TestLogger(; min_level = Base.CoreLogging.Warn)
             result = Base.CoreLogging.with_logger(f, logger)
-            @test result !== nothing
-            @test all(l -> l.level == Base.CoreLogging.Warn, logger.logs)
-            return [string(l.message) for l in logger.logs]
+            return result, logger.logs
         end
+        # The warnings of runs that must finish (a failed run logs an error and returns `nothing`)
+        function warnings(f)
+            result, logs = logged(f)
+            @test result !== nothing
+            @test all(l -> l.level == Base.CoreLogging.Warn, logs)
+            return [string(l.message) for l in logs]
+        end
+        # The four warnings, by a phrase each
+        PAIR, PLAIN, SHEPARD, MIXED = "use the pair closure", "plain weights alone", "with Shepard volumes", "are mirror-only while"
+        having(w, key) = filter(m -> occursin(key, m), w)
+        GUIDE = "Which wall closure?"
+        ours(w) = having(w, GUIDE)   # (HyperCloudCore's own warnings, e.g. about map tags without particles, aside)
 
         @testset "Pair closure: one warning per run, at walls at rest too" begin
-            for (bottom, top) in ((stationary, stationary), (stationary, mirror), (mirror, stationary))
-                w = warnings(() -> channel(bottom, top; Grid_volumes = :mls))
-                tag = bottom === stationary ? "3" : "4"
-                if bottom === top
-                    @test length(w) == 1
-                    @test occursin(r"tag\(s\) 3, 4 use the pair closure.*\+39 %.*:mirror_handback.*Which wall closure\?", only(w))
-                else
-                    @test count(m -> occursin("use the pair closure", m), w) == 1
-                    @test any(m -> occursin("tag(s) $tag use the pair closure", m), w)
-                end
-                @test !any(m -> occursin("tangential velocity", m), w)
+            w = warnings(() -> channel(stationary, stationary))
+            @test length(w) == 1
+            m = only(having(w, PAIR))
+            @test occursin("tags [3, 4]", m)                                   # the tags
+            @test occursin("wrong tangential wall momentum", m)                # the risk
+            @test occursin("at a wall at rest", m)
+            @test occursin(":mirror_handback", m) && occursin(":Flux_shared_wall_tags", m)   # the remedies of this run
+            @test occursin(GUIDE, m)
+            @test !occursin("tangential wall velocity", m)
+            for (bottom, top, tag) in ((stationary, mirror, "[3]"), (mirror, stationary, "[4]"))
+                w = warnings(() -> channel(bottom, top))
+                @test occursin("tags $tag", only(having(w, PAIR)))
             end
             # A wall velocity along the normal is no sliding
             for top in (diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.0)),
                         diffuse_wall(1.0; conservative = true, velocity = (0.0, 0.04)))
                 w = warnings(() -> channel(stationary, top))
-                @test length(w) == 1 && !occursin("tangential velocity", only(w))
+                @test length(w) == 1 && !occursin("tangential wall velocity", only(w))
             end
             # Each run warns again (no `maxlog` across runs), and only once
-            w = warnings(() -> (channel(stationary, stationary); channel(stationary, stationary)))
-            @test length(w) == 2
+            @test length(warnings(() -> (channel(stationary, stationary); channel(stationary, stationary)))) == 2
         end
 
         @testset "Sliding wall: named in the same warning, no second one" begin
             w = warnings(() -> channel(stationary, sliding))
             @test length(w) == 1
-            @test occursin(r"use the pair closure.*Tag 4 also has a tangential velocity.*16\.7%.*Which wall closure", only(w))
+            @test occursin(PAIR, only(w)) && occursin("Tag 4 has a tangential wall velocity", only(w))
             # Keep the logger active across runs: the warning of one run does not hide that of the next
             w = warnings(() -> (channel(stationary, sliding); channel(sliding, sliding)))
             @test length(w) == 2
-            @test occursin("Tag 4 also", w[1]) && occursin(r"Tag [34] also", w[2])
+            @test occursin("Tag 4 has", w[1]) && occursin(r"Tag [34] has", w[2])
             # A sliding wall that is not pair-closed adds nothing
             w = warnings(() -> channel(stationary, diffuse_wall(1.0; velocity = (0.04, 0.0))))
-            @test length(w) == 2   # the pair closure and the mixed closing/mirror-only tags
-            @test !any(m -> occursin("tangential velocity", m), w)
+            @test !any(m -> occursin("tangential wall velocity", m), w)
         end
 
         @testset "Prescribed sliding velocity at the wall foot" begin
             sliding_field = RigidWallRotation((0.0, 0.0), 0.04)
             w = warnings(() -> channel(stationary, diffuse_wall(1.0; conservative = true, velocity_field = sliding_field)))
-            @test length(w) == 1 && occursin("Tag 4 also has a tangential velocity", only(w))
+            @test length(w) == 1 && occursin("Tag 4 has a tangential wall velocity", only(w))
             # At the lid (y = 1) this field is purely normal. At the ghost positions it also slides.
             normal_field = RigidWallRotation((0.0, 1.0), 0.04)
             w = warnings(() -> channel(stationary, diffuse_wall(1.0; conservative = true, velocity_field = normal_field)))
-            @test length(w) == 1 && !occursin("tangential velocity", only(w))
+            @test length(w) == 1 && !occursin("tangential wall velocity", only(w))
             w = warnings(() -> channel(stationary, diffuse_wall(1.0; velocity_field = sliding_field)))
-            @test !any(m -> occursin("tangential velocity", m), w)
+            @test !any(m -> occursin("tangential wall velocity", m), w)
+        end
+
+        @testset "Remedies that apply: a state split over two host parts" begin
+            # One warning from the outer runner (none per part), without hand-back and shared walls, which need one part
+            w = warnings(() -> channel(stationary, stationary; PDE_block_width = 8, PDE_devices = 2))
+            @test length(w) == 1
+            m = only(having(w, PAIR))
+            @test !occursin(":mirror_handback", m) && !occursin(":Flux_shared_wall_tags", m)
+            @test occursin("conservative = false", m)
         end
 
         @testset "No warning for the safe set-ups" begin
@@ -84,44 +103,91 @@
             @test isempty(warnings(() -> channel(mirror, diffuse_wall(1.0; velocity = (0.04, 0.0)))))
             # Slip walls are not diffuse walls: they are no mirror-only tags of a vessel
             @test isempty(warnings(() -> channel(slip_wall(), slip_wall())))
+            # A partial shared selection: only the pair-closed tag outside it is named
+            w = warnings(() -> channel(stationary, stationary; shared = (3,)))
+            @test occursin("tags [4]", only(having(w, PAIR)))
+        end
+
+        @testset "Only active tags count" begin
+            # Fully periodic box: the conservative walls of the map have no particle, and Shepard volumes are not a risk
+            pair_walls = BCD(3 => stationary, 4 => stationary)
+            delete_volumes(changes...) = (p = merge(params, Dict{Symbol, Any}(changes...)); delete!(p, :Grid_volumes); run_bgk_simulation(p))
+            @test isempty(ours(warnings(() -> delete_volumes(:Grid_periodic => (true, true), :Grid_bc => pair_walls))))
+            # Periodic x axis with unused pair-closed tags 1 and 2: no mixed warning, and the plain-weights warning stays
+            unused = BCD(1 => stationary, 2 => stationary, 3 => mirror, 4 => mirror)
+            w = ours(warnings(() -> run_with(:Grid_bc => unused, :Scheme_conservative_plain_weights => true)))
+            @test length(w) == 1
+            @test occursin("tags [3, 4]", only(having(w, PLAIN)))
         end
 
         @testset "Plain weights without a wall that closes its pairs" begin
             w = warnings(() -> channel(mirror, mirror; Scheme_conservative_plain_weights = true))
             @test length(w) == 1
-            @test occursin(r"Scheme_conservative_plain_weights.*only helps together with walls that close their pairs.*tag\(s\) 3, 4 are mirror-only", only(w))
-            # With a closing wall (pair closure; the pair warning is the other one) there is no such warning
-            w = warnings(() -> channel(stationary, stationary; Scheme_conservative_plain_weights = true))
-            @test !any(m -> occursin("only helps together", m), w)
+            m = only(having(w, PLAIN))
+            @test occursin(":Scheme_conservative_plain_weights => true", m)
+            @test occursin("tags [3, 4]", m)
+            @test occursin("do not enforce the wall mass balance", m)
+            @test occursin("drop the key", m) && occursin(GUIDE, m)
+            # With a closing wall there is no such warning
+            @test isempty(having(warnings(() -> channel(stationary, stationary; Scheme_conservative_plain_weights = true)), PLAIN))
             # Without the key, or without any wall, there is none either
             @test isempty(warnings(() -> channel(mirror, mirror; Scheme_conservative_plain_weights = false)))
-            @test isempty(warnings(() -> run_bgk_simulation(merge(params, Dict{Symbol, Any}(
-                :Grid_periodic => (true, true), :Scheme_conservative_plain_weights => true)))))
+            @test isempty(warnings(() -> run_with(:Grid_periodic => (true, true), :Scheme_conservative_plain_weights => true)))
         end
 
-        @testset "Closing walls with Shepard volumes" begin
+        @testset "Pair closure with Shepard volumes" begin
             w = warnings(() -> channel(stationary, stationary; Grid_volumes = :shepard))
             @test length(w) == 2
-            @test count(m -> occursin(r"default Shepard volumes.*Grid_volumes => :mls", m), w) == 1
+            m = only(having(w, SHEPARD))
+            @test occursin("tags [3, 4]", m)
+            @test occursin("`:Grid_volumes => :shepard`", m)
+            @test occursin("uses the selected volumes", m) && occursin("not the physical mass", m)
+            @test occursin("Remedy: `:Grid_volumes => :mls`", m)
+            # The key omitted: the same explanation, naming the default
+            omitted = merge(params, Dict{Symbol, Any}(:Grid_bc => BCD(3 => stationary, 4 => stationary)))
+            delete!(omitted, :Grid_volumes)
+            m = only(having(warnings(() -> run_bgk_simulation(omitted)), SHEPARD))
+            @test occursin("omitted", m) && occursin("uses the selected volumes", m) && occursin("not the physical mass", m)
+            # Once per run
             w = warnings(() -> (channel(stationary, stationary; Grid_volumes = :shepard); channel(stationary, stationary; Grid_volumes = :shepard)))
-            @test count(m -> occursin("Shepard volumes", m), w) == 2
-            # MLS volumes: no such warning; mirror-only walls with Shepard volumes (the default) are not a conservative set-up
-            w = warnings(() -> channel(stationary, stationary))
-            @test !any(m -> occursin("Shepard", m), w)
+            @test length(having(w, SHEPARD)) == 2
+            # MLS volumes: no such warning; mirror-only walls with Shepard volumes are not a conservative set-up
+            @test isempty(having(warnings(() -> channel(stationary, stationary)), SHEPARD))
             @test isempty(warnings(() -> channel(mirror, mirror; Grid_volumes = :shepard)))
-            # An explicit other estimator is the user's choice
-            w = warnings(() -> channel(stationary, stationary; Grid_volumes = :mls))
-            @test !any(m -> occursin("Shepard", m), w)
         end
 
-        @testset "Closing and mirror-only tags together" begin
-            w = warnings(() -> channel(stationary, mirror))
-            @test length(w) == 2
-            @test count(m -> occursin(r"tag\(s\) 4 are mirror-only while tag\(s\) 3 close their pairs.*no longer closed", m), w) == 1
-            w = warnings(() -> channel(mirror, stationary))
-            @test count(m -> occursin(r"tag\(s\) 3 are mirror-only while tag\(s\) 4 close", m), w) == 1
-            @test !any(m -> occursin("mirror-only while", m), warnings(() -> channel(stationary, stationary)))
-            @test !any(m -> occursin("mirror-only while", m), warnings(() -> channel(mirror, mirror)))
+        @testset "Pair-closed and mirror-only tags together" begin
+            m = only(having(warnings(() -> channel(stationary, mirror)), MIXED))
+            @test occursin("tags [4] are mirror-only while tags [3]", m)
+            @test occursin("not closed", m) && occursin("one closure on every wall", m)
+            @test occursin("tags [3] are mirror-only while tags [4]", only(having(warnings(() -> channel(mirror, stationary)), MIXED)))
+            @test isempty(having(warnings(() -> channel(stationary, stationary)), MIXED))
+            @test isempty(having(warnings(() -> channel(mirror, mirror)), MIXED))
+        end
+
+        @testset "A scheme without wall faces: only HyperCloudCore explains the fallback" begin
+            # Central drops the wall faces (HyperCloudCore warns once per session); the walls are ghost walls then
+            p = merge(params, Dict{Symbol, Any}(:Scheme_name => :Central, :Grid_bc => BCD(3 => stationary, 4 => mirror)))
+            delete!(p, :Grid_volumes)
+            w = warnings(() -> run_bgk_simulation(p))
+            @test all(m -> occursin("uses ordinary ghost walls", m), w)
+        end
+
+        @testset "A refused run gives no wall-closure warning" begin
+            for (changes, message) in (
+                ((:Grid_bc => BCD(3 => stationary, 4 => stationary), :Scheme_name => :Upwind, :Scheme_order => 1,
+                  :Scheme_upwind_alg_nd => :Classic),
+                 "need a MUSCL scheme"),
+                ((:Grid_bc => BCD(3 => stationary, 4 => stationary), :Flux_shared_wall_tags => (3,),
+                  :PDE_block_width => 8, :PDE_devices => 2), "omit `shared_wall_tags`"),
+                ((:Grid_bc => BCD(3 => stationary, 4 => diffuse_wall(:gas; conservative = true)),
+                  :PDE_block_width => 8, :PDE_devices => 2), "prescribed static faces"))
+                result, logs = logged(() -> run_with(changes...))
+                @test result === nothing
+                @test length(logs) == 1 && only(logs).level == Base.CoreLogging.Error
+                err, _ = only(logs).kwargs[:exception]
+                @test occursin(message, sprint(showerror, err))
+            end
         end
     end
 
