@@ -9,13 +9,19 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 - `diffuse_wall(Tw; conservative = :mirror_handback)` walls can border open faces: the runner accepts active tags
   with `FixedDirichlet()` or `OutflowBC()` next to hand-back walls (it needs the HyperCloudCore change that lets the
   hand-back selection exclude them, hyperclouddev-T214) and skips the wall-support and velocity checks for them.
-  Their ghost slots stay ordinary boundary fluxes, so the MLS mass changes by exactly the open-face flux. Pairwise
+  Their ghost slots stay ordinary boundary fluxes, so the total transport mass rate equals the signed flux through
+  the open ghost slots to round-off (a global balance; an individual wall has no separate zero-flux guarantee). Pairwise
   (`conservative = true`), mirror-only and gas-temperature walls and other conditions next to hand-back walls are
-  still refused; the message now says which condition the tag has and which conditions are accepted. A tiny
-  channel between two reservoirs (a/h = 5, Nv = 6, standard and block form, Dirichlet or outflow far face) passes
-  the runner and gains mass through its denser inlet, and the same cloud closed with hand-back walls keeps its mass.
-  Steep density jumps at a corner where an open face meets a hand-back wall can exceed the factor cap
-  ("emission factor would clip"): a guess is the smaller receiving capacity of the layer particles there.
+  still refused; the message now says which condition the tag has and which conditions are accepted.
+  A tiny channel between two reservoirs (a/h = 5, Nv = 6, standard and block form, Dirichlet or outflow far face)
+  passes the runner, and the same cloud closed with hand-back walls keeps its mass. Built through the runner's
+  builders, each stage's mass rate equals the independently rebuilt inlet plus outlet ghost-slot flux, and the
+  outflow ghosts hold their donors' stage states.
+  The emission factor must stay in `[-1, cap]` (cap 4) and is never clipped; the error ("emission factor would
+  clip") now gives the factor and the violated bound. A steep jump next to the walls can violate either bound: with
+  a reservoir density of 1 against 0.5 at the inlet face (`:IC_uL => (1, 0, 0, 1)` in that channel) the factor
+  was about −1.3 next to the inlet corners, below the lower bound, so raising the cap does not help. Start from a
+  smooth state there.
 
 ### Fixed
 

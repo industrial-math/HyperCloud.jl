@@ -37,11 +37,15 @@ the wall Maxwellian. Periodic seams do not need a wall condition.
 
 The vessel may have open faces: tags with `FixedDirichlet()` or `OutflowBC()`, for example the far faces
 of two reservoirs joined by a channel. Their ghost slots stay ordinary boundary fluxes, outside the
-hand-back, so "closed" then means: the MLS mass changes by exactly the flux through the open faces, and the
-walls exchange no mass with the gas over a stage. A closed vessel keeps its mass to round-off as before.
+hand-back, so "closed" then means: the total transport mass rate of the MLS mass equals the signed flux
+through the open ghost slots to round-off. This is a global balance; an individual wall has no separate
+zero-flux guarantee. A closed vessel keeps its mass to round-off as before.
 Limits of this first version: `:Boundary_open_flow` (inflow profiles and section metrics) is still
-rejected, and a steep density jump at a corner where an open face meets a hand-back wall can exceed the
-factor cap (the stage fails with "emission factor would clip"); start such runs with smooth data there.
+rejected, and the emission factor of each wall-layer particle must stay in $[-1, \text{cap}]$ (cap 4).
+Hand-back never clips it: a stage that leaves the interval fails with "emission factor would clip", the
+factor and the violated bound. A steep jump next to the walls can violate either bound; at the corner
+where an open face meets a hand-back wall a reservoir density of 1 against 0.5 in the gas gave
+$\mu \approx -1.3$, below the lower bound, so start such runs with smooth data there.
 
 Use `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
 `:Scheme_streamed => true` and either `:Flux_name => :Rusanov` or `:Flux_name => :AlignedRusanov`.
