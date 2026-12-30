@@ -37,8 +37,8 @@ the wall Maxwellian. Periodic seams do not need a wall condition.
 
 The vessel may have open faces: tags with `FixedDirichlet()` or `OutflowBC()`, for example the far faces
 of two reservoirs joined by a channel. Their ghost slots stay ordinary boundary fluxes, outside the
-hand-back, so "closed" then means: the total transport mass rate of the MLS mass equals the signed flux
-through the open ghost slots to round-off. This is a global balance; an individual wall has no separate
+hand-back: the total transport mass rate of the MLS mass equals the signed flux through the open ghost
+slots to round-off. This is a global balance; an individual wall has no separate
 zero-flux guarantee. A closed vessel keeps its mass to round-off as before.
 Limits of this first version: `:Boundary_open_flow` (inflow profiles and section metrics) is still
 rejected, and the emission factor of each wall-layer particle must stay in $[-1, \text{cap}]$ (cap 4).
