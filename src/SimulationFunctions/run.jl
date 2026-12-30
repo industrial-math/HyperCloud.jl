@@ -126,9 +126,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             handback && !(context[:MOOD].criterion isa HyperCloudCore.NoMOOD) &&
                 throw(ArgumentError("mirror_handback requires disabled MOOD (:MOOD_criterion => :none)"))
             context[:Scheme]  = build_scheme(scheme_conf, context)
-            if context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
-                _warn_sliding_wall_pairs(pg, shared)
-            end
+            _warn_wall_closures(pg, conf.Grid, scheme_conf, shared)
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so

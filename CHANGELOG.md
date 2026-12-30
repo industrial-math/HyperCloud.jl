@@ -4,6 +4,31 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Runs warn, once per run and each only when the set-up is not already the safe one, about four wall set-ups that
+  run without an error and give a wrong or a non-conserving result. No numerics, no stored parameter hash and no
+  error condition changes.
+  - **Pair closure in D ≥ 2** (`diffuse_wall(…; conservative = true)`, tags not in `:Flux_shared_wall_tags`): the
+    closure gives the wrong tangential wall momentum for flow along the wall, at walls at rest too (operator test:
+    +39 % wall drag, independent of the resolution, linear in the speed; annulus torque 8 to 18 % low; lid-cavity
+    kinetic energy 29 to 31 % low). It replaces the warning for sliding walls (which fired only for a moving wall and
+    named it); a sliding tag is now named inside the new message, with the 16.7 % shear deficit, and there is one
+    warning per run. The message names `conservative = :mirror_handback` and `:Flux_shared_wall_tags` as alternatives.
+  - **`:Scheme_conservative_plain_weights => true` with mirror-only diffuse walls only**: the projection does not
+    improve the drift there and was measured to worsen it.
+  - **Pair closure with Shepard volumes** (`:Grid_volumes` left at `:shepard`): the conserved quantity is the content
+    of the MLS volumes, not the mass.
+  - **Closing and mirror-only diffuse walls together** (pair or hand-back closure on some tags, mirror-only on
+    others): the vessel is no longer closed. Slip walls count as neither.
+
+### Changed
+
+- `docs/src/walls.md` opens with a table "Which wall closure?" (closed vessel, open faces / mixtures / moving walls,
+  sliding walls, shocks with MOOD), says that `conservative = true` is not the recommended conservative choice for flow
+  along walls and that mirror-only walls leak, and renames "Known limitation: sliding walls" to "Known limitation:
+  tangential flow along pair-closed walls".
+
 ### Fixed
 
 - Open-flow sections now integrate over the full span height with the trapezoid rule: the two span endpoints are

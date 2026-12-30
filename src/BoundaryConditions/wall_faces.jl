@@ -222,15 +222,30 @@ function _run_flux(flux_conf::Dict, context::Dict; first_block::Int = 1)
     return walls
 end
 
-const _SLIDING_WALL_WARNING_COUNT = Threads.Atomic{Int}(0)
+# --- Warnings about the wall closures of a run -----------------------------------------------------------------------
+# Silent wrong or non-conserving set-ups of the diffuse walls (T213 §3): each warning is given once per run, from `_run`,
+# after the checks that refuse a set-up have passed, and only when the user has not already chosen the safe one.
 
-function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M, T}
-    D == 1 && return nothing
-    velocities = Dict{Int, Space{D, T}}()
-    fields = Dict{Int, Any}()
+# The tags of the diffuse walls of the grid by closure: `pair` (`conservative = true`), `handback`
+# (`conservative = :mirror_handback`) and `mirror` (ghost states only, `conservative = false`). Other conditions (slip
+# walls, open faces, periodic seams) belong to none of them.
+function _diffuse_wall_closures(pg)
+    pair, handback, mirror = Int[], Int[], Int[]
     for (tag, bc) in pg.geometry.bc_map
         wall = HyperCloudCore._wall_op(bc)
-        wall isa DiffuseWall && HyperCloudCore.closes_wall_pairs(wall) && !(tag in shared) || continue
+        wall isa DiffuseWall || continue
+        push!(HyperCloudCore.closes_wall_pairs(wall) ? pair : _mirror_handback(wall) ? handback : mirror, Int(tag))
+    end
+    return (; pair = sort!(pair), handback = sort!(handback), mirror = sort!(mirror))
+end
+
+# The first pair-closed tag (not in `shared`) whose wall has a tangential velocity, or `nothing`
+function _sliding_pair_tag(pg::ParticleGrid{D, M, T}, pair_tags, shared) where {D, M, T}
+    velocities = Dict{Int, Space{D, T}}()
+    fields = Dict{Int, Any}()
+    for tag in pair_tags
+        tag in shared && continue
+        wall = HyperCloudCore._wall_op(pg.geometry.bc_map[tag])
         field = HyperCloudCore.wall_velocity_field(wall)
         if field === nothing
             velocity = _slip_velocity(wall, Val(D), T)
@@ -260,10 +275,57 @@ function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M
         end
         tangent = velocity - dot(velocity, normal) * normal
         maximum(abs, tangent) > 8 * eps(T) * maximum(abs, velocity) || continue
-        # Give each affected run its own logging ID so maxlog also works across repeated runs.
-        run_id = Threads.atomic_add!(_SLIDING_WALL_WARNING_COUNT, 1)
-        @warn "Conservative diffuse wall tag $tag has tangential velocity. The pair closure gave 16.7% lower shear in a free-molecular channel. See 'Known limitation: sliding walls' in the HyperCloud wall guide." maxlog=1 _id=(:conservative_sliding_wall, run_id)
-        return nothing
+        return Int(tag)
     end
     return nothing
+end
+
+_tag_list(tags) = join(tags, ", ")
+
+"""
+    _warn_wall_closures(pg, grid_conf, scheme_conf, shared)
+
+Warn, once each, about the set-ups of the diffuse walls that run without an error and give a wrong or a non-conserving
+result: the pair closure in D ≥ 2 (wrong tangential wall momentum, also at walls at rest; a sliding wall is named in
+the same message), plain weights without a wall that closes its pairs, a conservative closure with Shepard volumes, and
+closing walls next to mirror-only diffuse walls. `shared` are the tags of `:Flux_shared_wall_tags`, whose planar closure
+is not the pair closure. Returns the number of warnings.
+"""
+function _warn_wall_closures(pg::ParticleGrid{D}, grid_conf::Dict, scheme_conf::Dict, shared) where {D}
+    closures = _diffuse_wall_closures(pg)
+    closing = !isempty(closures.pair) || !isempty(closures.handback)
+    count = 0
+    pair = filter(tag -> !(tag in shared), closures.pair)
+    if D >= 2 && !isempty(pair)
+        sliding = _sliding_pair_tag(pg, pair, shared)
+        @warn "Conservative diffuse wall tag(s) $(_tag_list(pair)) use the pair closure (`conservative = true`): it conserves mass " *
+              "but gives the wrong tangential wall momentum for flow along the wall, also at a wall at rest (operator test: " *
+              "+39 % wall drag, independent of the resolution and linear in the speed; in an annulus the torque was 8 to 18 % low)." *
+              (sliding === nothing ? "" :
+                  " Tag $sliding also has a tangential velocity: the pair closure gave 16.7% lower shear in a free-molecular channel.") *
+              " For a closed single-gas BGK vessel use `conservative = :mirror_handback` on every wall (conserves mass with the " *
+              "mirror wall's momentum); for flat box walls consider `:Flux_shared_wall_tags`. See \"Which wall closure?\" in " *
+              "the HyperCloud wall guide."
+        count += 1
+    end
+    if get(scheme_conf, :conservative_plain_weights, false) === true && !closing && !isempty(closures.mirror)
+        @warn "`:Scheme_conservative_plain_weights => true` only helps together with walls that close their pairs " *
+              "(`conservative = true` or `:mirror_handback`). The diffuse wall tag(s) $(_tag_list(closures.mirror)) are mirror-only: " *
+              "the plain weights then do not remove the mass drift and measured runs drifted more. Close the walls or drop the key."
+        count += 1
+    end
+    if !isempty(closures.pair) && get(grid_conf, :volumes, :shepard) === :shepard
+        @warn "Conservative diffuse wall tag(s) $(_tag_list(closures.pair)) with the default Shepard volumes (`:Grid_volumes`): " *
+              "what the closure conserves is the content of the cloud's MLS volumes, not the mass of the Shepard volumes, " *
+              "which are no quadrature at a wall. Set `:Grid_volumes => :mls`."
+        count += 1
+    end
+    if closing && !isempty(closures.mirror)
+        @warn "Diffuse wall tag(s) $(_tag_list(closures.mirror)) are mirror-only while tag(s) " *
+              "$(_tag_list(sort!(vcat(closures.pair, closures.handback)))) close their pairs: gas leaves or enters through the " *
+              "mirror-only walls, so the vessel is no longer closed and the mass is not conserved. " *
+              "Use the same closure on every wall that bounds the vessel."
+        count += 1
+    end
+    return count
 end
