@@ -241,6 +241,14 @@ _save_relax(params::ParamDict) = get(params, :save_relax, false)
 # =========================================================================
 
 _handback_bc(bc) = bc isa MirrorBC && bc.op isa DiffuseWall && _mirror_handback(bc.op)
+# Open faces that hand-back walls may border (the same set as HyperCloudCore's hand-back selection)
+_handback_open_bc(bc) = bc isa Union{FixedDirichlet, OutflowBC}
+_handback_bc_kind(::Nothing) = "no boundary condition"
+function _handback_bc_kind(bc)
+    bc isa MirrorBC || return "the unsupported condition $(nameof(typeof(bc)))"
+    bc.op isa DiffuseWall && return bc.op.conservative ? "a pairwise-closure wall" : "a mirror-only wall"
+    return "a mirror wall with $(bc.op === nothing ? "no operator" : nameof(typeof(bc.op)))"
+end
 
 # Match the domain builder's precedence for pre-built domains and the two BC keys.
 function _handback_requested(grid_conf)
@@ -297,10 +305,16 @@ function _check_handback_grid(pg::ParticleGrid{D, M, T}, eq) where {D, M, T}
     tags, boundary, normals = map(a -> host_view(a, N), (pg.core.tags, pg.core.is_boundary, pg.core.normals))
     active = unique(tags[boundary])
     isempty(active) && throw(ArgumentError("mirror_handback requires active physical wall tags in :Grid_bc"))
+    any(tag -> _handback_bc(get(pg.geometry.bc_map, tag, nothing)), active) ||
+        throw(ArgumentError("mirror_handback requires active physical wall tags in :Grid_bc"))
     for tag in active
         bc = get(pg.geometry.bc_map, tag, nothing)
+        _handback_open_bc(bc) && continue     # open faces: their ghost slots stay boundary fluxes
         _handback_bc(bc) ||
-            throw(ArgumentError("mirror_handback requires all active physical tags to opt in; check :Grid_bc tag $tag"))
+            throw(ArgumentError("mirror_handback requires all active physical tags to opt in or to be open faces " *
+                                "(FixedDirichlet or OutflowBC); check :Grid_bc tag $tag, which has $(_handback_bc_kind(bc)). " *
+                                "Pairwise closure (conservative = true), mirror-only (conservative = false) and gas-temperature " *
+                                "walls cannot be mixed with hand-back walls"))
         support = _handback_wall_support(bc.op, eq)
         support === true || throw(ArgumentError("mirror_handback on physical tag $tag $support"))
         constant = _constant_wall_velocity(bc.op)

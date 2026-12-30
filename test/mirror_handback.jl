@@ -14,6 +14,21 @@ function handback_channel(conservative; field = nothing, Nv = 6, tmax = 0.02)
         :Scheme_conservative_plain_weights => conservative === :mirror_handback))
 end
 
+function handback_reservoirs(wall, left, right; block = false, a = 0.4, Nv = 6)
+    baffles = "Cuboid((T(0), T(-1)), (T(3.2), T(1))) - Tagged(Cuboid((T(1.4), T(-1.5)), (T($(1.4 + a)), T($(-a/2)))), 5) - " *
+              "Tagged(Cuboid((T(1.4), T($(a/2))), (T($(1.4 + a)), T(1.5))), 5)"
+    p = merge(bgk_wall_base(; tau = Inf, tmax = 0.03), Dict{Symbol, Any}(
+        :sim_func_name => :run_simulation, :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => Nv, :PDE_vmax => 5.0,
+        :Grid_domain => :shape, :Grid_shape => baffles, :Grid_mins => (0.0, -1.0), :Grid_maxs => (3.2, 1.0),
+        :Grid_periodic => false, :Grid_Ns => round.(Int, (3.2, 2.0) ./ (a / 5)), :Grid_volumes => :mls,
+        :Grid_randomness_factor => (0.0, 0.0),
+        :Grid_bc => BCD(1 => left, 2 => right, 3 => wall, 4 => wall, 5 => wall), :snapshots => 2,
+        :IC_uL => (0.6, 0.0, 0.0, 0.6), :IC_uR => (0.5, 0.0, 0.0, 0.5), :IC_p0 => (0.01, 0.0), :IC_n => (1.0, 0.0),
+        :Time_stepper => :RK2, :Time_CFL => 0.35, :Scheme_streamed => true, :Scheme_conservative_plain_weights => true))
+    block && (p[:PDE_block_width] = 4)
+    return p
+end
+
 function handback_mass(sim)
     return [sum(first(v) * u[1] for (v, u) in zip(V, U)) for (V, U) in zip(sim.stats[:volumes], sim.u)]
 end
@@ -80,8 +95,11 @@ end
         @test HyperCloudCore.wall_closure_mode.((mirror, legacy, bottom)) === (:none, :pairwise, :mirror_handback)
         @test !HyperCloudCore.closes_wall_pairs(bottom)
         @testset "Runner capability checks" begin
-            for other in (legacy, mirror, slip_wall(), OutflowBC(), FixedDirichlet())
-                test_handback_rejection(merge(p, Dict(:Grid_bc => BCD(3 => bottom, 4 => other))), "physical tags to opt in; check :Grid_bc tag 4")
+            for (other, kind) in ((legacy, "a pairwise-closure wall"), (mirror, "a mirror-only wall"),
+                                  (slip_wall(), "a mirror wall with SlipWall"), (ExtrapolationBC(), "the unsupported condition ExtrapolationBC"))
+                test_handback_rejection(merge(p, Dict(:Grid_bc => BCD(3 => bottom, 4 => other))),
+                                        "physical tags to opt in or to be open faces (FixedDirichlet or OutflowBC); check :Grid_bc tag 4, which has $kind",
+                                        "Pairwise closure (conservative = true), mirror-only (conservative = false) and gas-temperature walls")
             end
             for (other, reason) in (
                     (diffuse_wall(1.0; conservative = :mirror_handback, accommodation = 0.5), "full accommodation"),
@@ -146,6 +164,26 @@ end
                     :Grid_mins => (0.0,), :Grid_maxs => (2.0,), :Grid_bc => BCD(1 => bottom, 2 => bottom, 3 => bottom),
                     :Grid_volumes => :mls, :Scheme_streamed => true))
                 test_handback_rejection(moving, "requires static :Grid_shape geometry")
+            end
+        end
+
+        @testset "Channel between reservoirs with open far faces" begin
+            # Two reservoirs joined by a channel of width a = 0.4 (a/h = 5) through a wall of baffles (tag 5); the
+            # reservoirs' far faces (tags 1, 2) are open, the other faces hand-back walls. The ghosts of tag 1 hold
+            # a denser gas (0.6 against 0.5): it enters there, while the right reservoir is at rest.
+            for (right, block) in ((FixedDirichlet(), false), (OutflowBC(), false), (FixedDirichlet(), true))
+                open = handback_reservoirs(bottom, FixedDirichlet(), right; block)
+                sim = @test_logs min_level = Base.CoreLogging.Warn run_simulation(open)
+                @test sim !== nothing
+                sim === nothing && continue
+                @test sim.t[end] == open[:tmax]
+                m = handback_mass(sim)
+                @test m[end] - m[1] > 1e-4 * m[1]
+                # With hand-back walls in place of the open faces the same cloud keeps its mass.
+                closed = run_simulation(handback_reservoirs(bottom, bottom, bottom; block))
+                mc = handback_mass(closed)
+                @test maximum(abs.(mc .- first(mc))) <= 5e-13 * first(mc)
+                @test sim.x[end] == closed.x[end]
             end
         end
 

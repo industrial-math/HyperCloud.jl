@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- `conservative = :mirror_handback` walls now work with open faces (`FixedDirichlet()`, `OutflowBC()`), e.g. a
+  channel between reservoirs. Mass is conserved up to the flux through the open faces. Needs the matching
+  HyperCloudCore release.
 - Open-flow section metrics include the span endpoints (trapezoid rule): `mean_velocity` of a Poiseuille inflow
   is no longer 1.2 % high and the steady stopping rule can converge; `integrated_density` now covers the full height.
 

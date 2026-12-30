@@ -30,10 +30,18 @@ With the option the vessel of the orifice keeps its content to about $10^{-4}$ w
 ### Mirror transport with residual hand-back
 
 Use `diffuse_wall(Tw; conservative = :mirror_handback)` on all physical wall tags of a
-closed single-gas BGK vessel when both MLS mass conservation and sliding-wall shear
+single-gas BGK vessel when both MLS mass conservation and sliding-wall shear
 matter. The ordinary reconstructed mirror state supplies the transport flux. Each
 stage measures its residual and returns it through the entering velocity half of
 the wall Maxwellian. Periodic seams do not need a wall condition.
+
+The vessel may have open faces: tags with `FixedDirichlet()` or `OutflowBC()`, for example the far faces
+of two reservoirs joined by a channel. Their ghost slots stay ordinary boundary fluxes, outside the
+hand-back, so "closed" then means: the MLS mass changes by exactly the flux through the open faces, and the
+walls exchange no mass with the gas over a stage. A closed vessel keeps its mass to round-off as before.
+Limits of this first version: `:Boundary_open_flow` (inflow profiles and section metrics) is still
+rejected, and a steep density jump at a corner where an open face meets a hand-back wall can exceed the
+factor cap (the stage fails with "emission factor would clip"); start such runs with smooth data there.
 
 Use `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
 `:Scheme_streamed => true` and either `:Flux_name => :Rusanov` or `:Flux_name => :AlignedRusanov`.
@@ -44,11 +52,12 @@ have reciprocal support in the interior. On clouds that need it, enable
 Standard states and whole block states on one device are supported. Block launches may
 process the blocks in chunks while retaining the complete stage.
 
-Every active physical tag needs the same closure, a fixed positive temperature and
-full accommodation. A constant `velocity` must be tangential to every normal of the
-tag. Use `velocity_field` for a curved wall. The runner rejects mixtures (including
-one-species wrappers), `:gas`, partial accommodation, mirror-only or pairwise tags,
-open or specular boundaries, Dirichlet boundaries, `:Boundary_open_flow`, nonempty
+Every active physical tag is either a hand-back wall or an open face (`FixedDirichlet`,
+`OutflowBC`). The walls need a fixed positive temperature and full accommodation. A constant
+`velocity` must be tangential to every normal of the tag. Use `velocity_field` for a curved
+wall. The runner rejects mixtures (including one-species wrappers), `:gas`, partial
+accommodation, mirror-only or pairwise tags, specular walls and other conditions next to
+hand-back walls (the message names the tag and what it has), `:Boundary_open_flow`, nonempty
 `:Flux_shared_wall_tags`, active MOOD, grid movers, moving or free geometry, and adaptivity.
 With a pre-built `:Grid_domain`, set the wall conditions in the domain's own boundary map.
 See HyperCloudCore's [Wall Faces](@extref HyperCloudCore Wall-Faces)

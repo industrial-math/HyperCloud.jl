@@ -4,6 +4,19 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- `diffuse_wall(Tw; conservative = :mirror_handback)` walls can border open faces: the runner accepts active tags
+  with `FixedDirichlet()` or `OutflowBC()` next to hand-back walls (it needs the HyperCloudCore change that lets the
+  hand-back selection exclude them, hyperclouddev-T214) and skips the wall-support and velocity checks for them.
+  Their ghost slots stay ordinary boundary fluxes, so the MLS mass changes by exactly the open-face flux. Pairwise
+  (`conservative = true`), mirror-only and gas-temperature walls and other conditions next to hand-back walls are
+  still refused; the message now says which condition the tag has and which conditions are accepted. A tiny
+  channel between two reservoirs (a/h = 5, Nv = 6, standard and block form, Dirichlet or outflow far face) passes
+  the runner and gains mass through its denser inlet, and the same cloud closed with hand-back walls keeps its mass.
+  Steep density jumps at a corner where an open face meets a hand-back wall can exceed the factor cap
+  ("emission factor would clip"): a guess is the smaller receiving capacity of the layer particles there.
+
 ### Fixed
 
 - Open-flow sections now integrate over the full span height with the trapezoid rule: the two span endpoints are
