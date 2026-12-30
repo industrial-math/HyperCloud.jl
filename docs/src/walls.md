@@ -8,23 +8,48 @@ gas it returns, measured with the grid's volumes), and the **total mass** of the
 every boundary of the vessel is closed and nothing flows in or out. The runners warn when a set-up is one of the
 traps below; they do not change it.
 
-| Case | Closure | The runner requires | Mass | Tangential wall momentum |
-|:--|:--|:--|:--|:--|
-| Closed single-gas BGK vessel, static geometry, no shocks | `diffuse_wall(Tw; conservative = :mirror_handback)` on **every** active wall tag | single-gas BGK, a fixed wall temperature, full accommodation, tangential wall velocities only, `:Grid_volumes => :mls`, MUSCL order 2 streamed, `:Flux_name => :Rusanov` or `:AlignedRusanov`, `:MOOD_criterion => :none`, one device; plain weights on clouds that need them (see below) | wall balance every stage; in the measured closed static cases the total mass changed at round-off | that of mirror walls. Refuses open faces, MOOD, mixtures, moving or free geometry and split devices |
-| Open faces (`FixedDirichlet`), mixtures, moving or free walls, split devices, shocks with MOOD, when the wall balance is wanted | `diffuse_wall(Tw; conservative = true)` (pair closure) | MUSCL (Central and WENO drop the wall faces, with a warning), full accommodation, a static cloud; `:Grid_volumes => :mls` (else a warning); on split devices static faces with a prescribed temperature and no `:Flux_shared_wall_tags`; plain weights on jittered static clouds | wall balance pair by pair; the total mass of an open channel changes by its inflow and outflow, and at moving walls the balance is not exact (see "Moving walls and free bodies") | **wrong** for gas flowing along the wall, also at a wall at rest: not the recommended conservative choice for flow along walls (see "Known limitation: tangential flow along pair-closed walls") |
-| Prescribed tangential wall velocity on fixed geometry (a lid, a rotating cylinder) | hand-back (as in the first row), or `:Flux_shared_wall_tags` on flat faces of a fixed box (MUSCL, one device), or mirror-only | as in the first row, or as in "Shared wall density and conservative interior weights" | as in the first row; shared faces: wall balance | hand-back, shared faces and mirror-only: close to the reference in the measured channel; pair closure: shear too low |
-| No mass balance needed | `diffuse_wall(Tw)` (mirror-only, `conservative = false`) | – | no wall balance: a closed vessel **leaks** | close to the reference in the measured channel |
+| Case | Closure | Mass | Tangential wall momentum |
+|:--|:--|:--|:--|
+| Closed single-gas BGK vessel, static geometry, no shocks | `diffuse_wall(Tw; conservative = :mirror_handback)` on **every** active wall tag | wall balance every stage; in the measured closed static cases the total mass changed at round-off | that of mirror walls |
+| Open faces (`FixedDirichlet`), mixtures, moving or free walls, split devices, shocks with MOOD, when the wall balance is wanted | `diffuse_wall(Tw; conservative = true)` (pair closure) | enforces the local wall balance pair by pair, subject to the closure's assumptions; the total mass of an open channel changes by its inflow and outflow, and at moving walls the balance is not exact (see "Moving walls and free bodies") | **wrong** for gas flowing along the wall, also at a wall at rest: not the recommended conservative choice for flow along walls (see "Known limitation: tangential flow along pair-closed walls") |
+| Prescribed tangential wall velocity on fixed geometry (a lid, a rotating cylinder) | hand-back, or `:Flux_shared_wall_tags` on flat faces of a fixed box, or mirror-only | hand-back and shared faces: wall balance; mirror-only: none | hand-back, shared faces and mirror-only: close to the reference in the measured channel; pair closure: can mispredict the wall shear (too low in the measured fixed-geometry channel and annuli) |
+| No mass balance needed | `diffuse_wall(Tw)` (mirror-only, `conservative = false`) | no wall balance: a closed vessel **can leak** | close to the reference in the measured channel |
+
+What the runner **enforces** (it refuses the run otherwise), per closure:
+
+- **Hand-back:** `:PDE_name => :bgk` (no mixtures); every active wall tag uses hand-back, each with full accommodation
+  and a fixed, finite, positive temperature (no `:gas`); a constant `velocity` must be tangential at every normal of
+  its tag (a `velocity_field` is allowed); `:Grid_volumes => :mls`; `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
+  `:Scheme_streamed => true`; `:Flux_name => :Rusanov` or `:AlignedRusanov`; MOOD disabled; `:Grid_mover => :none`,
+  no moving or free geometry; `:Adapt_enabled => false`; no `:Boundary_open_flow`; `:Flux_shared_wall_tags` empty;
+  one device (no `:PDE_devices` split).
+- **Pair closure:** wall faces run only in a MUSCL scheme (Upwind is refused; Central falls back to ordinary ghost
+  walls with a warning; WENO refuses BGK before that); a `velocity_field` needs a prescribed wall temperature; on a
+  state split over devices, static faces with a prescribed temperature and no `:Flux_shared_wall_tags`.
+- **Shared faces** (`:Flux_shared_wall_tags`): MUSCL, a static 2-D or 3-D Cuboid with its standard face tags, closing
+  walls on the selected faces, no wall velocity field and no `:gas` closing face anywhere in the conditions, one
+  device (see "Shared wall density and conservative interior weights").
+- **Plain weights** (`:Scheme_conservative_plain_weights`, optional, checked only when enabled): MUSCL order 1 or 2,
+  streamed, not with first-order moment correction, a static grid, no adaptivity.
+- **Mirror-only:** nothing beyond the wall's own arguments.
+
+**Recommended, not enforced:** `:Grid_volumes => :mls` with the pair closure (the runner warns with Shepard volumes);
+plain weights on jittered static clouds with a closing wall; one closure on every wall that bounds the gas (the runner
+warns for pair-closed next to mirror-only tags). A prescribed `velocity_field` is projected onto the tangent plane, not
+rejected for a normal component.
 
 - **`conservative = true` is the closure for open faces, mixtures and moving walls, not for flow along walls.** It
-  keeps the wall's mass balance, so a run looks healthy, but its tangential momentum exchange is wrong. In an operator
+  enforces the local wall mass balance subject to the closure's assumptions, so a run can look healthy, but its
+  tangential momentum exchange is wrong. In an operator
   test (the exact free-molecular Couette state of the discrete model fed to the wall operator at a/h = 10, 20 and 40),
   it took about 39 % more tangential momentum at a wall at rest than the exact wall shear, the same at every a/h and
   linear in the drift speed over the tested range. In a free-molecular annulus (radii 0.5 and 1, inner wall speed
   0.04, 16 velocity nodes per axis, lattice cloud, MLS volumes, plain weights) the bulk torque was 8.08 % low with
   25 cells across the gap and 14.72 % low with 50.
-- **Mirror-only walls leak.** A closed vessel does not keep its content. Mixing pair-closed and mirror-only tags opens
+- **Mirror-only walls can leak.** They have no discrete wall mass balance, so a closed vessel need not keep its
+  content. Mixing pair-closed and mirror-only tags opens
   the vessel again: use one closure on every wall that bounds the gas (the runner refuses hand-back next to other
-  tags and warns for pair closure next to mirror-only tags).
+  tags and warns for pair-closed or shared planar tags next to mirror-only tags).
 - **`:Scheme_conservative_plain_weights` alone does not enforce the wall mass balance.** It makes the interior pairs
   antisymmetric; the wall balance comes from a closing wall. With mirror-only walls it can make things worse: in a
   free-molecular channel between two reservoirs (a/h = 10, 16 velocity nodes per axis), the imbalance of the moment
@@ -188,8 +213,8 @@ Using either option requires a HyperCloudCore release that includes both feature
 
 The per-pair closure for `conservative = true` gives the wrong tangential momentum exchange for flow along a wall,
 at a wall at rest (about 39 % too much drag in the operator test of "Which wall closure?", the same at a/h = 10, 20
-and 40 and linear in the drift speed over the tested range) as well as at a tangentially sliding wall (shear and
-torque too low, as measured below). Every 2-D or 3-D run whose MUSCL scheme closes active wall tags in pairs warns
+and 40 and linear in the drift speed over the tested range) and it can mispredict the shear at a tangentially sliding wall
+(too low in the measured fixed-geometry channel and annuli below). Every 2-D or 3-D run whose MUSCL scheme closes active wall tags in pairs warns
 once; the warning names a sliding wall when it detects a tangential component of `velocity` or of `velocity_field`
 sampled at the ghost's wall point. The closure uses coordinate-wise
 half fluxes along oblique MLS slots and scales the emission to cancel the full slot mass flux,

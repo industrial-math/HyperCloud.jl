@@ -224,11 +224,14 @@ end
 
 # --- Warnings about the wall closures of a run -----------------------------------------------------------------------
 # Silent wrong or non-balancing set-ups of the diffuse walls (T213 §3): each warning is given once per run, from `_run`
-# after the stepper is built (so a run that is refused gets none), and only when the user has not already chosen the
-# safe set-up. Only active tags count (tags of boundary particles of the cloud; a periodic axis has none).
+# after the scheme and the stepper are set up (a run refused there gets none; `_solve` can still refuse it later), and
+# only when the user has not already chosen the safe set-up. Only active tags count (tags of boundary particles of the
+# cloud; a periodic axis has none).
 
-# The active tags of the cloud's boundary particles; no device transfer when the conditions have no diffuse wall
+# The active tags of the cloud's boundary particles; no scan (and no device transfer) without ghosts or without a
+# diffuse wall in the conditions
 function _active_wall_tags(pg)
+    pg.meta.N_ghost == 0 && return Int[]
     any(bc -> HyperCloudCore._wall_op(bc) isa DiffuseWall, values(pg.geometry.bc_map)) || return Int[]
     N = pg.meta.N
     tags, boundary = map(a -> host_view(a, N), (pg.core.tags, pg.core.is_boundary))
@@ -294,15 +297,35 @@ _tag_list(tags) = "[" * join(tags, ", ") * "]"
 
 const _WALL_GUIDE = "See \"Which wall closure?\" in the HyperCloud wall guide."
 
-# The remedies for the pair closure's tangential momentum that apply to this run
-function _pair_remedies(eq, geom, pde_conf::Dict)
+# Whether a remedy can apply to this run, from what the run's set-up already shows (the guide lists every condition):
+# hand-back needs single gas, static geometry, one device and walls it supports (full accommodation, a fixed
+# temperature); shared faces need static flat faces of a Cuboid with its standard tags, one device, no wall velocity
+# field and no `:gas` closing face anywhere in the conditions (HyperCloudCore's `shared_wall_tags` refuses the rest).
+function _remedy_options(eq, pg::ParticleGrid{D}, pde_conf::Dict, tags) where {D}
     devices = get(pde_conf, :devices, nothing)
     split = (devices isa Integer && devices > 1) || (devices isa AbstractVector && length(devices) > 1)
+    geom = pg.geometry
     static = !(HyperCloudCore.has_moving_pieces(geom) || HyperCloudCore.has_free_bodies(geom))
+    ops = [HyperCloudCore._wall_op(bc) for bc in values(geom.bc_map)]
+    walls = [HyperCloudCore._wall_op(geom.bc_map[tag]) for tag in tags]
+    handback = static && !split && eq isa Union{BGKEquation, BGKBlocks} &&
+               all(w -> !(w isa DiffuseWall) || _handback_wall_support(w, eq) === true, walls)
+    shared = static && !split && geom isa HyperCloudCore.GeometricDomain && geom.shape isa HyperCloudCore.Cuboid &&
+             geom.get_tag isa HyperCloudCore._ShapeTag{<:HyperCloudCore.Cuboid} && all(tag -> tag <= 2D, tags) &&
+             !any(op -> HyperCloudCore.wall_velocity_field(op) !== nothing, ops) &&
+             !any(op -> HyperCloudCore.closes_wall_pairs(op) && HyperCloudCore.wall_face_local(op), ops)
+    return (; handback, shared)
+end
+
+const _HANDBACK_PREREQUISITE = "where it applies (a closed vessel: no open flow, MLS volumes, MOOD off)"
+
+# The remedies for the pair closure's tangential momentum that apply to this run
+function _pair_remedies(eq, pg, pde_conf::Dict, tags)
+    options = _remedy_options(eq, pg, pde_conf, tags)
     remedies = String[]
-    eq isa BGKEquation && static && !split &&
-        push!(remedies, "closed single-gas vessel with disabled MOOD: `conservative = :mirror_handback` on every wall")
-    static && !split && push!(remedies, "flat faces of a fixed box: `:Flux_shared_wall_tags`")
+    options.handback &&
+        push!(remedies, "`conservative = :mirror_handback` on every wall, $_HANDBACK_PREREQUISITE")
+    options.shared && push!(remedies, "flat faces of a fixed box: `:Flux_shared_wall_tags`")
     push!(remedies, "no mass balance needed: mirror-only walls (`conservative = false`)")
     return "Remedy: " * join(remedies, "; ") * "."
 end
@@ -315,14 +338,20 @@ mass balance: the pair closure in D ≥ 2 (wrong tangential wall momentum, also 
 the same message), plain weights without a wall that closes its pairs, the pair closure with Shepard volumes, and
 pair-closed walls next to mirror-only diffuse walls. Only active tags count. The closure-dependent warnings need the
 built scheme to carry wall faces (MUSCL with `WallFaces`: other schemes drop them, and HyperCloudCore says so).
-`shared` are the tags of `:Flux_shared_wall_tags`, whose planar closure is not the pair closure. Returns the number
-of warnings.
+`shared` are the tags of `:Flux_shared_wall_tags`, whose planar closure is not the pair closure. The cloud is not
+scanned when no warning is possible (no ghosts; neither plain weights nor a closing wall with wall faces). Returns
+the number of warnings.
 """
 function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf, scheme_conf::Dict, shared) where {D, M, T}
+    faces = context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
+    plain = get(scheme_conf, :conservative_plain_weights, false) === true
+    # Skip the scan of the cloud when no warning is possible: without wall faces only plain weights can warn, and with
+    # them only a closing wall (pair or hand-back) in the conditions or plain weights
+    closes(bc) = (w = HyperCloudCore._wall_op(bc); w isa DiffuseWall && (HyperCloudCore.closes_wall_pairs(w) || _mirror_handback(w)))
+    plain || (faces && any(closes, values(pg.geometry.bc_map))) || return 0
     active = _active_wall_tags(pg)
     isempty(active) && return 0
     closures = _diffuse_wall_closures(pg, active)
-    faces = context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
     pair_faces = faces ? closures.pair : Int[]
     closing = !isempty(pair_faces) || (faces && !isempty(closures.handback))
     count = 0
@@ -330,17 +359,19 @@ function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf,
     if D >= 2 && !isempty(pair)
         sliding = _sliding_pair_tag(pg, pair, shared)
         @warn "Diffuse wall tags $(_tag_list(pair)) use the pair closure (`conservative = true`): wrong tangential wall " *
-              "momentum for gas flowing along a wall, also at a wall at rest; the wall mass balance holds, so the run " *
-              "looks healthy." *
-              (sliding === nothing ? "" : " Tag $sliding has a tangential wall velocity: its shear is too low.") *
-              " " * _pair_remedies(eq, context[:Domain], conf.PDE) * " " * _WALL_GUIDE
+              "momentum for gas flowing along a wall, also at a wall at rest; the closure enforces the local wall mass " *
+              "balance subject to its assumptions, so the run can look healthy." *
+              (sliding === nothing ? "" : " Tag $sliding has a tangential wall velocity: the pair closure can mispredict its wall shear.") *
+              " " * _pair_remedies(eq, pg, conf.PDE, pair) * " " * _WALL_GUIDE
         count += 1
     end
-    if get(scheme_conf, :conservative_plain_weights, false) === true && !closing && !isempty(closures.mirror)
+    if plain && !closing && !isempty(closures.mirror)
+        close = _remedy_options(eq, pg, conf.PDE, closures.mirror).handback ?
+                "`conservative = :mirror_handback` $_HANDBACK_PREREQUISITE, or `true`" : "`conservative = true`"
         @warn "`:Scheme_conservative_plain_weights => true` with mirror-only diffuse wall tags $(_tag_list(closures.mirror)) " *
               "and no wall that closes its pairs: plain weights alone do not enforce the wall mass balance, and with " *
-              "mirror-only walls they can make the mass drift or the inflow/outflow imbalance worse. Remedy: close the " *
-              "walls (`conservative = :mirror_handback` or `true`) or drop the key. " * _WALL_GUIDE
+              "mirror-only walls they can make the inflow/outflow imbalance worse. Remedy: close the walls ($close) or " *
+              "drop the key. " * _WALL_GUIDE
         count += 1
     end
     volumes = get(conf.Grid, :volumes, nothing)

@@ -140,7 +140,8 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             dt = is_cfl ? T(conf.Time[:CFL]) : T(conf.Time[:dt])
             tmax = T(_tmax(conf.Time, params))
             is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
-            # The set-up is accepted: warn about wall closures that run but give a wrong or non-balancing result
+            # Scheme and stepper are set up: warn about wall closures that run but give a wrong or non-balancing result
+            # (`_solve` can still refuse the run: snapshot fields, the open-flow plan, a checkpoint restore)
             _warn_wall_closures(pg, eq, context, conf, scheme_conf, shared)
 
             # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)

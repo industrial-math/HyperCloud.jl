@@ -6,36 +6,43 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
-- Runs warn, once per run, after the set-up has been accepted (a refused run gets no such warning), and only for
-  active wall tags (a periodic axis has none), about four wall set-ups that run without an error and give a wrong
+- Runs warn, once per run, after the scheme and the stepper are set up (a run refused up to there gets no such
+  warning; one refused later, e.g. for its snapshot fields, open-flow plan or checkpoint, can still have warned), and
+  only for active wall tags (a periodic axis has none), about four wall set-ups that run without an error and give a wrong
   result or no wall mass balance. Each warning names the tags, the risk and the remedies that apply to the run, and
   points to "Which wall closure?" in the wall guide. No numerics, no stored parameter hash and no error condition
   changes.
   - **Pair closure in D ≥ 2** (`diffuse_wall(…; conservative = true)`, tags not in `:Flux_shared_wall_tags`, MUSCL
-    with wall faces): the closure keeps the wall's mass balance but gives the wrong tangential wall momentum for gas
+    with wall faces): the closure enforces the local wall mass balance subject to its assumptions but gives the wrong tangential wall momentum for gas
     flowing along the wall, at walls at rest too (an operator test fed with the exact free-molecular Couette state:
     about 39 % too much wall drag at a/h = 10, 20 and 40, linear in the drift speed over the tested range). It
     replaces the warning for sliding walls, which fired only for a moving wall; a sliding tag is now named inside the
-    one message. The remedies offered are `conservative = :mirror_handback` (single-gas BGK, static geometry, one
-    device), `:Flux_shared_wall_tags` (static geometry, one device) and mirror-only walls.
+    one message ("can mispredict its wall shear"). Only remedies the run's set-up does not already exclude are offered:
+    `conservative = :mirror_handback` (single-gas BGK, static geometry, one device, walls with full accommodation and
+    a fixed temperature; the message names the remaining prerequisites), `:Flux_shared_wall_tags` (a static Cuboid
+    with its standard face tags, one device, no wall velocity field and no `:gas` closing face) and mirror-only walls.
   - **`:Scheme_conservative_plain_weights => true` with mirror-only diffuse walls only**: plain weights alone do not
-    enforce the wall mass balance, and with mirror-only walls they can make the drift or the inflow/outflow imbalance
-    worse (free-molecular channel between two reservoirs: imbalance 14.4 % → 6.4 % at length 1, 19.3 % → 42.0 % at
-    length 5).
+    enforce the wall mass balance, and with mirror-only walls they can make the inflow/outflow imbalance worse
+    (free-molecular channel between two reservoirs: imbalance 14.4 % → 6.4 % at length 1, 19.3 % → 42.0 % at length
+    5). Hand-back is offered as a remedy only for a single gas. When neither plain weights nor a closing wall can
+    warn, the cloud is not scanned.
   - **Pair closure with Shepard volumes** (`:Grid_volumes` omitted or `:shepard`): the wall mass budget uses the
     selected volumes, and a Shepard volume gives a wall particle a whole cell, so the balanced sum is not the physical
     mass.
-  - **Pair-closed and mirror-only diffuse walls together**: mass can leave or enter through the mirror-only walls.
+  - **Closing and mirror-only diffuse walls together** (pair-closed or shared planar tags next to mirror-only tags):
+    mass can leave or enter through the mirror-only walls.
     (Hand-back next to other tags is already refused.) Slip walls count as neither.
   - The closure-dependent warnings (pair closure, Shepard volumes, mixed tags) need the built scheme to carry wall
-    faces: Central and WENO drop them, and HyperCloudCore already says so.
+    faces: with Central, HyperCloudCore falls back to ordinary ghost walls and says so; WENO refuses BGK runs
+    earlier, with an error.
 
 ### Changed
 
 - `docs/src/walls.md` opens with a table "Which wall closure?" (closed single-gas vessel; open faces, mixtures, moving
   walls, split devices and MOOD; prescribed tangential wall velocity; no balance needed) that separates the wall's mass
-  balance from the total mass, lists the preconditions the runner checks, says that `conservative = true` is not the
-  recommended conservative choice for flow along walls and that mirror-only walls leak, and quotes the free-molecular
+  balance from the total mass, lists per closure the conditions the runner enforces apart
+  from the recommendations, says that `conservative = true` is not the
+  recommended conservative choice for flow along walls and that mirror-only walls can leak, and quotes the free-molecular
   annulus torque of the pair closure (−8.08 % and −14.72 % at 25 and 50 cells across the gap). "Known limitation:
   sliding walls" is renamed "Known limitation: tangential flow along pair-closed walls".
 

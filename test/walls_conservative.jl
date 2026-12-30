@@ -87,6 +87,25 @@
             @test !any(m -> occursin("tangential wall velocity", m), w)
         end
 
+        @testset "Remedies that apply: no shared faces with a wall velocity field or a `:gas` closing face" begin
+            # HyperCloudCore refuses `:Flux_shared_wall_tags` whenever a wall velocity field or a local closing face is in
+            # the conditions; hand-back supports the field but not a `:gas` wall
+            field_wall = diffuse_wall(1.0; conservative = true, velocity_field = RigidWallRotation((0.0, 0.0), 0.04))
+            m = only(having(warnings(() -> channel(stationary, field_wall)), PAIR))
+            @test !occursin(":Flux_shared_wall_tags", m)
+            @test occursin(":mirror_handback", m) && occursin("where it applies", m)
+            m = only(having(warnings(() -> channel(stationary, diffuse_wall(:gas; conservative = true))), PAIR))
+            @test !occursin(":Flux_shared_wall_tags", m) && !occursin(":mirror_handback", m)
+            @test occursin("conservative = false", m)
+        end
+
+        @testset "No scan of the cloud without ghosts" begin
+            # (`core = nothing`: reading the cloud's arrays would throw)
+            fake(N_ghost, core) = (; geometry = (; bc_map = Dict(3 => mirror)), meta = (; N = 4, N_ghost), core)
+            @test HyperCloud._active_wall_tags(fake(0, nothing)) == Int[]
+            @test HyperCloud._active_wall_tags(fake(2, (; tags = [0, 0, 3, 3], is_boundary = [false, false, true, true]))) == [3]
+        end
+
         @testset "Remedies that apply: a state split over two host parts" begin
             # One warning from the outer runner (none per part), without hand-back and shared walls, which need one part
             w = warnings(() -> channel(stationary, stationary; PDE_block_width = 8, PDE_devices = 2))
@@ -128,11 +147,23 @@
             @test occursin("tags [3, 4]", m)
             @test occursin("do not enforce the wall mass balance", m)
             @test occursin("drop the key", m) && occursin(GUIDE, m)
+            @test occursin(":mirror_handback", m)   # single gas: hand-back is offered
             # With a closing wall there is no such warning
             @test isempty(having(warnings(() -> channel(stationary, stationary; Scheme_conservative_plain_weights = true)), PLAIN))
             # Without the key, or without any wall, there is none either
             @test isempty(warnings(() -> channel(mirror, mirror; Scheme_conservative_plain_weights = false)))
             @test isempty(warnings(() -> run_with(:Grid_periodic => (true, true), :Scheme_conservative_plain_weights => true)))
+            # A mixture: hand-back refuses mixtures, so only the pair closure is offered
+            mix1 = BGKMixture(Val(1), (1.0,), fill(1.0, 1, 1), (velocity_grid(:uniform, 16, 6.0),); epsilon = 1e-2)
+            U1 = mixture_state(mix1, (1.0,), (0.0,), (1.0,))
+            mixture = merge(bgk_wall_base(; Ns = 20, tmax = 0.002), Dict{Symbol, Any}(:PDE_name => :bgk_mixture,
+                :PDE_masses => (1.0,), :PDE_lambda => fill(1.0, 1, 1), :PDE_epsilon => 1e-2, :PDE_Nv => 16, :PDE_vmax => (6.0,),
+                :IC_uL => Tuple(U1), :IC_uR => Tuple(U1), :Grid_volumes => :mls, :Scheme_streamed => true,
+                :Scheme_conservative_plain_weights => true, :Grid_bc => BCD(1 => mirror, 2 => mirror)))
+            delete!(mixture, :PDE_tau); delete!(mixture, :PDE_gamma)
+            m = only(having(warnings(() -> run_bgk_simulation(mixture)), PLAIN))
+            @test occursin("tags [1, 2]", m)
+            @test !occursin(":mirror_handback", m) && occursin("`conservative = true`", m)
         end
 
         @testset "Pair closure with Shepard volumes" begin
@@ -170,7 +201,7 @@
             p = merge(params, Dict{Symbol, Any}(:Scheme_name => :Central, :Grid_bc => BCD(3 => stationary, 4 => mirror)))
             delete!(p, :Grid_volumes)
             w = warnings(() -> run_bgk_simulation(p))
-            @test all(m -> occursin("uses ordinary ghost walls", m), w)
+            @test length(w) == 1 && occursin("uses ordinary ghost walls", only(w))   # (`maxlog` counts per logger)
         end
 
         @testset "A refused run gives no wall-closure warning" begin
