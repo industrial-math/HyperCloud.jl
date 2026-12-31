@@ -7,6 +7,11 @@ release may break.
 
 ## Unreleased
 
+- New run-time warnings for wall set-ups that run without an error but give a wrong result or no wall mass balance:
+  the pair closure (`conservative = true`) in 2-D/3-D (wrong tangential wall momentum, also at walls at rest; replaces
+  the sliding-wall warning), plain weights with mirror-only walls only, the pair closure with Shepard volumes, and
+  pair-closed walls next to mirror-only walls. Nothing else changes, no hashes. The wall guide starts with a "Which
+  wall closure?" table. See the [changelog](CHANGELOG.md).
 - Open-flow section metrics include the span endpoints (trapezoid rule): `mean_velocity` of a Poiseuille inflow
   is no longer 1.2 % high and the steady stopping rule can converge; `integrated_density` now covers the full height.
 

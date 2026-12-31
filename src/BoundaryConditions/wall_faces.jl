@@ -222,15 +222,43 @@ function _run_flux(flux_conf::Dict, context::Dict; first_block::Int = 1)
     return walls
 end
 
-const _SLIDING_WALL_WARNING_COUNT = Threads.Atomic{Int}(0)
+# --- Warnings about the wall closures of a run -----------------------------------------------------------------------
+# Silent wrong or non-balancing set-ups of the diffuse walls (T213 §3): each warning is given once per run, from `_run`
+# after the scheme and the stepper are set up (a run refused there gets none; `_solve` can still refuse it later), and
+# only when the user has not already chosen the safe set-up. Only active tags count (tags of boundary particles of the
+# cloud; a periodic axis has none).
 
-function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M, T}
-    D == 1 && return nothing
+# The active tags of the cloud's boundary particles; no scan (and no device transfer) without ghosts or without a
+# diffuse wall in the conditions
+function _active_wall_tags(pg)
+    pg.meta.N_ghost == 0 && return Int[]
+    any(bc -> HyperCloudCore._wall_op(bc) isa DiffuseWall, values(pg.geometry.bc_map)) || return Int[]
+    N = pg.meta.N
+    tags, boundary = map(a -> host_view(a, N), (pg.core.tags, pg.core.is_boundary))
+    return unique(Int(tags[i]) for i in eachindex(tags) if boundary[i])
+end
+
+# The active tags of the diffuse walls by closure: `pair` (`conservative = true`), `handback`
+# (`conservative = :mirror_handback`) and `mirror` (ghost states only, `conservative = false`). Other conditions (slip
+# walls, open faces, periodic seams) belong to none of them.
+function _diffuse_wall_closures(pg, active = _active_wall_tags(pg))
+    pair, handback, mirror = Int[], Int[], Int[]
+    for (tag, bc) in pg.geometry.bc_map
+        Int(tag) in active || continue
+        wall = HyperCloudCore._wall_op(bc)
+        wall isa DiffuseWall || continue
+        push!(HyperCloudCore.closes_wall_pairs(wall) ? pair : _mirror_handback(wall) ? handback : mirror, Int(tag))
+    end
+    return (; pair = sort!(pair), handback = sort!(handback), mirror = sort!(mirror))
+end
+
+# The first pair-closed tag (not in `shared`) whose wall has a tangential velocity, or `nothing`
+function _sliding_pair_tag(pg::ParticleGrid{D, M, T}, pair_tags, shared) where {D, M, T}
     velocities = Dict{Int, Space{D, T}}()
     fields = Dict{Int, Any}()
-    for (tag, bc) in pg.geometry.bc_map
-        wall = HyperCloudCore._wall_op(bc)
-        wall isa DiffuseWall && HyperCloudCore.closes_wall_pairs(wall) && !(tag in shared) || continue
+    for tag in pair_tags
+        tag in shared && continue
+        wall = HyperCloudCore._wall_op(pg.geometry.bc_map[tag])
         field = HyperCloudCore.wall_velocity_field(wall)
         if field === nothing
             velocity = _slip_velocity(wall, Val(D), T)
@@ -260,10 +288,106 @@ function _warn_sliding_wall_pairs(pg::ParticleGrid{D, M, T}, shared) where {D, M
         end
         tangent = velocity - dot(velocity, normal) * normal
         maximum(abs, tangent) > 8 * eps(T) * maximum(abs, velocity) || continue
-        # Give each affected run its own logging ID so maxlog also works across repeated runs.
-        run_id = Threads.atomic_add!(_SLIDING_WALL_WARNING_COUNT, 1)
-        @warn "Conservative diffuse wall tag $tag has tangential velocity. The pair closure gave 16.7% lower shear in a free-molecular channel. See 'Known limitation: sliding walls' in the HyperCloud wall guide." maxlog=1 _id=(:conservative_sliding_wall, run_id)
-        return nothing
+        return Int(tag)
     end
     return nothing
+end
+
+_tag_list(tags) = "[" * join(tags, ", ") * "]"
+
+const _WALL_GUIDE = "See \"Which wall closure?\" in the HyperCloud wall guide."
+
+# Whether a remedy can apply to this run, from what the run's set-up already shows (the guide lists every condition):
+# hand-back needs single gas, static geometry, one device and walls it supports (full accommodation, a fixed
+# temperature); shared faces need static flat faces of a Cuboid with its standard tags, one device, no wall velocity
+# field and no `:gas` closing face anywhere in the conditions (HyperCloudCore's `shared_wall_tags` refuses the rest).
+function _remedy_options(eq, pg::ParticleGrid{D}, pde_conf::Dict, tags) where {D}
+    devices = get(pde_conf, :devices, nothing)
+    split = (devices isa Integer && devices > 1) || (devices isa AbstractVector && length(devices) > 1)
+    geom = pg.geometry
+    static = !(HyperCloudCore.has_moving_pieces(geom) || HyperCloudCore.has_free_bodies(geom))
+    ops = [HyperCloudCore._wall_op(bc) for bc in values(geom.bc_map)]
+    walls = [HyperCloudCore._wall_op(geom.bc_map[tag]) for tag in tags]
+    handback = static && !split && eq isa Union{BGKEquation, BGKBlocks} &&
+               all(w -> !(w isa DiffuseWall) || _handback_wall_support(w, eq) === true, walls)
+    shared = static && !split && geom isa HyperCloudCore.GeometricDomain && geom.shape isa HyperCloudCore.Cuboid &&
+             geom.get_tag isa HyperCloudCore._ShapeTag{<:HyperCloudCore.Cuboid} && all(tag -> tag <= 2D, tags) &&
+             !any(op -> HyperCloudCore.wall_velocity_field(op) !== nothing, ops) &&
+             !any(op -> HyperCloudCore.closes_wall_pairs(op) && HyperCloudCore.wall_face_local(op), ops)
+    return (; handback, shared)
+end
+
+const _HANDBACK_PREREQUISITE = "where it applies (a closed vessel: no open flow, MLS volumes, MOOD off)"
+
+# The remedies for the pair closure's tangential momentum that apply to this run
+function _pair_remedies(eq, pg, pde_conf::Dict, tags)
+    options = _remedy_options(eq, pg, pde_conf, tags)
+    remedies = String[]
+    options.handback &&
+        push!(remedies, "`conservative = :mirror_handback` on every wall, $_HANDBACK_PREREQUISITE")
+    options.shared && push!(remedies, "flat faces of a fixed box: `:Flux_shared_wall_tags`")
+    push!(remedies, "no mass balance needed: mirror-only walls (`conservative = false`)")
+    return "Remedy: " * join(remedies, "; ") * "."
+end
+
+"""
+    _warn_wall_closures(pg, eq, context, conf, scheme_conf, shared)
+
+Warn, once each, about the set-ups of the diffuse walls that run without an error and give a wrong result or no wall
+mass balance: the pair closure in D ≥ 2 (wrong tangential wall momentum, also at walls at rest; a sliding wall is named in
+the same message), plain weights without a wall that closes its pairs, the pair closure with Shepard volumes, and
+pair-closed walls next to mirror-only diffuse walls. Only active tags count. The closure-dependent warnings need the
+built scheme to carry wall faces (MUSCL with `WallFaces`: other schemes drop them, and HyperCloudCore says so).
+`shared` are the tags of `:Flux_shared_wall_tags`, whose planar closure is not the pair closure. The cloud is not
+scanned when no warning is possible (no ghosts; neither plain weights nor a closing wall with wall faces). Returns
+the number of warnings.
+"""
+function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf, scheme_conf::Dict, shared) where {D, M, T}
+    faces = context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
+    plain = get(scheme_conf, :conservative_plain_weights, false) === true
+    # Skip the scan of the cloud when no warning is possible: without wall faces only plain weights can warn, and with
+    # them only a closing wall (pair or hand-back) in the conditions or plain weights
+    closes(bc) = (w = HyperCloudCore._wall_op(bc); w isa DiffuseWall && (HyperCloudCore.closes_wall_pairs(w) || _mirror_handback(w)))
+    plain || (faces && any(closes, values(pg.geometry.bc_map))) || return 0
+    active = _active_wall_tags(pg)
+    isempty(active) && return 0
+    closures = _diffuse_wall_closures(pg, active)
+    pair_faces = faces ? closures.pair : Int[]
+    closing = !isempty(pair_faces) || (faces && !isempty(closures.handback))
+    count = 0
+    pair = filter(tag -> !(tag in shared), pair_faces)
+    if D >= 2 && !isempty(pair)
+        sliding = _sliding_pair_tag(pg, pair, shared)
+        @warn "Diffuse wall tags $(_tag_list(pair)) use the pair closure (`conservative = true`): wrong tangential wall " *
+              "momentum for gas flowing along a wall, also at a wall at rest; the closure enforces the local wall mass " *
+              "balance subject to its assumptions, so the run can look healthy." *
+              (sliding === nothing ? "" : " Tag $sliding has a tangential wall velocity: the pair closure can mispredict its wall shear.") *
+              " " * _pair_remedies(eq, pg, conf.PDE, pair) * " " * _WALL_GUIDE
+        count += 1
+    end
+    if plain && !closing && !isempty(closures.mirror)
+        close = _remedy_options(eq, pg, conf.PDE, closures.mirror).handback ?
+                "`conservative = :mirror_handback` $_HANDBACK_PREREQUISITE, or `true`" : "`conservative = true`"
+        @warn "`:Scheme_conservative_plain_weights => true` with mirror-only diffuse wall tags $(_tag_list(closures.mirror)) " *
+              "and no wall that closes its pairs: plain weights alone do not enforce the wall mass balance, and with " *
+              "mirror-only walls they can make the inflow/outflow imbalance worse. Remedy: close the walls ($close) or " *
+              "drop the key. " * _WALL_GUIDE
+        count += 1
+    end
+    volumes = get(conf.Grid, :volumes, nothing)
+    if !isempty(pair_faces) && (volumes === nothing || volumes === :shepard)
+        how = volumes === nothing ? "`:Grid_volumes` omitted: Shepard volumes, the default" : "`:Grid_volumes => :shepard`"
+        @warn "Pair-closed diffuse wall tags $(_tag_list(pair_faces)) with Shepard volumes ($how): the wall mass budget " *
+              "uses the selected volumes, and a Shepard volume gives a wall particle a whole cell, so the balanced sum " *
+              "is not the physical mass. Remedy: `:Grid_volumes => :mls`. " * _WALL_GUIDE
+        count += 1
+    end
+    if closing && !isempty(closures.mirror)
+        @warn "Diffuse wall tags $(_tag_list(closures.mirror)) are mirror-only while tags " *
+              "$(_tag_list(sort!(vcat(pair_faces, faces ? closures.handback : Int[])))) close their pairs: mass can leave " *
+              "or enter through the mirror-only walls, so a vessel bounded by them is not closed. Remedy: one closure on " *
+              "every wall that bounds the gas. " * _WALL_GUIDE
+        count += 1
+    end
+    return count
 end
