@@ -207,7 +207,10 @@ struct _PrescribedWallVelocity{F}
     field::F
 end
 
-@enum _DiffuseWallPolicy _MirrorOnly _Pairwise _MirrorHandback
+# (`_MirrorOnlyChosen`: mirror-only by an explicit `conservative = :mirror_only`, the same wall as `_MirrorOnly`, which
+# `:Wall_conservation => :auto`/`:strict` leaves untouched; appended, so the stored values of the others stay)
+@enum _DiffuseWallPolicy _MirrorOnly _Pairwise _MirrorHandback _MirrorOnlyChosen
+_closes_pairs(policy::_DiffuseWallPolicy) = policy === _Pairwise || policy === _MirrorHandback
 
 """
     DiffuseWall(temperature; velocity = nothing, velocity_field = nothing, accommodation = 1, conservative = false)
@@ -260,7 +263,9 @@ in the frame of the wall and carries the flux of its motion), with a temperature
 The per-pair closure can underpredict shear at a tangentially sliding wall, including a constant-velocity lid.
 For single-gas BGK with a fixed-temperature wall, `conservative = :mirror_handback` retains
 mirror transport and returns each stage's mass residual through the physical entering half.
-This option requires HyperCloudCore's `wall_closure_mode` hook.
+This option requires HyperCloudCore's `wall_closure_mode` hook. `conservative = :mirror_only` is the mirror-only wall
+of `false`, chosen explicitly: the run key `:Wall_conservation` (`:auto`, `:strict`) closes the walls left at the default
+and keeps this one.
 See [Which wall closure?](@ref) and [Known limitation: tangential flow along pair-closed walls](@ref) for measurements.
 
 On fixed 2-D or 3-D boxes, the experimental run parameter `:Flux_shared_wall_tags => (3, 4)` shares one emission
@@ -277,7 +282,7 @@ struct DiffuseWall{T, V}
 
     function DiffuseWall{T, V}(temperature, velocity, accommodation, conservative, policy::_DiffuseWallPolicy) where {T, V}
         enabled = convert(Bool, conservative)
-        enabled == (policy !== _MirrorOnly) ||
+        enabled == _closes_pairs(policy) ||
             throw(ArgumentError("DiffuseWall: conservative must agree with the wall closure policy"))
         if policy === _MirrorHandback && !isdefined(HyperCloudCore, :wall_closure_mode)
             throw(ArgumentError("DiffuseWall: conservative = :mirror_handback requires HyperCloudCore with wall_closure_mode"))
@@ -300,7 +305,8 @@ DiffuseWall(temperature::T, velocity::V, accommodation::T, conservative::Bool, p
 _diffuse_wall_policy(conservative::Bool) = conservative ? _Pairwise : _MirrorOnly
 function _diffuse_wall_policy(conservative::Symbol)
     conservative === :mirror_handback && return _MirrorHandback
-    throw(ArgumentError("diffuse_wall: unknown conservative mode $(repr(conservative)); use false, true or :mirror_handback"))
+    conservative === :mirror_only && return _MirrorOnlyChosen
+    throw(ArgumentError("diffuse_wall: unknown conservative mode $(repr(conservative)); use false, true, :mirror_handback or :mirror_only"))
 end
 
 function DiffuseWall(temperature::Real; velocity = nothing, velocity_field = nothing, accommodation::Real = 1, conservative::Union{Bool, Symbol} = false)
@@ -323,7 +329,7 @@ function _diffuse_wall(temperature::T, velocity, field, accommodation, conservat
     vel = field === nothing ? (velocity === nothing ? nothing : SVector{length(velocity), T}(velocity...)) :
           _PrescribedWallVelocity(field)
     policy = _diffuse_wall_policy(conservative)
-    return DiffuseWall(temperature, vel, T(accommodation), policy !== _MirrorOnly, policy)
+    return DiffuseWall(temperature, vel, T(accommodation), _closes_pairs(policy), policy)
 end
 
 # The kernel form of a diffuse wall (HyperCloudCore's `kernel_tables`: the operator the kernels of a run get, the plain
@@ -555,6 +561,10 @@ AlignedRusanov, and disabled MOOD and adaptivity. A constant velocity must be ta
 curved walls use `velocity_field`. Standard and whole block states on one device are supported.
 See [Mirror transport with residual hand-back](@ref) for the run configuration and limits.
 `conservative = false` selects ordinary mirror transport and `true` selects the pairwise closure.
+`conservative = :mirror_only` is mirror transport too, chosen explicitly: the run key `:Wall_conservation => :auto` or
+`:strict` (see the configuration reference) picks a closure for every diffuse wall left at the default `false` and leaves
+the walls with an explicit closure (`true`, `:mirror_handback`, `:mirror_only`) as they are. Without the key the two
+mirror-only forms are the same wall.
 """
 diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, velocity_field = nothing, accommodation::Real = 1,
              conservative::Union{Bool, Symbol} = false, degree::Int = 1, bounded::Bool = true) =

@@ -209,6 +209,10 @@ function _run_flux(flux_conf::Dict, context::Dict; first_block::Int = 1)
     pg = context[:Grid]
     storage = storage_type(context)
     blocks = eq isa Union{BGKBlocks, MixtureBlocks}
+    # (`:Wall_conservation => :auto` with hand-back and no plain-weight projection: HyperCloudCore's plain-pair tolerance)
+    tolerance = get(context, :HandbackPlainTolerance, nothing)
+    shared === () && tolerance !== nothing &&
+        return HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, first_block, handback_plain_tolerance = tolerance)
     shared === () && return HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, first_block)
     walls = HyperCloudCore.wall_faces(flux, eq, pg; storage, blocks, first_block, shared_wall_tags = shared)
     for tag in shared
@@ -343,7 +347,8 @@ built scheme to carry wall faces (MUSCL with `WallFaces`: other schemes drop the
 scanned when no warning is possible (no ghosts; neither plain weights nor a closing wall with wall faces). Returns
 the number of warnings.
 """
-function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf, scheme_conf::Dict, shared) where {D, M, T}
+function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf, scheme_conf::Dict, shared;
+                             resolved = Int[]) where {D, M, T}
     faces = context[:Scheme] isa MUSCL && context[:Flux] isa HyperCloudCore.WallFaces
     plain = get(scheme_conf, :conservative_plain_weights, false) === true
     # Skip the scan of the cloud when no warning is possible: without wall faces only plain weights can warn, and with
@@ -356,7 +361,8 @@ function _warn_wall_closures(pg::ParticleGrid{D, M, T}, eq, context::Dict, conf,
     pair_faces = faces ? closures.pair : Int[]
     closing = !isempty(pair_faces) || (faces && !isempty(closures.handback))
     count = 0
-    pair = filter(tag -> !(tag in shared), pair_faces)
+    # (`resolved`: the tags `:Wall_conservation => :auto` closed with the pair closure; its own line said so)
+    pair = filter(tag -> !(tag in shared) && !(tag in resolved), pair_faces)
     if D >= 2 && !isempty(pair)
         sliding = _sliding_pair_tag(pg, pair, shared)
         @warn "Diffuse wall tags $(_tag_list(pair)) use the pair closure (`conservative = true`): wrong tangential wall " *
