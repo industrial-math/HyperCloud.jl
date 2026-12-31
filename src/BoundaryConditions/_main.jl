@@ -261,7 +261,7 @@ The per-pair closure can underpredict shear at a tangentially sliding wall, incl
 For single-gas BGK with a fixed-temperature wall, `conservative = :mirror_handback` retains
 mirror transport and returns each stage's mass residual through the physical entering half.
 This option requires HyperCloudCore's `wall_closure_mode` hook.
-See [Known limitation: sliding walls](@ref) for measurements.
+See [Which wall closure?](@ref) and [Known limitation: tangential flow along pair-closed walls](@ref) for measurements.
 
 On fixed 2-D or 3-D boxes, the experimental run parameter `:Flux_shared_wall_tags => (3, 4)` shares one emission
 density per particle, face and species on the selected faces. Use a fixed wall temperature, full accommodation

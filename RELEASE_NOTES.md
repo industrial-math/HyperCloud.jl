@@ -7,6 +7,11 @@ release may break.
 
 ## Unreleased
 
+- New run-time warnings for wall set-ups that run without an error but give a wrong result or no wall mass balance:
+  the pair closure (`conservative = true`) in 2-D/3-D (wrong tangential wall momentum, also at walls at rest; replaces
+  the sliding-wall warning), plain weights with mirror-only walls only, the pair closure with Shepard volumes, and
+  pair-closed walls next to mirror-only walls. Nothing else changes, no hashes. The wall guide starts with a "Which
+  wall closure?" table. See the [changelog](CHANGELOG.md).
 - `conservative = :mirror_handback` walls now work with open faces (`FixedDirichlet()`, `OutflowBC()`), e.g. a
   channel between reservoirs. Mass is conserved up to the flux through the open faces. Needs the matching
   HyperCloudCore release.
