@@ -10,19 +10,21 @@ traps below; they do not change it.
 
 | Case | Closure | Mass | Tangential wall momentum |
 |:--|:--|:--|:--|
-| Closed single-gas BGK vessel, static geometry, no shocks | `diffuse_wall(Tw; conservative = :mirror_handback)` on **every** active wall tag | wall balance every stage; in the measured closed static cases the total mass changed at round-off | that of mirror walls |
-| Open faces (`FixedDirichlet`), mixtures, moving or free walls, split devices, shocks with MOOD, when the wall balance is wanted | `diffuse_wall(Tw; conservative = true)` (pair closure) | enforces the local wall balance pair by pair, subject to the closure's assumptions; the total mass of an open channel changes by its inflow and outflow, and at moving walls the balance is not exact (see "Moving walls and free bodies") | **wrong** for gas flowing along the wall, also at a wall at rest: not the recommended conservative choice for flow along walls (see "Known limitation: tangential flow along pair-closed walls") |
+| Single-gas BGK, static geometry, no shocks: a closed vessel, or a channel with open faces (`FixedDirichlet()`, `OutflowBC()`) | `diffuse_wall(Tw; conservative = :mirror_handback)` on **every** active wall tag; the other active tags may be open faces | wall balance every stage; in the measured closed static cases the total mass changed at round-off, and with open faces the total mass rate equals the signed flux through the open faces' ghost slots to round-off. Where an open face meets a wall, start from smooth data (see "Mirror transport with residual hand-back") | that of mirror walls |
+| Mixtures, moving or free walls, split devices, shocks with MOOD, `:Boundary_open_flow`, when the wall balance is wanted | `diffuse_wall(Tw; conservative = true)` (pair closure) | enforces the local wall balance pair by pair, subject to the closure's assumptions; the total mass of an open channel changes by its inflow and outflow, and at moving walls the balance is not exact (see "Moving walls and free bodies") | **wrong** for gas flowing along the wall, also at a wall at rest: not the recommended conservative choice for flow along walls (see "Known limitation: tangential flow along pair-closed walls") |
 | Prescribed tangential wall velocity on fixed geometry (a lid, a rotating cylinder) | hand-back, or `:Flux_shared_wall_tags` on flat faces of a fixed box, or mirror-only | hand-back and shared faces: wall balance; mirror-only: none | hand-back, shared faces and mirror-only: close to the reference in the measured channel; pair closure: can mispredict the wall shear (too low in the measured fixed-geometry channel and annuli) |
 | No mass balance needed | `diffuse_wall(Tw)` (mirror-only, `conservative = false`) | no wall balance: a closed vessel **can leak** | close to the reference in the measured channel |
 
 What the runner **enforces** (it refuses the run otherwise), per closure:
 
-- **Hand-back:** `:PDE_name => :bgk` (no mixtures); every active wall tag uses hand-back, each with full accommodation
-  and a fixed, finite, positive temperature (no `:gas`); a constant `velocity` must be tangential at every normal of
-  its tag (a `velocity_field` is allowed); `:Grid_volumes => :mls`; `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
-  `:Scheme_streamed => true`; `:Flux_name => :Rusanov` or `:AlignedRusanov`; MOOD disabled; `:Grid_mover => :none`,
-  no moving or free geometry; `:Adapt_enabled => false`; no `:Boundary_open_flow`; `:Flux_shared_wall_tags` empty;
-  one device (no `:PDE_devices` split).
+- **Hand-back:** `:PDE_name => :bgk` (no mixtures); every active tag is a hand-back wall or an open face
+  (`FixedDirichlet()`, `OutflowBC()`), with at least one hand-back wall (pair-closed, mirror-only and slip walls and
+  any other condition are refused); each hand-back wall has full accommodation and a fixed, finite, positive
+  temperature (no `:gas`); a constant `velocity` must be tangential at every normal of its tag (a `velocity_field` is
+  allowed); `:Grid_volumes => :mls`; `:Scheme_name => :MUSCL`, `:Scheme_order => 2`, `:Scheme_streamed => true`;
+  `:Flux_name => :Rusanov` or `:AlignedRusanov`; MOOD disabled; `:Grid_mover => :none`, no moving or free geometry;
+  `:Adapt_enabled => false`; no `:Boundary_open_flow`; `:Flux_shared_wall_tags` empty; one device (no
+  `:PDE_devices` split).
 - **Pair closure:** wall faces run only in a MUSCL scheme (Upwind is refused; Central falls back to ordinary ghost
   walls with a warning; WENO refuses BGK before that); a `velocity_field` needs a prescribed wall temperature; on a
   state split over devices, static faces with a prescribed temperature and no `:Flux_shared_wall_tags`.
@@ -38,7 +40,8 @@ plain weights on jittered static clouds with a closing wall; one closure on ever
 warns for pair-closed next to mirror-only tags). A prescribed `velocity_field` is projected onto the tangent plane, not
 rejected for a normal component.
 
-- **`conservative = true` is the closure for open faces, mixtures and moving walls, not for flow along walls.** It
+- **`conservative = true` is the closure for mixtures, moving walls and the other cases hand-back refuses, not for
+  flow along walls.** For a channel with open faces and static walls use hand-back (above). It
   enforces the local wall mass balance subject to the closure's assumptions, so a run can look healthy, but its
   tangential momentum exchange is wrong. In an operator
   test (the exact free-molecular Couette state of the discrete model fed to the wall operator at a/h = 10, 20 and 40),
@@ -49,7 +52,7 @@ rejected for a normal component.
 - **Mirror-only walls can leak.** They have no discrete wall mass balance, so a closed vessel need not keep its
   content. Mixing pair-closed and mirror-only tags opens
   the vessel again: use one closure on every wall that bounds the gas (the runner refuses hand-back next to other
-  tags and warns for pair-closed or shared planar tags next to mirror-only tags).
+  walls and warns for pair-closed or shared planar tags next to mirror-only tags).
 - **`:Scheme_conservative_plain_weights` alone does not enforce the wall mass balance.** It makes the interior pairs
   antisymmetric; the wall balance comes from a closing wall. With mirror-only walls it can make things worse: in a
   free-molecular channel between two reservoirs (a/h = 10, 16 velocity nodes per axis), the imbalance of the moment
@@ -244,7 +247,7 @@ incidence. In an annulus with radii 1 and 1.5 and inner-wall speed 0.04, the pai
 MLS mass to roundoff but gave torque about 18 % low and an imbalance between the inner and outer
 walls. The mirror-only torque error was −0.15 %.
 
-For a supported closed single-gas BGK vessel, select
+For a supported single-gas BGK vessel (closed, or with open faces), select
 [mirror transport with residual hand-back](@ref "Mirror transport with residual hand-back")
 to preserve MLS mass while recovering the sliding-wall shear. On the same periodic
 channel, hand-back gave a bulk shear of `0.01609217` versus the discrete reference

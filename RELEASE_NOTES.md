@@ -13,7 +13,8 @@ release may break.
   pair-closed walls next to mirror-only walls. Nothing else changes, no hashes. The wall guide starts with a "Which
   wall closure?" table. See the [changelog](CHANGELOG.md).
 - `conservative = :mirror_handback` walls now work with open faces (`FixedDirichlet()`, `OutflowBC()`), e.g. a
-  channel between reservoirs. Mass is conserved up to the flux through the open faces. Needs the matching
+  channel between reservoirs. Mass is conserved up to the flux through the open faces. The "Which wall closure?"
+  table and the warnings now recommend hand-back for such channels with static walls. Needs the matching
   HyperCloudCore release.
 - Open-flow section metrics include the span endpoints (trapezoid rule): `mean_velocity` of a Poiseuille inflow
   is no longer 1.2 % high and the steady stopping rule can converge; `integrated_density` now covers the full height.
