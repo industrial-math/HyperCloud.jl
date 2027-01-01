@@ -12,25 +12,30 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   it. With `:auto` the eligible walls get mirror hand-back when the run is in its scope (single-gas static BGK,
   fixed-temperature fully accommodating walls on the active tags, open faces `FixedDirichlet`/`OutflowBC`, MUSCL2
   streamed, Rusanov/AlignedRusanov, MLS volumes, MOOD off, one device, a static cloud), otherwise the pair closure where
-  HyperCloudCore accepts it (not on a moving cloud; on a state split over devices not for a `:gas` wall or a wall on a
-  moving piece), otherwise mirror-only; one log line gives the closure per active tag and why hand-back was not used
+  HyperCloudCore accepts it (not on a moving cloud; with shared emission, `:Flux_shared_wall_tags`, not for a `:gas`
+  wall; on a state split over devices not for a `:gas` wall or a wall on a moving piece), otherwise mirror-only; one log line gives the closure per active tag and why hand-back was not used
   (a warning, in 1-D an info when no wall stays mirror-only: there is no tangential bias). `:strict`: for the eligible
-  walls, hand-back with the plain-weight projection, or an error naming the reason; it refuses a user-set
-  `:Scheme_conservative_plain_weights => false`, and with no eligible wall it logs one info line and runs the walls as
-  given. The global exclusions are checked before the grid, the walls on the active tags after it (an unused `:gas` or
+  walls, hand-back with the plain-weight projection (no row limit), or an error naming the reason (no fallback); it
+  refuses a user-set `:Scheme_conservative_plain_weights => false`. With no eligible wall on an active tag (every
+  diffuse wall has an explicit closure, or the default walls have no boundary particle, e.g. a periodic axis) both
+  modes log one info line and run the walls as given. The global exclusions are checked before the grid, the walls on the active tags after it (an unused `:gas` or
   partially accommodating tag does not exclude hand-back; MUSCL2 with `:Scheme_moment_correction` still resolves to
   hand-back, HyperCloudCore applies the correction at order 1 only). The switch sets `:Grid_volumes => :mls`,
   `:Scheme_name => :MUSCL`, `:Scheme_order => 2`, `:Scheme_streamed => true` and `:Flux_name => :Rusanov` where the
   user did not set them (in the run's copy: the stored parameters and hash are the given ones), and projects the plain
   weights up to `:Wall_conservation_max_rows` plain rows (default 2e5, in every dimension; counted exactly before the flux
   is built with HyperCloudCore's ring rule, one host pass without per-row allocations). Projection times measured on
-  25 % jittered 3-D clouds (3 threads): 1.2 s at 9.3e3 rows, 36 s at 5.1e4, 311 s at 1.5e5; about ten minutes at 2e5 is
-  an extrapolation of a `rows^1.8` fit through these points. Above the limit `:auto` runs hand-back with HyperCloudCore's
+  25 % jittered 3-D clouds (3 threads): 1.2 s at 9.3e3 rows, 36 s at 5.1e4, 311 s at 1.5e5; a least-squares fit of log
+  time against log rows through these points has the exponent 2.0 and extrapolates to about 550 s at 2e5. Above the limit `:auto` runs hand-back with HyperCloudCore's
   plain-pair tolerance and warns with the measured defect (`handback_plain_defect`; about 0.14 on the sampled 25 %
   jittered clouds, round-off on lattices) and the drift range seen in a few jittered test cases (0.5e-4…2e-3 × defect
-  per unit time; it depends on the flow and is not a bound). The summary reports the projection's rows and time (also
-  when the user set the key; the time is omitted where it is not measured, e.g. on a split state) and, with open faces,
-  that the wall balance is exact while the total mass follows the open-face flux. The geometry is prepared after the
+  per unit time; it depends on the flow and is not a bound). The summary reports the projection's rows and the time of the
+  geometry preparation (it can include first-use compilation; also when the user set the key; omitted where it is not
+  measured, e.g. on a split state) and, with open faces, that the wall balance is exact while the total mass follows
+  the open-face flux. After a fallback it promises round-off only when every active diffuse wall closes its pairs
+  (explicit `:mirror_only` walls included in the check), the plain weights are projected and the geometry is static.
+  The pair-closure note quotes the +39 % wall drag of the earlier operator test at a wall at rest, separately from the
+  sliding-lid shear. The geometry is prepared after the
   stepper's final buffer sizes, so the first step finds it prepared. Measured in the closed 2-D lid box (Nv 8², τ 0.05,
   t = 1, 16²): `:auto` equals the explicit hand-back set-up bit for bit, relative mass drift of order 1e-13 on the
   lattice and at 25 % jitter. The path without the projection needs HyperCloudCore >= 0.12.6 (`handback_plain_tolerance`,

@@ -7,12 +7,15 @@ release may break.
 
 ## Unreleased
 
-- New run key `:Wall_conservation => :auto` (or `:strict`): closes every diffuse wall left at the default with mirror
-  hand-back where possible (otherwise the pair closure or mirror-only, with a log line giving the reason), sets the
-  needed scheme keys, projects the plain weights (limit `:Wall_conservation_max_rows`), and stores the `:bgk_mass` and
-  `:bgk_mass_drift` statistics with a mass-drift line at the end (a warning above 1e-3 in a closed domain). Without the
-  key nothing changes: no hash, log, statistic or result. `conservative = :mirror_only` keeps a mirror-only wall under
-  the switch. The path without the projection needs HyperCloudCore >= 0.12.6.
+- New run key `:Wall_conservation`. `:auto` closes every diffuse wall left at the default with mirror hand-back where
+  possible, otherwise with the pair closure or mirror-only (a log line gives the reason), and projects the plain
+  weights up to `:Wall_conservation_max_rows` rows (above it: hand-back with a warning and the measured defect).
+  `:strict` has no fallback and no row limit: hand-back with projected plain weights, or an error. Both set the needed
+  scheme keys, leave walls with an explicit closure and walls on unused tags as they are, and store the `:bgk_mass` and
+  `:bgk_mass_drift` statistics with a mass-drift line at the end (a warning above 1e-3 in a closed domain; nothing is
+  stored without stored volumes, with kept ghosts or with `:save_relax`). Without the key nothing changes: no hash,
+  log, statistic or result. `conservative = :mirror_only` keeps a mirror-only wall under the switch. The `:auto` path
+  without the projection needs HyperCloudCore >= 0.12.6.
 - New run-time warnings for wall set-ups that run without an error but give a wrong result or no wall mass balance:
   the pair closure (`conservative = true`) in 2-D/3-D (wrong tangential wall momentum, also at walls at rest; replaces
   the sliding-wall warning), plain weights with mirror-only walls only, the pair closure with Shepard volumes, and
