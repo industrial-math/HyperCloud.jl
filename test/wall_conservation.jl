@@ -367,6 +367,26 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
         # a global exclusion (MOOD) with only unused walls: :strict does not fail either
         sim, logs = wc_run(merge(tube, mood, Dict{Symbol, Any}(:Wall_conservation => :strict)))
         @test wc_ok(sim) && occursin("nothing to close", last(wc_summary(logs)))
+
+        # an unused default wall beside active ones decides nothing: a jittered channel periodic in y (tags 3 and 4 have no
+        # boundary particle), the run with a fully accommodating default wall on tag 3 equals the run without it
+        channel = wc_box(12, 0.2; tmax = 0.03, Grid_periodic = (false, true),
+                         IC_uL = (1.0, 0.09, 0.02, 1.005), IC_uR = (0.9, 0.036, -0.02, 0.91))
+        for (mode, acc) in ((:auto, 0.6), (:auto, 1.0), (:strict, 0.6), (:strict, 1.0))
+            active = BCD(1 => diffuse_wall(1.0; accommodation = acc), 2 => diffuse_wall(1.0; accommodation = acc))
+            runs = [wc_run(merge(channel, Dict{Symbol, Any}(:Wall_conservation => mode, :Grid_bc => bc)))
+                    for bc in (active, merge(active, BCD(3 => diffuse_wall(1.0))))]
+            (a, alogs), (b, blogs) = runs
+            if mode === :strict && acc < 1
+                @test a === nothing && b === nothing && wc_error(alogs) == wc_error(blogs) &&
+                      occursin("requires full accommodation", wc_error(blogs))
+            else
+                @test wc_ok(a) && wc_ok(b) && a.t == b.t && a.x == b.x && a.u == b.u
+                # (the same summary, the measured seconds aside: nothing about tag 3)
+                untimed(logs) = replace(last(wc_summary(logs)), r"geometry preparation [^ ]+ s" => "")
+                @test first(wc_summary(alogs)) == first(wc_summary(blogs)) && untimed(alogs) == untimed(blogs)
+            end
+        end
     end
 
     @testset "Open faces: hand-back, the wall balance, the total mass follows the open faces" begin

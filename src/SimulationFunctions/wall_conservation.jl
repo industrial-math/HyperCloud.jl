@@ -245,11 +245,20 @@ function _check_resolved_grid!(wc::_WallConservation, pg, eq, conf, params::Para
     wc.active = _active_tags(pg)
     wc.open = haskey(params, :Boundary_open_flow) || any(tag -> !(get(bc_map, tag, nothing) isa MirrorBC), wc.active)
     wc.walls = any(tag -> (bc = get(bc_map, tag, nothing); bc isa MirrorBC && bc.op isa DiffuseWall), wc.active)
-    # no eligible wall on an active tag: nothing to close, the walls as given (a tentative closure undone)
-    if wc.closure !== :none && !any(in(wc.active), wc.candidates)
-        _set_policy!(bc_map, wc.candidates, _MirrorOnly)
-        wc.closure = :none
-        empty!(wc.pair); empty!(wc.mirror)
+    # the eligible walls without a boundary particle: as given (a tentative closure undone), and they decide nothing (no
+    # fallback, projection or summary of theirs); none active: nothing to close
+    inactive = filter(!in(wc.active), wc.candidates)
+    if wc.closure !== :none && !isempty(inactive)
+        _set_policy!(bc_map, inactive, _MirrorOnly)
+        if length(inactive) == length(wc.candidates)
+            wc.closure = :none
+            empty!(wc.pair); empty!(wc.mirror)
+        else
+            filter!(in(wc.active), wc.candidates)
+            filter!(((tag, _),) -> tag in wc.active, wc.unsupported)
+            filter!(in(wc.active), wc.pair)
+            filter!(((tag, _),) -> tag in wc.active, wc.mirror)
+        end
     end
     wc.closure === :blocked && throw(_strict_error(wc.reason))
     # (the fallback again with the grid's geometry: the moving piece of each tag is known from the grid on)
