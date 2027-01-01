@@ -118,8 +118,9 @@ wc_mass(sim) = [sum(first(v) * u[1] for (v, u) in zip(V, U)) for (V, U) in zip(s
         @test sim !== nothing
         warns = wc_lines(logs, Base.CoreLogging.Warn)
         @test length(warns) == 1 &&
-              occursin(r"hand-back on tags \[1, 2, 3, 4\], plain-weight projection skipped: \d+ plain rows \(estimate\) > the limit 10 of :Wall_conservation_max_rows\. Measured plain-pair defect 0\.1\d", only(warns))
-        @test occursin("raise :Wall_conservation_max_rows", only(warns))
+              occursin(r"hand-back on tags \[1, 2, 3, 4\], plain-weight projection skipped: \d+ plain rows \(estimate\) > the limit 10 of :Wall_conservation_max_rows\. Measured plain-pair defect 1\.\de-1 ", only(warns))
+        @test occursin("raise :Wall_conservation_max_rows", only(warns)) && occursin(r"expected drift about \d\.\de-6…\d\.\de-4 per unit time", only(warns))
+        @test HC._sci(2.7e-4) == "2.7e-4" && HC._sci(-9.96e-3) == "-1.0e-2" && HC._sci(0.0) == "0.0"
         @test 1e-9 < abs(wc_drift(sim)) < 1e-3                                         # (it leaks, as announced)
         # a lattice: the plain pairs are reciprocal, round-off without the projection
         lat, llogs = wc_run(wc_box(16, 0.0; tmax = 0.2, Wall_conservation = :auto, Wall_conservation_max_rows = 10))

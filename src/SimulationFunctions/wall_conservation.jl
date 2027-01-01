@@ -327,7 +327,14 @@ function _report_wall_conservation(wc::_WallConservation, context::Dict, run, pg
     D < 2 && isempty(wc.mirror) ? (@info msg) : (@warn msg)
     return nothing
 end
-_sci(x) = string(round(x; sigdigits = 2))
+# `x` with two significant digits in scientific notation (`2.7e-4`)
+function _sci(x::Real)
+    (iszero(x) || !isfinite(x)) && return string(x)
+    e = floor(Int, log10(abs(x)))
+    m = round(x / exp10(e); digits = 1)
+    abs(m) >= 10 && (m /= 10; e += 1)
+    return "$(m)e$(e)"
+end
 
 # =========================================================================
 # The mass of a BGK run: the `:mass` statistic and the line at the end of the run
