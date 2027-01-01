@@ -14,21 +14,6 @@ function handback_channel(conservative; field = nothing, Nv = 6, tmax = 0.02)
         :Scheme_conservative_plain_weights => conservative === :mirror_handback))
 end
 
-function handback_reservoirs(wall, left, right; block = false, a = 0.4, Nv = 6)
-    baffles = "Cuboid((T(0), T(-1)), (T(3.2), T(1))) - Tagged(Cuboid((T(1.4), T(-1.5)), (T($(1.4 + a)), T($(-a/2)))), 5) - " *
-              "Tagged(Cuboid((T(1.4), T($(a/2))), (T($(1.4 + a)), T(1.5))), 5)"
-    p = merge(bgk_wall_base(; tau = Inf, tmax = 0.03), Dict{Symbol, Any}(
-        :sim_func_name => :run_simulation, :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => Nv, :PDE_vmax => 5.0,
-        :Grid_domain => :shape, :Grid_shape => baffles, :Grid_mins => (0.0, -1.0), :Grid_maxs => (3.2, 1.0),
-        :Grid_periodic => false, :Grid_Ns => round.(Int, (3.2, 2.0) ./ (a / 5)), :Grid_volumes => :mls,
-        :Grid_randomness_factor => (0.0, 0.0),
-        :Grid_bc => BCD(1 => left, 2 => right, 3 => wall, 4 => wall, 5 => wall), :snapshots => 2,
-        :IC_uL => (0.6, 0.0, 0.0, 0.6), :IC_uR => (0.5, 0.0, 0.0, 0.5), :IC_p0 => (0.01, 0.0), :IC_n => (1.0, 0.0),
-        :Time_stepper => :RK2, :Time_CFL => 0.35, :Scheme_streamed => true, :Scheme_conservative_plain_weights => true))
-    block && (p[:PDE_block_width] = 4)
-    return p
-end
-
 function handback_mass(sim)
     return [sum(first(v) * u[1] for (v, u) in zip(V, U)) for (V, U) in zip(sim.stats[:volumes], sim.u)]
 end

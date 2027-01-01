@@ -236,6 +236,22 @@ bgk_wall_base(; Ns = 50, tau = 1e-2, tmax = 0.2) = Dict{Symbol, Any}(
     :Time_CFL => 0.2, :Time_stepper => :ARS222,
     :Scheme_name => :MUSCL, :Scheme_order => 2, :Flux_name => :Rusanov, :Limiter_name => :none, :MOOD_criterion => :none)
 
+"The 2-D reservoir channel with baffles (tags 3, 4, 5: `wall`; 1, 2: the open faces `left`, `right`) of the hand-back tests."
+function handback_reservoirs(wall, left, right; block = false, a = 0.4, Nv = 6)
+    baffles = "Cuboid((T(0), T(-1)), (T(3.2), T(1))) - Tagged(Cuboid((T(1.4), T(-1.5)), (T($(1.4 + a)), T($(-a/2)))), 5) - " *
+              "Tagged(Cuboid((T(1.4), T($(a/2))), (T($(1.4 + a)), T(1.5))), 5)"
+    p = merge(bgk_wall_base(; tau = Inf, tmax = 0.03), Dict{Symbol, Any}(
+        :sim_func_name => :run_simulation, :PDE_D => 2, :PDE_gamma => 2.0, :PDE_Nv => Nv, :PDE_vmax => 5.0,
+        :Grid_domain => :shape, :Grid_shape => baffles, :Grid_mins => (0.0, -1.0), :Grid_maxs => (3.2, 1.0),
+        :Grid_periodic => false, :Grid_Ns => round.(Int, (3.2, 2.0) ./ (a / 5)), :Grid_volumes => :mls,
+        :Grid_randomness_factor => (0.0, 0.0),
+        :Grid_bc => BCD(1 => left, 2 => right, 3 => wall, 4 => wall, 5 => wall), :snapshots => 2,
+        :IC_uL => (0.6, 0.0, 0.0, 0.6), :IC_uR => (0.5, 0.0, 0.0, 0.5), :IC_p0 => (0.01, 0.0), :IC_n => (1.0, 0.0),
+        :Time_stepper => :RK2, :Time_CFL => 0.35, :Scheme_streamed => true, :Scheme_conservative_plain_weights => true))
+    block && (p[:PDE_block_width] = 4)
+    return p
+end
+
 # Mass of the final state minus the initial mass (trapezoid rule over the sorted 1-D cloud: the mean of the point
 # values is not the mass, the wall particles at both ends count half)
 function mass_change(sim)
@@ -284,7 +300,7 @@ const KNOWN_BROKEN_METHODS = Dict{String, String}()
 # with one CI job per group the longest group sets the wall time: keep them balanced (the runs on a split state of
 # sims_walls_devices.jl are apart from sims_walls.jl, the BGK runs of sims_bgk.jl apart from the block form).
 const TEST_GROUPS = [
-    "walls-conservative" => ["walls_conservative.jl", "wall_velocity.jl", "mirror_handback.jl", "mirror_handback_studies.jl"],
+    "walls-conservative" => ["walls_conservative.jl", "wall_velocity.jl", "mirror_handback.jl", "mirror_handback_studies.jl", "wall_conservation.jl"],
     "sims-bgk"           => ["blocks.jl", "open_flow.jl"],
     "walls"              => ["sims_walls.jl"],
     "sims"               => ["sims.jl", "checkpoint.jl", "bugs_runners.jl", "sims_bgk.jl"],

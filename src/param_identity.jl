@@ -25,6 +25,9 @@ if isdefined(PDEStudioCore, :param_identity)
     function PDEStudioCore.param_identity(w::DiffuseWall)
         id = (; temperature = w.temperature, velocity = _unset(_constant_wall_velocity(w)), accommodation = w.accommodation)
         w.conservative && (id = (; id..., conservative = _mirror_handback(w) ? :mirror_handback : true))
+        # (an explicit `conservative = :mirror_only`: the same wall as the default without `:Wall_conservation`, another
+        # one with it, so it is named; the default `false` keeps its stored form)
+        w.policy === _MirrorOnlyChosen && (id = (; id..., conservative = :mirror_only))
         field = HyperCloudCore.wall_velocity_field(w)
         return field === nothing ? id : (; id..., velocity_field = field)
     end

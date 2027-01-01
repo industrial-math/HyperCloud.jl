@@ -71,6 +71,10 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
     Threads.atomic_add!(_SURFACE_GUARDS, 1)
     try
         @info "--- Running $(_banner(physics)) ---"
+        # `:Wall_conservation` (`nothing` for `:off`): the run is built from a copy of the parameters with the keys the
+        # switch sets; the dataset and the checkpoint keep the user's (`user_params`, their hash)
+        user_params = params
+        wc, params = _wall_conservation(params)
         conf = _namespaces(params)
         handback_requested = _handback_requested(conf.Grid)
         handback_requested && _check_handback_options(conf, params)
@@ -87,6 +91,10 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
 
         # 2. Geometry & Grid
         return _build_run_domain(conf.Grid, context) do geom
+            if wc !== nothing
+                geom = _own_bc_map(geom)
+                _resolve_walls!(wc, geom, configured_run isa _DeviceRun ? configured_run.eq : eq, conf, params)
+            end
             handback = any(_handback_bc, values(geom.bc_map))
             if handback
                 # String BC specifications become inspectable when the domain builder resolves them.
@@ -107,11 +115,17 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             context[:Domain] = geom
             context[:WeightConf] = conf.Weight
             pg = _build_grid(run, conf.Grid, context)    # also sets context[:Grid]
-            if handback
+            if wc !== nothing
+                # (the switch: the active tags, hand-back's checks on them, its fallback when they exclude hand-back)
+                checked = handback
+                handback = _check_resolved_grid!(wc, pg, run.eq, conf, params)
+                checked && _check_wall_ops(run.eq, geom)
+            elseif handback
                 _check_handback_grid(pg, run.eq)
                 _check_wall_ops(run.eq, geom)
             end
             adaptivity = build_adaptivity(conf.Adapt, context)
+            wc === nothing || _plan_plain_weights!(wc, params, context, run, pg, adaptivity)
 
             # 3. Spatial Schemes
             scheme_conf = _scheme_conf(run, params)
@@ -133,6 +147,8 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
             # at the first run of a session, ~300 GiB allocated, whatever the run.)
             stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
+            # (the switch's summary, after the final buffer sizes: its geometry preparation is the first step's)
+            wc === nothing || _report_wall_conservation(wc, context, run, pg)
             _log_memory(context)
 
             # 5. Time Settings
@@ -142,16 +158,17 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             is_cfl && _check_cfl(run, context, pg, conf.Time[:CFL])   # kinetic runs: warn above the measured limit
             # Scheme and stepper are set up: warn about wall closures that run but give a wrong or non-balancing result
             # (`_solve` can still refuse the run: snapshot fields, the open-flow plan, a checkpoint restore)
-            _warn_wall_closures(pg, eq, context, conf, scheme_conf, shared)
+            _warn_wall_closures(pg, eq, context, conf, scheme_conf, shared; resolved = wc === nothing ? Int[] : wc.pair)
 
             # 6. Execution (the run as a dataset: the snapshots, the metadata and the statistics of the run, see `solve_equation`)
-            ck = run_checkpoint(params)                       # set_checkpointing!: resume, save every `every` s
+            ck = run_checkpoint(user_params)                  # set_checkpointing!: resume, save every `every` s
             sim_data = Base.inferencebarrier(_solve)(run, stepper, pg, adaptivity, tmax, dt;
                 is_cfl = is_cfl, snapshots = params[:snapshots],
                 remove_ghosts = get(params, :remove_ghosts, true),
                 show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
-                checkpoint = ck, params = params, xmins = geom.mins, xmaxs = geom.maxs)
+                checkpoint = ck, params = user_params, xmins = geom.mins, xmaxs = geom.maxs)
             @info "$(_finished(run)) finished in $(round(sim_data.stats[:Runtime][1], digits=2)) seconds."
+            wc === nothing || _record_mass!(sim_data, run.eq, user_params, wc)
             record_memory!(sim_data, context)
 
             remove_checkpoint(ck)                              # the run is done
