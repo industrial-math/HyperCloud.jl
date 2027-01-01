@@ -100,7 +100,7 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
             @test wc_ok(sim) && wc_ok(ref)
             @test sim.u == ref.u && sim.x == ref.x
             level, line = wc_summary(logs)
-            @test level == Base.CoreLogging.Info && occursin(r"^Wall conservation \(:auto\): hand-back on tags \[1, 2, 3, 4\], plain weights projected \(\d+ rows, [\d.e-]+ s\), expected mass drift: round-off \(set: :Grid_volumes => :mls", line)
+            @test level == Base.CoreLogging.Info && occursin(r"^Wall conservation \(:auto\): hand-back on tags \[1, 2, 3, 4\], plain weights projected \(\d+ rows, geometry preparation [\d.e-]+ s\), expected mass drift: round-off \(set: :Grid_volumes => :mls", line)
             @test isempty(wc_lines(logs, Base.CoreLogging.Warn))
             @test abs(wc_drift(sim)) < 1e-11 && isapprox(first.(sim.stats[:bgk_mass]), wc_mass(sim); rtol = 1e-14)
             @test wc_has(logs, Base.CoreLogging.Info, r"^Mass drift over the run \(t = 0.0 → 1.0, [\d.]+ s\): relative change [-\d.e]+ of Σ V ρ\.$")
@@ -112,7 +112,7 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
         # the projection set by the user: reported with its rows and time, the same run
         sim, logs = wc_run(wc_box(16, 0.25; tmax = 0.1, Wall_conservation = :auto, Scheme_conservative_plain_weights = true))
         @test wc_ok(sim) && sim.u == run_simulation(wc_explicit(16, 0.25; tmax = 0.1)).u
-        @test occursin(r"plain weights projected \(\d+ rows, [\d.e-]+ s, :Scheme_conservative_plain_weights set by the user\), expected mass drift: round-off",
+        @test occursin(r"plain weights projected \(\d+ rows, geometry preparation [\d.e-]+ s, :Scheme_conservative_plain_weights set by the user\), expected mass drift: round-off",
                        last(wc_summary(logs)))
     end
 
@@ -173,7 +173,8 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
         @test wc_ok(lat) && isempty(wc_lines(llogs, Base.CoreLogging.Warn)) && abs(wc_drift(lat)) < 1e-11
         @test occursin(r"projection skipped.*expected mass drift: round-off \(measured plain-pair defect", last(wc_summary(llogs)))
         # :auto with the projection turned off by the user: the remedy is to remove that key
-        _, ulogs = wc_run(wc_box(16, 0.25; tmax = 0.02, Wall_conservation = :auto, Scheme_conservative_plain_weights = false))
+        usim, ulogs = wc_run(wc_box(16, 0.25; tmax = 0.02, Wall_conservation = :auto, Scheme_conservative_plain_weights = false))
+        @test wc_ok(usim) && 1e-11 < abs(wc_drift(usim)) < 1e-3                          # (it runs, and leaks as announced)
         level, line = wc_summary(ulogs)
         @test level == Base.CoreLogging.Warn && occursin("(:Scheme_conservative_plain_weights => false, set by the user)", line) &&
               occursin("remove :Scheme_conservative_plain_weights => false", line) && !occursin("raise", line)
@@ -305,6 +306,63 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
             @test wc_ok(sim) && sim.u == run_simulation(wc_explicit(12, 0.0; tmax = 0.02)).u
             level, line = wc_summary(logs)
             @test level == Base.CoreLogging.Info && occursin(r"no diffuse wall left at the default closure, nothing to close", line)
+        end
+    end
+
+    @testset "Shared emission, explicit mirror-only walls, unused default walls" begin
+        # shared emission (tag 4, the user's own pair-closed lid) beside a default `:gas` wall (tag 1): HyperCloudCore refuses
+        # local closing faces with shared emission, so the gas wall stays mirror-only; the static walls get the pair closure
+        lid = diffuse_wall(1.0; velocity = (0.1, 0.0), conservative = true)
+        p = wc_box(12, 0.0; tmax = 0.02, walls = (1 => diffuse_wall(:gas), 4 => lid), Flux_shared_wall_tags = (4,))
+        sim, logs = wc_run(merge(p, Dict{Symbol, Any}(:Wall_conservation => :auto)))
+        @test wc_ok(sim)
+        level, line = wc_summary(logs)
+        @test level == Base.CoreLogging.Warn &&
+              occursin(r"pair closure on tags \[2, 3\] \(plain weights projected .*\); mirror-only on tags \[1\] \(tag 1: a `:gas` wall needs a local emission, which HyperCloudCore refuses with shared emission \(:Flux_shared_wall_tags\)\)", line) &&
+              occursin("Hand-back is not used: mirror_handback requires :Flux_shared_wall_tags to be an empty tuple", line)
+        @test !occursin("round-off.", line) && occursin("not conserved to round-off here (mirror-only walls on tags [1])", line)
+        # the same closures set by hand without the switch (tag 1 mirror-only as without the key): the same run
+        manual = merge(p, Dict{Symbol, Any}(:Grid_volumes => :mls, :Scheme_name => :MUSCL, :Scheme_order => 2, :Scheme_streamed => true,
+                                            :Flux_name => :Rusanov, :Scheme_conservative_plain_weights => true))
+        manual[:Grid_bc] = BCD(1 => diffuse_wall(:gas), 2 => diffuse_wall(1.0; conservative = true),
+                               3 => diffuse_wall(1.0; conservative = true), 4 => lid)
+        @test sim.u == run_simulation(manual).u
+        # :strict: hand-back cannot be combined with shared emission, an error that says so
+        bad, blogs = wc_run(merge(p, Dict{Symbol, Any}(:Wall_conservation => :strict)))
+        @test bad === nothing && occursin(":Wall_conservation => :strict: mirror hand-back cannot close this run", wc_error(blogs)) &&
+              occursin(":Flux_shared_wall_tags to be an empty tuple", wc_error(blogs))
+        # the user's own pair-closed `:gas` wall keeps HyperCloudCore's error
+        own = merge(p, Dict{Symbol, Any}(:Wall_conservation => :auto))
+        own[:Grid_bc] = merge(own[:Grid_bc], BCD(1 => diffuse_wall(:gas; conservative = true)))
+        bad, blogs = wc_run(own)
+        @test bad === nothing && occursin("shared_wall_tags is incompatible with local closing faces", wc_error(blogs))
+
+        # an explicit mirror-only lid on a jittered cloud: the summary does not promise round-off, it names the lid
+        p = wc_box(12, 0.25; tmax = 0.02, U = 0.5, walls = (4 => diffuse_wall(1.0; velocity = (0.5, 0.0), conservative = :mirror_only),),
+                   Wall_conservation = :auto)
+        sim, logs = wc_run(p)
+        level, line = wc_summary(logs)
+        @test wc_ok(sim) && level == Base.CoreLogging.Warn && !occursin("round-off.", line) &&
+              occursin("not conserved to round-off here (mirror-only walls on tags [4])", line) &&
+              occursin("tags [4] are mirror-only as given in :Grid_bc", line)
+        # an open fallback run: the total mass also follows the open-face flux
+        mood = Dict{Symbol, Any}(:MOOD_criterion => :K, :MOOD_strategy => :EPD1, :MOOD_delta_relax => 1e-4)
+        inlet = merge(wc_tube(; tmax = 0.01, Grid_bc = BCD(1 => FixedDirichlet(), 2 => diffuse_wall(1.0)), Wall_conservation = :auto,
+                              Wall_conservation_max_rows = 0), mood)
+        sim, logs = wc_run(inlet)
+        @test wc_ok(sim) && occursin("not conserved to round-off here (plain weights not projected); the total mass also follows the flux through the open faces.",
+                                     last(wc_summary(logs)))
+
+        # a fully periodic tube: its default walls have no boundary particle, nothing to close (also :strict), the walls as
+        # given (with the keys the switch set)
+        tube = wc_tube(; Grid_periodic = true)
+        given = run_simulation(merge(tube, Dict{Symbol, Any}(:Grid_volumes => :mls, :Scheme_streamed => true)))
+        for mode in (:auto, :strict)
+            sim, logs = wc_run(merge(tube, Dict{Symbol, Any}(:Wall_conservation => mode)))
+            @test wc_ok(sim) && sim.u == given.u
+            level, line = wc_summary(logs)
+            @test level == Base.CoreLogging.Info &&
+                  occursin(r"no diffuse wall left at the default closure on an active tag \(the default walls on tags \[1, 2\] have no boundary particle\), nothing to close", line)
         end
     end
 
