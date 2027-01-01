@@ -6,6 +6,30 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- **`:Wall_conservation`** (`:off`, the value without the key; `:auto`; `:strict`): one run key for a closed-vessel mass
+  balance at diffuse walls (T213 §4, candidate C4). With `:auto` every diffuse wall left at the default closure gets
+  mirror hand-back when the run is in its scope (single-gas static BGK, fixed-temperature fully accommodating walls,
+  open faces `FixedDirichlet`/`OutflowBC`, MUSCL2 streamed, Rusanov/AlignedRusanov, MLS volumes, MOOD off, one device),
+  otherwise the pair closure with plain weights where they apply (one warning: it biases the tangential wall momentum,
+  and why hand-back was not used), otherwise mirror-only (one warning). `:strict` is hand-back or an error with the
+  reason. The switch sets `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
+  `:Scheme_streamed => true` and `:Flux_name => :Rusanov` where the user did not set them (in the run's copy: the
+  stored parameters and hash are the given ones), and projects the plain weights up to `:Wall_conservation_max_rows`
+  plain rows (default 2e5, counted before the flux is built with HyperCloudCore's ring rule; projection timings on
+  25 % jittered 3-D clouds: 1.2 s at 9.3e3 rows, 36 s at 5.1e4, 311 s at 1.5e5, ~rows^1.8). Above the limit `:auto`
+  runs hand-back with HyperCloudCore's plain-pair tolerance and warns with the measured defect
+  (`handback_plain_defect`; ≈ 0.14 on 25 % jittered clouds, drift 1e-5…1e-4 per unit time; round-off on lattices).
+  Measured in the closed 2-D lid box (Nv 8², τ 0.05, t = 1, 16²): `:auto` equals the explicit hand-back set-up bit for
+  bit, relative mass drift ≤ 1e-13 on the lattice and at 25 % jitter. Without the key nothing changes: no parameter,
+  hash or result (checked against 387d2b3 for mirror, pair, pair + MOOD and hand-back runs). Needs the HyperCloudCore
+  release with `handback_plain_tolerance` for the path without the projection.
+- `diffuse_wall(Tw; conservative = :mirror_only)`: a mirror-only wall chosen explicitly, which `:Wall_conservation`
+  keeps. Without the switch it is the wall of `conservative = false`; its stored form names `conservative=:mirror_only`
+  (the default's form is unchanged).
+- BGK runs store the statistics `:mass` (`Σ V ρ` per snapshot with the stored volumes; a mixture's `Σ m_s n_s`) and
+  `:mass_drift` (relative to the first snapshot), and log the relative drift over the run at the end; in a closed
+  domain a drift above 1e-3 over the run is a warning (T213 threshold (a)). A host reduction of the stored
+  snapshots; skipped without stored volumes, with kept ghosts or with `:save_relax`.
 - Runs warn, once per run, after the scheme and the stepper are set up (a run refused up to there gets no such
   warning; one refused later, e.g. for its snapshot fields, open-flow plan or checkpoint, can still have warned), and
   only for active wall tags (a periodic axis has none), about four wall set-ups that run without an error and give a wrong

@@ -7,6 +7,12 @@ release may break.
 
 ## Unreleased
 
+- New run key `:Wall_conservation => :auto` (or `:strict`): closes every default diffuse wall with mirror hand-back where
+  possible (otherwise the pair closure or mirror-only, with a log line giving the reason), sets the needed scheme keys
+  and projects the plain weights (limit `:Wall_conservation_max_rows`). Without the key nothing changes, no hashes.
+  `conservative = :mirror_only` keeps a mirror-only wall under the switch. Needs the matching HyperCloudCore release.
+- BGK runs store `:mass` and `:mass_drift` statistics and log the mass drift at the end (a warning above 1e-3 in a
+  closed domain).
 - New run-time warnings for wall set-ups that run without an error but give a wrong result or no wall mass balance:
   the pair closure (`conservative = true`) in 2-D/3-D (wrong tangential wall momentum, also at walls at rest; replaces
   the sliding-wall warning), plain weights with mirror-only walls only, the pair closure with Shepard volumes, and
