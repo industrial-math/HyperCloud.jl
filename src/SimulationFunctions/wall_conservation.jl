@@ -370,7 +370,8 @@ function _record_mass!(sim, eq, params::ParamDict, pg)
     span = "t = $(sim.t[1]) → $(sim.t[end]), $(round(sim.stats[:Runtime][1]; digits = 2)) s"
     if abs(d) > 1e-3 && _closed_domain(pg, params)
         @warn "Mass drift over the run ($span): relative change $(_sci(d)) of Σ V ρ, above 1e-3 in a closed domain: " *
-              "the walls do not conserve mass (mirror-only diffuse walls leak). :Wall_conservation => :auto closes them. " * _WALL_GUIDE
+              "the run does not conserve mass (mirror-only diffuse walls leak; pair-closed walls need MLS volumes and, on non-lattice " *
+              "clouds, plain weights). :Wall_conservation => :auto sets up a conserving closure. " * _WALL_GUIDE
     else
         @info "Mass drift over the run ($span): relative change $(_sci(d)) of Σ V ρ."
     end
