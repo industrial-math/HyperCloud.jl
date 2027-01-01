@@ -191,6 +191,38 @@ _collision_term(eq::BGKMixture, ::Val{true}, storage) = MixtureRelaxation(eq)
 _collision_term(eq::BGKMixture, ::Val{false}, storage) = ExplicitMixtureRelaxation(eq)
 
 # =========================================================================
+# SKIPPED COLLISIONS (the statistic `:collisions_skipped`)
+# =========================================================================
+
+# Whether the collision term leaves a particle with the species' number moments `U` (`moments(eq, f)`, length L (D + 2))
+# untouched: the same test as `evaluate_source` (the standard form) and the reduction of the block form, evaluated at
+# the current moments, i.e. without the relaxation of the stage (`Δt a_ii = 0`): the state is not physical, or a
+# Maxwellian `M_sr` of a pair with a positive rate cannot be fitted on the velocity grids.
+function _collision_skipped(eq::BGKMixture{D, M, T, L}, U::SVector{P, T}) where {D, M, T, L, P}
+    moms = map(eq.species, _indices(eq)) do sp, s
+        off = (s - 1) * (D + 2)
+        SVector{D + 2, T}(ntuple(i -> U[off + i], Val(D + 2)))
+    end
+    n, Ut, Tt, ok = _species_state_from_moments(eq, moms)
+    ok || return true
+    for s in 1:L, r in 1:L
+        rate = eq.lambda[s, r] * n[r] / (s == r ? eq.epsilon : eq.kappa)
+        rate > zero(T) || continue
+        _, okm = _equilibrium(eq.species[s], _pair_target(eq, s, r, n, Ut, Tt))
+        okm || return true
+    end
+    return false
+end
+
+# The number of stored particles per snapshot whose collision is skipped. The snapshots hold the species' number
+# moments (the reduced state of the block form, `moments(eq, f)` of the standard form) or, with `:save_relax`, the
+# full states.
+function _skipped_counts(eq::BGKMixture{D, M, T, L}, us) where {D, M, T, L}
+    P = L * (D + 2)
+    return Int[count(u -> _collision_skipped(eq, length(u) == P ? SVector{P, T}(u) : moments(eq, State{M, T}(u))), snap) for snap in us]
+end
+
+# =========================================================================
 # INITIAL CONDITIONS
 # =========================================================================
 
