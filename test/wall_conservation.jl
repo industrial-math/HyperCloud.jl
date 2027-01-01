@@ -201,6 +201,8 @@ wc_mass(sim) = [sum(first(v) * u[1] for (v, u) in zip(V, U)) for (V, U) in zip(s
         line = only(filter(m -> startswith(m, "Wall conservation"), wc_lines(logs, Base.CoreLogging.Warn)))
         @test occursin(r"pair closure on tags \[1, 2, 3\] ", line) && occursin("check :Grid_bc tag 4, which has a pairwise-closure wall", line)
         @test wc_has(logs, Base.CoreLogging.Warn, r"^Diffuse wall tags \[4\] use the pair closure")   # (the user's own: warned as before)
+        # (the fallback after the grid replaces the walls in the grid's own conditions: the run of the pair closure set by hand)
+        @test sim.u == run_simulation(wc_explicit(12, 0.0; tmax = 0.02, conservative = true)).u
         # an explicit mirror-only lid: kept, and the general warning names it
         p = wc_box(12, 0.0; tmax = 0.02, walls = (4 => diffuse_wall(1.0; velocity = (0.1, 0.0), conservative = :mirror_only),),
                    Wall_conservation = :auto)
