@@ -249,13 +249,14 @@ end
 The statistics a run stores for a free body of its domain (HyperCloudCore's `free_body`), one value per snapshot:
 `:body_x`, `:body_y`, `:body_z` (the centre of mass), `:body_angle` (2-D: the angle the body has turned by, not
 wrapped), `:body_vx`, …, `:body_omega` (2-D), `:body_fx`, …, `:body_force` (the size of the fluid's force),
-`:body_torque` (2-D, about the centre of mass) and `:body_contact` (the size of the contact force). A second body's
-are `:body2_x`, … The trajectory of every time step is in the run's metadata, `sim.metadata[:bodies]` (a vector with
+`:body_torque` (2-D, about the centre of mass), `:body_wx`, `:body_wy`, `:body_wz` (3-D: the angular velocity), `:body_tx`,
+`:body_ty`, `:body_tz` (3-D: the torque of the fluid about the centre of mass) and `:body_contact` (the size of the
+contact force). A second body's are `:body2_x`, … The trajectory of every time step is in the run's metadata, `sim.metadata[:bodies]` (a vector with
 one `Dict` per body: `:time`, `:center`, `:angle`, `:velocity`, `:angular_velocity`, `:force`, `:torque`,
 `:contact_force`, and the body's `:mass`, `:inertia` and `:center_of_mass` in its own frame).
 """
 const BODY_STATISTICS = (:body_x, :body_y, :body_z, :body_angle, :body_vx, :body_vy, :body_vz, :body_omega, :body_fx, :body_fy, :body_fz,
-                         :body_force, :body_torque, :body_contact)
+                         :body_force, :body_torque, :body_wx, :body_wy, :body_wz, :body_tx, :body_ty, :body_tz, :body_contact)
 
 # The free bodies of the run: their states at the snapshot times as statistics, their trajectories in the metadata
 function _body_statistics!(sim, pg::ParticleGrid{D, M, T}, ts) where {D, M, T}
@@ -273,7 +274,12 @@ function _body_statistics!(sim, pg::ParticleGrid{D, M, T}, ts) where {D, M, T}
         end
         add_stat!(sim, name(:force), T[sqrt(sum(abs2, s.force)) for s in st], :time)
         add_stat!(sim, name(:contact), T[sqrt(sum(abs2, s.contact_force)) for s in st], :time)
-        if D == 2
+        if D == 3
+            for d in 1:3
+                add_stat!(sim, name(Symbol(:w, axes[d])), T[s.angular_velocity[d] for s in st], :time)
+                add_stat!(sim, name(Symbol(:t, axes[d])), T[s.torque[d] for s in st], :time)
+            end
+        elseif D == 2
             add_stat!(sim, name(:angle), T[s.angle for s in st], :time)
             add_stat!(sim, name(:omega), T[s.angular_velocity for s in st], :time)
             add_stat!(sim, name(:torque), T[s.torque for s in st], :time)

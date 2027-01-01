@@ -7,6 +7,9 @@ release may break.
 
 ## Unreleased
 
+- A run with a free body in 3-D now stores its angular velocity (`:body_wx`, `:body_wy`, `:body_wz`) and the torque of the
+  fluid (`:body_tx`, `:body_ty`, `:body_tz`) at every snapshot, as the 2-D runs store `:body_omega` and `:body_torque`.
+  Nothing else changes.
 - New run key `:Wall_conservation`. `:auto` closes every diffuse wall left at the default with mirror hand-back where
   possible, otherwise with the pair closure or mirror-only (a log line gives the reason), and projects the plain
   weights up to `:Wall_conservation_max_rows` rows. Above it hand-back runs with unprojected plain weights: where the
