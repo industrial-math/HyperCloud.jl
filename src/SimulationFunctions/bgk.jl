@@ -226,3 +226,16 @@ _describe(eq::BGKEquation) = "BGK: D = $(get_D(eq)), $(num_velocities(eq)) veloc
                              "γ = $(round(eq.gamma; digits = 4))"
 _describe(eq::BGKMixture) = "BGK mixture: D = $(get_D(eq)), $(num_species(eq)) species, $(num_velocities(eq)) velocities, " *
                             "$(get_M(eq)) equations, ε = $(eq.epsilon), κ = $(eq.kappa)"
+
+# Mixture runs: the statistic `:collisions_skipped` (per snapshot, the stored particles whose collision is skipped, see
+# `_collision_skipped`) and one warning at the end when it is not zero. Other runs: nothing.
+function _collision_statistics!(sim, run::Union{_BGKRun{<:BGKMixture}, _BlockRun{<:BGKMixture}, _DeviceRun{<:BGKMixture}})
+    counts = _skipped_counts(run.eq, sim.u)
+    add_stat!(sim, :collisions_skipped, counts, :time)
+    peak, k = findmax(counts)
+    peak > 0 && @warn "mixture collisions skipped: at $peak of $(length(sim.u[k])) stored particles at t = $(sim.t[k]) (the largest " *
+                      "count over the snapshots; counts per snapshot in the statistic :collisions_skipped) the collision term is " *
+                      "switched off because the state is not physical or a species-pair Maxwellian cannot be represented on the " *
+                      "velocity grids; enlarge `vmax` or refine the grid of the species concerned"
+    return sim
+end

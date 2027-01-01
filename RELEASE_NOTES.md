@@ -23,6 +23,10 @@ release may break.
   the sliding-wall warning), plain weights with mirror-only walls only, the pair closure with Shepard volumes, and
   pair-closed walls next to mirror-only walls. Nothing else changes, no hashes. The wall guide starts with a "Which
   wall closure?" table. See the [changelog](CHANGELOG.md).
+- Mixture runs store the new statistic `:collisions_skipped` (per snapshot, the particles whose collision is switched
+  off because a species' state is not physical or a pair Maxwellian does not fit on the velocity grids) and warn once
+  at the end of the run when it is non-zero, e.g. for a too narrow heavy-species grid. The solution and the hashes are
+  unchanged; mixture datasets gain this one key. See the [changelog](CHANGELOG.md).
 - `conservative = :mirror_handback` walls now work with open faces (`FixedDirichlet()`, `OutflowBC()`), e.g. a
   channel between reservoirs. Mass is conserved up to the flux through the open faces. The "Which wall closure?"
   table and the warnings now recommend hand-back for such channels with static walls. Needs the matching

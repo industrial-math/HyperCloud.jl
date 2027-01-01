@@ -135,6 +135,46 @@
             end
         end
 
+        @testset "Skipped collisions: the statistic :collisions_skipped and the warning at the end of the run" begin
+            skipped(sim) = Int.(first.(sim.stats[:collisions_skipped]))
+            normal = mixture_wave_params(30; tmax = 0.05)
+            narrow = mixture_wave_params(30; tmax = 0.05, vmax = (8.0, 0.1))      # the heavy species' grid cannot hold its states
+            blocks(pm) = merge(pm, Dict{Symbol, Any}(:PDE_block_width => 8))
+            # a normal run: zeros, no warning, and the statistic is the only addition to the dataset
+            sim = @test_logs min_level = Base.CoreLogging.Warn run_sim(normal)
+            @test sim !== nothing
+            if sim !== nothing
+                @test skipped(sim) == zeros(Int, length(sim.t))
+                @test sim.domain.stat_registry[:collisions_skipped] == :time
+            end
+            # a too narrow grid: the count at t = 0, one warning naming the peak count and the snapshot time, the block form the same
+            counts = map((narrow, blocks(narrow))) do pm
+                sim = @test_logs (:warn, r"mixture collisions skipped: at 30 of 30 stored particles at t = 0\.0 ") match_mode = :any run_sim(pm)
+                @test sim !== nothing
+                sim === nothing ? Int[] : skipped(sim)
+            end
+            @test counts[1] == counts[2]
+            # the predicate itself: an unphysical state (a negative density or temperature) skips the collision, a physical one does not
+            eqp = build_equation(Dict{Symbol, Any}(:name => :bgk_mixture, :D => 1, :masses => (1.0, 10.0), :lambda => MIXTURE_LAMBDA,
+                                                   :epsilon => 1e-2, :Nv => (16, 12), :vmax => (8.0, 4.0)), Dict{Symbol, Any}(:T => Float64))
+            good = mixture_state(eqp, (1.0, 0.3), ((0.2,), (0.0,)), (1.0, 1.5))
+            @test !HC._collision_skipped(eqp, good)
+            @test HC._collision_skipped(eqp, mixture_state(eqp, (-1.0, 0.3), ((0.2,), (0.0,)), (1.0, 1.5)))
+            @test HC._collision_skipped(eqp, mixture_state(eqp, (1.0, 0.3), ((0.2,), (0.0,)), (1.0, -1.5)))
+            @test !isempty(counts[1]) && counts[1][1] == 30 && all(<=(30), counts[1])
+            # the count is the number of particles whose collision term evaluate_source leaves at zero
+            for pm in (narrow, normal)
+                sim = @test_logs min_level = Base.CoreLogging.Error run_sim(merge(pm, Dict{Symbol, Any}(:save_relax => true)))
+                @test sim !== nothing
+                sim === nothing && continue
+                eqm = build_equation(Dict{Symbol, Any}(:name => :bgk_mixture, :D => 1, :masses => (1.0, 10.0), :lambda => MIXTURE_LAMBDA,
+                                                       :epsilon => 1e-2, :Nv => (16, 12), :vmax => pm[:PDE_vmax]), Dict{Symbol, Any}(:T => Float64))
+                st = ExplicitMixtureRelaxation(eqm)
+                direct = [count(u -> iszero(HC.evaluate_source(st, u, 1, nothing, 0.0)), us) for us in sim.u]
+                @test skipped(sim) == direct
+            end
+        end
+
         @testset "Two identical species are the halves of the single gas (ν = λ n: τ = μ/ρ with μ = ε/λ, ω = 1)" begin
             ε, λ = 0.05, 2.0
             pm = mixture_wave_params(40; epsilon = ε, masses = (1.0, 1.0), lambda = fill(λ, 2, 2), Nv = (16, 16), vmax = (6.0, 6.0),

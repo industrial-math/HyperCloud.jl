@@ -170,6 +170,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             @info "$(_finished(run)) finished in $(round(sim_data.stats[:Runtime][1], digits=2)) seconds."
             wc === nothing || _record_mass!(sim_data, run.eq, user_params, wc)
             record_memory!(sim_data, context)
+            _collision_statistics!(sim_data, run)
 
             remove_checkpoint(ck)                              # the run is done
             return sim_data
@@ -183,6 +184,9 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
         Threads.atomic_sub!(_SURFACE_GUARDS, 1)
     end
 end
+
+# Mixture runs: the statistic `:collisions_skipped` (see `_collision_statistics!` in bgk.jl). Other runs: nothing.
+_collision_statistics!(sim, run) = sim
 
 # The equation and the state length the builders see: the initial condition's (`build_ic`), then the stepped one's
 function _set_equation!(context::Dict, eq, M::Int = get_M(eq))
