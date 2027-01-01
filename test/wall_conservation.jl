@@ -364,6 +364,9 @@ wc_ok(sim) = sim !== nothing && !isempty(sim.u) && isfinite(first(sim.stats[:Run
             @test level == Base.CoreLogging.Info &&
                   occursin(r"no diffuse wall left at the default closure on an active tag \(the default walls on tags \[1, 2\] have no boundary particle\), nothing to close", line)
         end
+        # a global exclusion (MOOD) with only unused walls: :strict does not fail either
+        sim, logs = wc_run(merge(tube, mood, Dict{Symbol, Any}(:Wall_conservation => :strict)))
+        @test wc_ok(sim) && occursin("nothing to close", last(wc_summary(logs)))
     end
 
     @testset "Open faces: hand-back, the wall balance, the total mass follows the open faces" begin
