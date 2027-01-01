@@ -6,6 +6,7 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- **3-D snapshot statistics of free bodies**: `:body_wx`, `:body_wy`, `:body_wz` (the angular velocity) and `:body_tx`, `:body_ty`, `:body_tz` (the torque of the fluid about the centre of mass), a second body's as `:body2_wx`, …; they equal the entries of `sim.metadata[:bodies]` of the step each snapshot is in. Until now a 3-D run stored centre, velocity and force only. New statistics; the 2-D statistics (`:body_angle`, `:body_omega`, `:body_torque`) and all 1-D output are unchanged.
 - **`:Wall_conservation`** (`:off`, the value without the key; `:auto`; `:strict`): one run key for a closed-vessel mass
   balance at diffuse walls (T213 §4, candidate C4). The switch applies to the eligible walls: the diffuse walls left at
   the default closure (`diffuse_wall(Tw)`, also `conservative = false` written out); walls with an explicit closure keep

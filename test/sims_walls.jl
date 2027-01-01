@@ -524,7 +524,7 @@ end
             @test b[:force][1][1] ≈ 0.5 atol = 1e-10
             @test b[:velocity][1][1] ≈ 0.5 * b[:time][2] rtol = 1e-9
             @test length(b[:time]) == first(sim.stats[:k_step]) && all(k -> haskey(sim.stats, k), (:body_x, :body_vx, :body_fx, :body_force, :body_contact))
-            @test !haskey(sim.stats, :body_angle) && !haskey(sim.stats, :body_y)
+            @test !haskey(sim.stats, :body_angle) && !haskey(sim.stats, :body_y) && !haskey(sim.stats, :body_wx) && !haskey(sim.stats, :body_tx)
             # the body is pushed towards the low pressure and the load falls as it gives way
             k = lastindex(sim.t)
             @test st(:body_x, k) > 1.004 && 0.05 < st(:body_vx, k) < 0.075 && 0.25 < st(:body_fx, k) < 0.45
@@ -596,6 +596,34 @@ end
             @test norm(b[:center][end] - SVector(0.45, 0.55)) < 1e-10 && abs(b[:angle][end]) < 1e-9
             @test all(k -> haskey(sim.stats, k), (:body_x, :body_y, :body_angle, :body_omega, :body_torque, :body_force))
             @test maximum(maximum(abs.(u - Um)) for u in sim.u[end]) < 1e-9
+        end
+    end
+    @testset "A free ball in a 3-D Euler shock: the rotational snapshot statistics are the metadata trajectory" begin
+        # a ball off the centre of a small cube, a pressure step across it: the fluid's load has a torque about the centre of mass
+        p = merge(euler_wall_base(; tmax = 0.02), Dict{Symbol, Any}(
+            :PDE_D => 3, :snapshots => 3, :Grid_randomness_factor => (0.0, 0.0, 0.0), :Grid_Ns => (10, 10, 10),
+            :Grid_domain => :shape, :Grid_mins => (0.0, 0.0, 0.0), :Grid_maxs => (1.0, 1.0, 1.0),
+            :Grid_shape => "Cuboid((T(0), T(0), T(0)), (T(1), T(1), T(1))) - free_body(Tagged(Ball((T(0.5), T(0.5), T(0.5)), T(0.2)), 7); density = 2, clearance = 0.05)",
+            :Grid_bc => BCD(1 => slip_wall(), 2 => slip_wall(), 3 => slip_wall(), 4 => slip_wall(), 5 => slip_wall(), 6 => slip_wall(), 7 => slip_wall()),
+            :IC_name => :riemann, :IC_uL => (1.0, 0.0, 0.0, 0.0, 1.0), :IC_uR => (0.5, 0.0, 0.0, 0.0, 0.2),
+            :IC_p0 => (0.5, 0.5, 0.5), :IC_n => (1.0, 0.3, 0.2)))
+        sim = run_direct_simulation(p)
+        @test sim !== nothing
+        if sim !== nothing
+            b = only(sim.metadata[:bodies])
+            @test all(k -> haskey(sim.stats, k), (:body_wx, :body_wy, :body_wz, :body_tx, :body_ty, :body_tz))
+            @test !haskey(sim.stats, :body_omega) && !haskey(sim.stats, :body_torque) && !haskey(sim.stats, :body_angle)
+            st(n, k) = first(sim.stats[n][k])
+            # the body's state at a snapshot time is that of the step it is in
+            for (k, t) in enumerate(sim.t)
+                j = findlast(<=(t), b[:time])
+                for (d, ax) in enumerate((:x, :y, :z))
+                    @test st(Symbol(:body_w, ax), k) == b[:angular_velocity][j][d]
+                    @test st(Symbol(:body_t, ax), k) == b[:torque][j][d]
+                end
+            end
+            @test maximum(norm, b[:torque]) > 0 && maximum(norm, b[:angular_velocity]) > 0   # not all zero
+            @test st(:body_tx, 1) == b[:torque][1][1]
         end
     end
     # (the runs on a state split over host parts are in sims_walls_devices.jl, group `units`)
