@@ -9,7 +9,9 @@ release may break.
 
 - New run key `:Wall_conservation`. `:auto` closes every diffuse wall left at the default with mirror hand-back where
   possible, otherwise with the pair closure or mirror-only (a log line gives the reason), and projects the plain
-  weights up to `:Wall_conservation_max_rows` rows (above it: hand-back with a warning and the measured defect).
+  weights up to `:Wall_conservation_max_rows` rows. Above it hand-back runs with unprojected plain weights: where the
+  plain pairs are not reciprocal (jittered clouds) mass leaks through them and a warning gives the measured defect; on
+  a reciprocal lattice an info line gives the measured defect.
   `:strict` has no fallback and no row limit: hand-back with projected plain weights, or an error. Both set the needed
   scheme keys, leave walls with an explicit closure and walls on unused tags as they are, and store the `:bgk_mass` and
   `:bgk_mass_drift` statistics with a mass-drift line at the end (a warning above 1e-3 in a closed domain; nothing is

@@ -452,8 +452,8 @@ function _report_wall_conservation(wc::_WallConservation, context::Dict, run, pg
             lo, hi = 0.5e-4 * defect.rel, 2e-3 * defect.rel
             remedy = wc.user_plain === false ?
                 "To project the plain weights, remove :Scheme_conservative_plain_weights => false" :
-                "To project the plain weights, raise :Wall_conservation_max_rows above $(wc.rows) (the cost grows like " *
-                "rows^2: 311 s measured at 1.5e5 jittered 3-D rows), set :Scheme_conservative_plain_weights => true, or " *
+                "To project the plain weights, raise :Wall_conservation_max_rows above $(wc.rows) (the cost was " *
+                "approximately quadratic in the rows on the sampled jittered 3-D clouds: 311 s at 1.5e5 rows), set :Scheme_conservative_plain_weights => true, or " *
                 "use :Wall_conservation => :strict"
             @warn line * ". Measured plain-pair defect $(_sci(defect.rel)) ($(defect.defective) of $(defect.pairs) plain pairs " *
                   "not opposing): mass leaks through the plain pairs, not round-off (seen in a few jittered test cases: " *

@@ -24,7 +24,7 @@ parameters, so any key below may appear in either place.
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
 | `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
 | `:Wall_conservation` | `:off` | BGK runs: a closure for every diffuse wall left at the default (`diffuse_wall(Tw)`), see [Wall conservation](@ref). `:off` (also without the key): the walls as given, nothing changes. `:auto`: mirror hand-back where the run allows it, otherwise the pair closure or mirror-only, with a log line naming the reason. `:strict`: hand-back with the projected plain weights, or an error (no fallback). Both store the `:bgk_mass` statistics when the volumes are stored. |
-| `:Wall_conservation_max_rows` | `200000` | With `:Wall_conservation => :auto`: the plain rows up to which the switch projects the plain weights (`Inf`: always; in every dimension). An error with `:off`; `:strict` projects whenever it closes walls, without a limit. A user-set `:Scheme_conservative_plain_weights` is kept (`true` projects, whatever the limit). |
+| `:Wall_conservation_max_rows` | `200000` | With `:Wall_conservation => :auto`: the plain rows up to which the switch projects the plain weights (`Inf`: always; in every dimension). An error with `:off`; `:strict` projects whenever it closes walls, without a limit. A user-set `:Scheme_conservative_plain_weights` is kept under `:auto` (`true` projects whatever the limit, `false` does not project); `:strict` refuses `false`. |
 
 For example, measure the fluid force on tag 1 of a 1-D domain with
 `:patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))`.
@@ -98,8 +98,8 @@ The summary line, for example:
 Wall conservation (:auto): hand-back on tags [1, 2, 3, 4], plain weights projected (1024 rows, geometry preparation 0.003 s), expected mass drift: round-off (set: :Grid_volumes => :mls, …)
 ```
 
-The time is that of the scheme's geometry preparation (the projection and the wall rows; the first run of a session
-includes compilation). After a fallback the line promises round-off only when every active diffuse wall closes its
+The time is that of the scheme's geometry preparation (the projection and the wall rows; it can include first-use
+compilation). After a fallback the line promises round-off only when every active diffuse wall closes its
 pairs (a mirror-only wall, also one you set with `:mirror_only`, rules it out), the plain weights are projected and the
 geometry is static; with open faces it says that the total mass also follows the flux through them.
 

@@ -18,7 +18,8 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   walls, hand-back with the plain-weight projection (no row limit), or an error naming the reason (no fallback); it
   refuses a user-set `:Scheme_conservative_plain_weights => false`. With no eligible wall on an active tag (every
   diffuse wall has an explicit closure, or the default walls have no boundary particle, e.g. a periodic axis) both
-  modes log one info line and run the walls as given. The global exclusions are checked before the grid, the walls on the active tags after it (an unused `:gas` or
+  modes log one info line and run the walls as given. An eligible wall without a boundary particle beside active ones
+  stays as given too and decides nothing (no fallback closure, no projection, not in the summary line). The global exclusions are checked before the grid, the walls on the active tags after it (an unused `:gas` or
   partially accommodating tag does not exclude hand-back; MUSCL2 with `:Scheme_moment_correction` still resolves to
   hand-back, HyperCloudCore applies the correction at order 1 only). The switch sets `:Grid_volumes => :mls`,
   `:Scheme_name => :MUSCL`, `:Scheme_order => 2`, `:Scheme_streamed => true` and `:Flux_name => :Rusanov` where the
@@ -27,9 +28,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   is built with HyperCloudCore's ring rule, one host pass without per-row allocations). Projection times measured on
   25 % jittered 3-D clouds (3 threads): 1.2 s at 9.3e3 rows, 36 s at 5.1e4, 311 s at 1.5e5; a least-squares fit of log
   time against log rows through these points has the exponent 2.0 and extrapolates to about 550 s at 2e5. Above the limit `:auto` runs hand-back with HyperCloudCore's
-  plain-pair tolerance and warns with the measured defect (`handback_plain_defect`; about 0.14 on the sampled 25 %
-  jittered clouds, round-off on lattices) and the drift range seen in a few jittered test cases (0.5e-4…2e-3 × defect
-  per unit time; it depends on the flow and is not a bound). The summary reports the projection's rows and the time of the
+  plain-pair tolerance and measures the plain-pair defect (`handback_plain_defect`). Where plain pairs fail the
+  round-off check (about 0.14 on the sampled 25 % jittered clouds) mass leaks through them, so the round-off claim
+  does not hold: it warns with the measured defect and the drift range seen in a few jittered test cases (0.5e-4…2e-3 ×
+  defect per unit time; it depends on the flow and is not a bound). Where they are reciprocal (lattices) the summary
+  stays an info line with the measured defect. The summary reports the projection's rows and the time of the
   geometry preparation (it can include first-use compilation; also when the user set the key; omitted where it is not
   measured, e.g. on a split state) and, with open faces, that the wall balance is exact while the total mass follows
   the open-face flux. After a fallback it promises round-off only when every active diffuse wall closes its pairs
