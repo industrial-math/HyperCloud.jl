@@ -115,9 +115,13 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             context[:Domain] = geom
             context[:WeightConf] = conf.Weight
             pg = _build_grid(run, conf.Grid, context)    # also sets context[:Grid]
-            if handback
-                # (the switch: its fallback when the active tags exclude hand-back)
-                wc === nothing ? _check_handback_grid(pg, run.eq) : (handback = _check_resolved_grid!(wc, pg, run.eq, params))
+            if wc !== nothing
+                # (the switch: the active tags, hand-back's checks on them, its fallback when they exclude hand-back)
+                checked = handback
+                handback = _check_resolved_grid!(wc, pg, run.eq, conf, params)
+                checked && _check_wall_ops(run.eq, geom)
+            elseif handback
+                _check_handback_grid(pg, run.eq)
                 _check_wall_ops(run.eq, geom)
             end
             adaptivity = build_adaptivity(conf.Adapt, context)
@@ -136,7 +140,6 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             handback && !(context[:MOOD].criterion isa HyperCloudCore.NoMOOD) &&
                 throw(ArgumentError("mirror_handback requires disabled MOOD (:MOOD_criterion => :none)"))
             context[:Scheme]  = build_scheme(scheme_conf, context)
-            wc === nothing || _report_wall_conservation(wc, context, run, pg)
 
             # 4. Time Stepper and initial state
             # (`run`, `pg`, … are not inferred here: the stepper and the solve are called through an inference barrier, so
@@ -144,6 +147,8 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
             # `_build_stepper!` and `_solve` with abstract arguments, down through `solve_equation`: ~190 s of compilation
             # at the first run of a session, ~300 GiB allocated, whatever the run.)
             stepper = Base.inferencebarrier(_build_stepper!)(context, run, conf, params, pg, IC, adaptivity)
+            # (the switch's summary, after the final buffer sizes: its geometry preparation is the first step's)
+            wc === nothing || _report_wall_conservation(wc, context, run, pg)
             _log_memory(context)
 
             # 5. Time Settings
@@ -163,7 +168,7 @@ function _run(params::ParamDict, physics::_Physics)::Union{AbstractSimData, Noth
                 show_progress = _PROGRESS_BAR[], progress_interval = _PROGRESS_INTERVAL[],
                 checkpoint = ck, params = user_params, xmins = geom.mins, xmaxs = geom.maxs)
             @info "$(_finished(run)) finished in $(round(sim_data.stats[:Runtime][1], digits=2)) seconds."
-            _record_mass!(sim_data, run.eq, user_params, pg)
+            wc === nothing || _record_mass!(sim_data, run.eq, user_params, wc)
             record_memory!(sim_data, context)
 
             remove_checkpoint(ck)                              # the run is done

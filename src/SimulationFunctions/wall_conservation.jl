@@ -1,32 +1,35 @@
 # =========================================================================
 # `:Wall_conservation`: one switch for a closed-vessel mass balance at the diffuse walls
 # =========================================================================
-# `:off` (the value without the key: nothing here runs, no parameter or result changes), `:auto`, `:strict`. With `:auto`
-# or `:strict`, every diffuse wall left at the default (`diffuse_wall(θ)`, `conservative = false`) gets a closure; walls
-# with an explicit closure (`true`, `:mirror_handback`, `:mirror_only`) stay as they are. All decisions are made once,
-# on the host, before the first step (T213 §4, candidate C4):
+# `:off` (the value without the key: nothing here runs, no parameter, log, statistic or result changes), `:auto`,
+# `:strict`. With `:auto` or `:strict`, every diffuse wall left at the default (`diffuse_wall(θ)`, `conservative =
+# false`) is eligible and gets a closure; walls with an explicit closure (`true`, `:mirror_handback`, `:mirror_only`)
+# stay as they are. All decisions are made once, on the host, before the first step (T213 §4, candidate C4):
 #
-#   1. mirror hand-back (`:mirror_handback`) when the run is in its scope (`_check_handback_options` before the grid,
-#      `_check_handback_grid` after it: single-gas static BGK, fixed-temperature fully accommodating walls, open faces
+#   1. mirror hand-back (`:mirror_handback`) when the run is in its scope (the global exclusions before the grid,
+#      `_check_handback_options` and `_handback_blocker`; the walls themselves on the active tags after it,
+#      `_check_resolved_grid!`: single-gas static BGK, fixed-temperature fully accommodating walls, open faces
 #      `FixedDirichlet`/`OutflowBC`, streamed MUSCL2, Rusanov/AlignedRusanov, MLS volumes, MOOD off, one device, no
 #      `:Boundary_open_flow`, no movers or adaptivity);
-#   2. otherwise (`:auto` only) the pair closure (`conservative = true`) with plain weights where it applies, with one
-#      warning that it biases the tangential wall momentum and why hand-back was not used;
-#   3. otherwise mirror-only, with one warning.
+#   2. otherwise (`:auto` only) the pair closure (`conservative = true`) where HyperCloudCore accepts it, with one
+#      log line that it biases the tangential wall momentum and why hand-back was not used;
+#   3. otherwise mirror-only (the reason per tag in that line).
 #
-# `:strict` is hand-back or an error naming the reason, and always projects the plain weights. Before the run the switch
-# sets the keys hand-back needs where the user did not set them (`_WALL_CONSERVATION_DEFAULTS`); a user-set value that
-# excludes hand-back makes `:auto` fall back and `:strict` fail. Plain weights (`:Scheme_conservative_plain_weights`) are
-# projected up to `:Wall_conservation_max_rows` plain rows (estimated before the flux is built, `_plain_rows`); above
-# it `:auto` runs hand-back with HyperCloudCore's plain-pair tolerance and warns with the measured defect.
+# `:strict`: for the eligible walls, hand-back with the plain-weight projection, or an error naming the reason. Before
+# the run the switch sets the keys hand-back needs where the user did not set them (`_WALL_CONSERVATION_DEFAULTS`); a
+# user-set value that excludes hand-back makes `:auto` fall back and `:strict` fail. Plain weights
+# (`:Scheme_conservative_plain_weights`) are projected up to `:Wall_conservation_max_rows` plain rows (counted before
+# the flux is built, `_plain_rows`); above it `:auto` runs hand-back with HyperCloudCore's plain-pair tolerance and
+# warns with the measured defect. With the switch the run also records the `:bgk_mass` statistic and logs the mass
+# drift at its end (`_record_mass!`).
 
 const _WALL_CONSERVATION_MODES = (:off, :auto, :strict)
 
 """
 The default of `:Wall_conservation_max_rows`: the plain rows up to which `:Wall_conservation => :auto` projects the plain
 weights. Measured on 25 % jittered 3-D clouds (HyperCloudCore's projection, 3 threads): 1.2 s at 9.3e3 rows, 36 s at
-5.1e4, 311 s at 1.5e5, growing like rows^1.8, so 2e5 rows is about ten minutes. Lattice clouds are much cheaper (their
-weights are already reciprocal: 0.9 s at 5.1e4 rows).
+5.1e4, 311 s at 1.5e5; a fit `rows^1.8` through these points extrapolates to about ten minutes at 2e5 rows. Lattice
+clouds are much cheaper (their weights are already reciprocal: 0.9 s at 5.1e4 rows).
 """
 const WALL_CONSERVATION_MAX_ROWS = 200_000
 
@@ -40,16 +43,24 @@ mutable struct _WallConservation
     mode::Symbol
     max_rows::Float64
     set::Vector{Pair{Symbol, Any}}        # the keys the switch set
-    candidates::Vector{Int}               # the tags of the diffuse walls left at the default
+    candidates::Vector{Int}               # the tags of the eligible walls (diffuse, left at the default)
+    unsupported::Vector{Pair{Int, String}}  # candidates hand-back cannot close (checked on the active tags after the grid)
     closure::Symbol                       # :handback, :fallback (pair and/or mirror per tag), :none (nothing to close)
     reason::Union{Nothing, String}        # why hand-back was not used
     pair::Vector{Int}                     # candidates closed by the pair closure
     mirror::Vector{Pair{Int, String}}     # candidates left mirror-only, with the reason
     explicit_handback::Bool               # the user's own `:mirror_handback` walls
-    rows::Int                             # the plain rows (estimate, before the flux), -1: not estimated
-    projected::Bool                       # the switch enabled the projection
+    mover::Symbol                         # `:Grid_mover` (`:none`: a static cloud)
+    split::Bool                           # the state is split over devices (`:PDE_devices`)
+    shared::Vector{Int}                   # `:Flux_shared_wall_tags`
+    active::Vector{Int}                   # the tags of the boundary particles (after the grid)
+    open::Bool                            # an active tag is not a wall (an open face), or `:Boundary_open_flow`
+    walls::Bool                           # an active tag is a diffuse wall
+    rows::Int                             # the plain rows (counted before the flux), -1: not counted
+    projected::Bool                       # the plain weights are projected
+    user_plain::Union{Nothing, Bool}      # `:Scheme_conservative_plain_weights` as the user set it (`nothing`: not set)
     plain_note::String                    # why the plain weights are not projected ("" when they are)
-    seconds::Float64                      # the time of the projection (NaN: not measured)
+    seconds::Float64                      # the time of the geometry preparation (NaN: not measured)
 end
 
 """
@@ -72,6 +83,9 @@ function _wall_conservation(params::ParamDict)
     end
     _is_bgk(params) ||
         throw(ArgumentError(":Wall_conservation => $(repr(mode)) closes diffuse walls, which need a BGK run (:PDE_name => :bgk or :bgk_mixture)"))
+    mode === :strict && get(params, :Scheme_conservative_plain_weights, nothing) === false &&
+        throw(ArgumentError(":Wall_conservation => :strict projects the plain weights, which :Scheme_conservative_plain_weights => false " *
+                            "turns off: remove that key, or use :Wall_conservation => :auto"))
     run_params = copy(params)
     set = Pair{Symbol, Any}[]
     for (key, value) in _WALL_CONSERVATION_DEFAULTS
@@ -79,7 +93,8 @@ function _wall_conservation(params::ParamDict)
         run_params[key] = value
         push!(set, key => value)
     end
-    wc = _WallConservation(mode, Float64(limit), set, Int[], :none, nothing, Int[], Pair{Int, String}[], false, -1, false, "", NaN)
+    wc = _WallConservation(mode, Float64(limit), set, Int[], Pair{Int, String}[], :none, nothing, Int[], Pair{Int, String}[],
+                           false, :none, false, Int[], Int[], false, false, -1, false, nothing, "", NaN)
     return wc, run_params
 end
 
@@ -95,9 +110,20 @@ _with_policy(bc::MirrorBC{Q, F, B}, policy::_DiffuseWallPolicy) where {Q, F, B} 
 
 _set_policy!(bc_map, tags, policy) = foreach(tag -> bc_map[tag] = _with_policy(bc_map[tag], policy), tags)
 
-# Why mirror hand-back cannot close this run, from what is known before the grid (`nothing`: in scope so far). The
-# runner's own checks name the key; what they leave to the grid or to HyperCloudCore is checked here.
-function _handback_blocker(wc::_WallConservation, geom, eq, conf, params::ParamDict)
+# The state is split over more than one device (`:PDE_devices`, as `_check_handback_options` reads it)
+function _split_devices(conf)
+    devices = get(conf.PDE, :devices, nothing)
+    return (devices isa Integer && devices > 1) || (devices isa AbstractVector && length(devices) > 1)
+end
+
+# The scheme namespace the run builds its scheme from (the block form's defaults included)
+_effective_scheme(conf, params::ParamDict) =
+    _block_width(conf.PDE) > 0 ? _block_scheme_conf(params) : extract_namespace(params, :Scheme)
+
+# Why mirror hand-back cannot close this run at all, from what is known before the grid (`nothing`: in scope so far):
+# the global exclusions (the runner's own option checks name the key). The walls are checked on the active tags after
+# the grid (`_check_resolved_grid!`).
+function _handback_blocker(geom, eq, conf, params::ParamDict)
     try
         _check_handback_options(conf, params)
     catch e
@@ -107,21 +133,23 @@ function _handback_blocker(wc::_WallConservation, geom, eq, conf, params::ParamD
     eq isa BGKEquation || return "mirror_handback requires single-gas BGK (:PDE_name => :bgk)"
     (HyperCloudCore.has_moving_pieces(geom) || HyperCloudCore.has_free_bodies(geom)) &&
         return "mirror_handback requires static geometry (no moving pieces or free bodies)"
-    get(extract_namespace(params, :Scheme), :moment_correction, false) === true &&
-        return "mirror_handback requires MUSCL2 without :Scheme_moment_correction"
-    for tag in wc.candidates
-        support = _handback_wall_support(geom.bc_map[tag].op, eq)
-        support === true || return "mirror_handback on tag $tag $support"
-    end
     return nothing
 end
 
-# Why the pair closure cannot close the default wall of `tag` (`nothing`: it can)
-function _pair_blocker(wall::DiffuseWall, tag, params::ParamDict)
+# Why the pair closure cannot close the eligible wall of `tag` (`nothing`: it can). What HyperCloudCore's `wall_faces`
+# and its split stepper accept: no wall faces on a moving cloud; on a state split over devices only prescribed static
+# faces (no `:gas` wall, no wall on a moving piece: their emission is local).
+function _pair_blocker(wc::_WallConservation, geom, tag, conf, params::ParamDict)
+    wall = geom.bc_map[tag].op::DiffuseWall
+    wc.mover === :none ||
+        return "the cloud moves (:Grid_mover => $(repr(wc.mover))): HyperCloudCore has no wall faces on a moving cloud"
     wall.accommodation == 1 || return "accommodation $(wall.accommodation) < 1"
-    _gas_wall(wall) && HyperCloudCore.wall_velocity_field(wall) !== nothing &&
-        return "a `:gas` wall with a velocity field"
-    name = get(extract_namespace(params, :Scheme), :name, nothing)
+    gas, moving = _gas_wall(wall), HyperCloudCore._piece_of_tag(geom, Int(tag)) != 0
+    gas && HyperCloudCore.wall_velocity_field(wall) !== nothing && return "a `:gas` wall with a velocity field"
+    wc.split && (gas || moving) &&
+        return "$(gas ? "a `:gas` wall" : "a wall on a moving piece") needs a local emission, which HyperCloudCore " *
+               "refuses on a state split over devices (:PDE_devices)"
+    name = get(_effective_scheme(conf, params), :name, nothing)
     name === :MUSCL || return "the scheme $(repr(name)) has no wall faces (they need :Scheme_name => :MUSCL)"
     flow = get(params, :Boundary_open_flow, nothing)
     flow isa AbstractDict && get(flow, :force_tag, nothing) == tag &&
@@ -129,67 +157,104 @@ function _pair_blocker(wall::DiffuseWall, tag, params::ParamDict)
     return nothing
 end
 
-# The fallback of `:auto`: the pair closure on every default wall it applies to, mirror-only on the others
-function _fall_back!(wc::_WallConservation, bc_map, reason::String, params::ParamDict)
+# The fallback of `:auto`: the pair closure on every eligible wall it applies to, mirror-only on the others
+function _fall_back!(wc::_WallConservation, geom, reason::String, conf, params::ParamDict)
     wc.closure = :fallback
     wc.reason = reason
     empty!(wc.pair); empty!(wc.mirror)
     for tag in wc.candidates
-        why = _pair_blocker(bc_map[tag].op, tag, params)
+        why = _pair_blocker(wc, geom, tag, conf, params)
         why === nothing ? push!(wc.pair, tag) : push!(wc.mirror, tag => why)
     end
-    _set_policy!(bc_map, wc.candidates, _MirrorOnly)       # (back from a tentative hand-back)
-    _set_policy!(bc_map, wc.pair, _Pairwise)
+    _set_policy!(geom.bc_map, wc.candidates, _MirrorOnly)       # (back from a tentative hand-back)
+    _set_policy!(geom.bc_map, wc.pair, _Pairwise)
     return wc
 end
+
+_strict_error(reason) = ArgumentError(":Wall_conservation => :strict: mirror hand-back cannot close this run: $reason " *
+                                      "(:Wall_conservation => :auto falls back to the pair closure)")
 
 """
     _resolve_walls!(wc, geom, eq, conf, params)
 
-Before the grid: the candidates (the default diffuse walls of the domain's conditions) and the closure from what the
-configuration shows. Hand-back is set on the candidates tentatively (the grid decides on the active tags,
-`_check_resolved_grid!`). `geom` has a `bc_map` of its own (`_own_bc_map`).
+Before the grid: the candidates (the eligible walls: diffuse walls of the domain's conditions left at the default) and
+the closure from what the configuration shows (the global exclusions). Hand-back is set tentatively on the candidates
+whose walls it supports; the grid decides on the active tags (`_check_resolved_grid!`). `geom` has a `bc_map` of its
+own (`_own_bc_map`).
 """
 function _resolve_walls!(wc::_WallConservation, geom, eq, conf, params::ParamDict)
     bc_map = geom.bc_map
     wc.candidates = sort!([Int(tag) for (tag, bc) in bc_map if _default_diffuse(bc)])
     wc.explicit_handback = any(_handback_bc, values(bc_map))
+    wc.mover = get(conf.Grid, :mover, :none)
+    wc.split = _split_devices(conf)
+    shared = get(conf.Flux, :shared_wall_tags, ())
+    wc.shared = shared isa Tuple ? Int[Int(t) for t in shared] : Int[]
     if isempty(wc.candidates)
         wc.closure = :none
         return wc
     end
-    reason = _handback_blocker(wc, geom, eq, conf, params)
+    reason = _handback_blocker(geom, eq, conf, params)
     if reason === nothing
         wc.closure = :handback
-        _set_policy!(bc_map, wc.candidates, _MirrorHandback)
+        for tag in wc.candidates
+            support = _handback_wall_support(bc_map[tag].op, eq)
+            support === true || push!(wc.unsupported, tag => "mirror_handback on tag $tag $support")
+        end
+        _set_policy!(bc_map, setdiff(wc.candidates, first.(wc.unsupported)), _MirrorHandback)
     else
-        wc.mode === :strict &&
-            throw(ArgumentError(":Wall_conservation => :strict: mirror hand-back cannot close this run: $reason " *
-                                "(:Wall_conservation => :auto falls back to the pair closure)"))
-        _fall_back!(wc, bc_map, reason, params)
+        wc.mode === :strict && throw(_strict_error(reason))
+        _fall_back!(wc, geom, reason, conf, params)
     end
     return wc
 end
 
-"""
-    _check_resolved_grid!(wc, pg, eq, params) -> Bool
-
-After the grid: hand-back's checks on the active tags (`_check_handback_grid`). A failed check is an error for
-`:strict` and for the user's own hand-back walls, and the fallback for `:auto` (the walls are replaced in the grid's
-`bc_map`, which is the switch's own). Returns whether the run still uses hand-back.
-"""
-function _check_resolved_grid!(wc::_WallConservation, pg, eq, params::ParamDict)
-    wc.closure === :handback || return wc.explicit_handback
-    try
-        _check_handback_grid(pg, eq)
-    catch e
-        e isa ArgumentError || rethrow()
-        (wc.mode === :strict || wc.explicit_handback) &&
-            throw(ArgumentError(":Wall_conservation => $(repr(wc.mode)): mirror hand-back cannot close this run: $(e.msg)"))
-        _fall_back!(wc, pg.geometry.bc_map, e.msg, params)
-        return false
+# The tags of the boundary particles of the grid (host copies of the tags and the boundary flags)
+function _active_tags(pg)
+    N = pg.meta.N
+    tags, boundary = host_view(pg.core.tags, N), host_view(pg.core.is_boundary, N)
+    active = Set{Int}()
+    @inbounds for i in 1:N
+        boundary[i] && push!(active, Int(tags[i]))
     end
-    return true
+    return sort!(collect(active))
+end
+
+"""
+    _check_resolved_grid!(wc, pg, eq, conf, params) -> Bool
+
+After the grid: the active tags, and hand-back's checks of the walls on them (the wall support of the eligible walls,
+`_check_handback_grid`). A failed check is an error for `:strict` and for the user's own hand-back walls, and the
+fallback for `:auto` (the walls are replaced in the grid's `bc_map`, which is the switch's own). Returns whether the
+run uses hand-back.
+"""
+function _check_resolved_grid!(wc::_WallConservation, pg, eq, conf, params::ParamDict)
+    bc_map = pg.geometry.bc_map
+    wc.active = _active_tags(pg)
+    wc.open = haskey(params, :Boundary_open_flow) || any(tag -> !(get(bc_map, tag, nothing) isa MirrorBC), wc.active)
+    wc.walls = any(tag -> (bc = get(bc_map, tag, nothing); bc isa MirrorBC && bc.op isa DiffuseWall), wc.active)
+    # (the fallback again with the grid's geometry: the moving piece of each tag is known from the grid on)
+    wc.closure === :fallback && _fall_back!(wc, pg.geometry, wc.reason, conf, params)
+    if wc.closure !== :handback
+        wc.explicit_handback && _check_handback_grid(pg, eq)      # (the user's own hand-back walls: their errors)
+        return wc.explicit_handback
+    end
+    i = findfirst(((tag, _),) -> tag in wc.active, wc.unsupported)
+    reason = i === nothing ? nothing : last(wc.unsupported[i])
+    if reason === nothing
+        try
+            _check_handback_grid(pg, eq)
+        catch e
+            e isa ArgumentError || rethrow()
+            reason = e.msg
+        end
+    end
+    reason === nothing && return true
+    wc.mode === :strict && throw(_strict_error(reason))
+    wc.explicit_handback &&
+        throw(ArgumentError(":Wall_conservation => :auto: the mirror_handback walls of :Grid_bc cannot close this run: $reason"))
+    _fall_back!(wc, pg.geometry, reason, conf, params)
+    return false
 end
 
 # The tags of the walls that close their pairs (hand-back or pair closure: the closing tags of HyperCloudCore's
@@ -204,29 +269,61 @@ The plain rows of the plain-weight projection: the interior particles outside th
 the walls of the tags `closing` (layer: an interior particle with a ghost of a closing tag in its stencil; band and
 outer ring: one and two stencil hops further in). This is HyperCloudCore's role assignment (`_wall_layer_body!`,
 `_wall_ring_body!`) repeated on the host before the flux is built, so it counts the rows the projection solves for
-exactly; it costs one pass over the neighbour lists. Without a closing tag every interior particle is plain.
+exactly; it costs one pass over the neighbour lists (host copies of the tags, the boundary flags, the ranges and the
+used neighbour slots on a device grid). Without a closing tag every interior particle is plain.
 """
 function _plain_rows(pg, closing)
     N = pg.meta.N
-    boundary, tags = host_view(pg.core.is_boundary, N), host_view(pg.core.tags, N)
-    ranges = collect(host_view(pg.neighbor.ranges, N))
-    slots = maximum(r -> isempty(r) ? 0 : last(r), ranges; init = 0)
-    indices = host_view(pg.neighbor.indices, slots)
+    boundary, tags, ranges = host_view(pg.core.is_boundary, N), host_view(pg.core.tags, N), host_view(pg.neighbor.ranges, N)
+    slots = 0
+    @inbounds for r in ranges
+        isempty(r) || (slots = max(slots, last(r)))
+    end
+    closes = zeros(Bool, maximum(closing; init = 0))
+    foreach(tag -> tag >= 1 && (closes[tag] = true), closing)
+    return _count_plain_rows(boundary, tags, ranges, host_view(pg.neighbor.indices, slots), closes)
+end
+
+# The counting of `_plain_rows` on host arrays (no allocation inside the loops: two role vectors)
+function _count_plain_rows(boundary::AbstractVector{Bool}, tags::AbstractVector, ranges::AbstractVector,
+                           indices::AbstractVector, closes::Vector{Bool})
+    N = length(boundary)
     role = zeros(UInt8, N)
-    closes = Set{Int}(closing)
-    for p in 1:N
+    @inbounds for p in 1:N
         boundary[p] && continue
-        any(k -> (j = indices[k]; boundary[j] && Int(tags[j]) in closes), ranges[p]) && (role[p] = 0x02)
-    end
-    for (from, to) in ((0x02, 0x01), (0x01, 0x03))
-        next = copy(role)
-        for p in 1:N
-            (boundary[p] || role[p] != 0) && continue
-            any(k -> role[indices[k]] == from, ranges[p]) && (next[p] = to)
+        for k in ranges[p]
+            j = indices[k]
+            boundary[j] || continue
+            t = Int(tags[j])
+            if 1 <= t <= length(closes) && closes[t]
+                role[p] = 0x02
+                break
+            end
         end
-        role = next
     end
-    return count(p -> !boundary[p] && role[p] == 0, 1:N)
+    next = copy(role)
+    _next_ring!(next, role, boundary, ranges, indices, 0x02, 0x01)
+    copyto!(role, next)
+    _next_ring!(next, role, boundary, ranges, indices, 0x01, 0x03)
+    plain = 0
+    @inbounds for p in 1:N
+        (!boundary[p] && next[p] == 0x00) && (plain += 1)
+    end
+    return plain
+end
+
+# One ring further in: the unassigned interior particles with a neighbour of role `from` get `to` (in `next`)
+function _next_ring!(next::Vector{UInt8}, role::Vector{UInt8}, boundary, ranges, indices, from::UInt8, to::UInt8)
+    @inbounds for p in eachindex(role)
+        (boundary[p] || role[p] != 0x00) && continue
+        for k in ranges[p]
+            if role[indices[k]] == from
+                next[p] = to
+                break
+            end
+        end
+    end
+    return next
 end
 
 # Why the plain weights cannot be projected for this run (`nothing`: they can; `_check_conservative_plain_weights`)
@@ -244,18 +341,25 @@ end
 """
     _plan_plain_weights!(wc, params, context, run, pg, adaptivity)
 
-After the grid, before the flux: whether the switch projects the plain weights (`params`, the run's own copy, gets
-`:Scheme_conservative_plain_weights => true`) and, for hand-back without the projection under `:auto`, HyperCloudCore's
-plain-pair tolerance (`context[:HandbackPlainTolerance]`, read by `_run_flux`). A user-set key is kept.
+After the grid, before the flux: whether the plain weights are projected (the switch sets
+`:Scheme_conservative_plain_weights => true` in `params`, the run's own copy; a user-set `true` is kept and counted)
+and, for hand-back without the projection under `:auto`, HyperCloudCore's plain-pair tolerance
+(`context[:HandbackPlainTolerance]`, read by `_run_flux`). A user-set `false` is kept under `:auto` (`:strict` refuses
+it before the run).
 """
 function _plan_plain_weights!(wc::_WallConservation, params::ParamDict, context::Dict, run, pg, adaptivity)
     closing = _closing_tags(pg.geometry.bc_map)
     (wc.closure === :none || isempty(closing)) && return wc
     handback = wc.closure === :handback
     user = get(params, :Scheme_conservative_plain_weights, nothing)
-    if user !== nothing
-        user === true || (wc.plain_note = "the projection is off (:Scheme_conservative_plain_weights => $(repr(user)))")
+    wc.user_plain = user isa Bool ? user : nothing
+    if user === true
+        wc.rows = _plain_rows(pg, closing)
+        wc.projected = true
+    elseif user !== nothing
+        wc.plain_note = "the projection is off (:Scheme_conservative_plain_weights => $(repr(user)), set by the user)"
     elseif (why = _projection_blocker(params, run, pg, adaptivity)) !== nothing
+        wc.mode === :strict && throw(_strict_error(why))
         wc.plain_note = "no plain-weight projection: " * why
     else
         wc.rows = _plain_rows(pg, closing)
@@ -263,68 +367,102 @@ function _plan_plain_weights!(wc::_WallConservation, params::ParamDict, context:
             params[:Scheme_conservative_plain_weights] = true
             wc.projected = true
         else
-            wc.plain_note = "plain-weight projection skipped: $(wc.rows) plain rows (estimate) > the limit " *
+            wc.plain_note = "plain-weight projection skipped: $(wc.rows) plain rows > the limit " *
                             "$(_count(wc.max_rows)) of :Wall_conservation_max_rows"
         end
     end
-    # (hand-back without the projection: `:strict` keeps HyperCloudCore's error for non-opposing plain pairs, `:auto`
-    # runs on and reports the measured defect)
-    handback && !wc.projected && user !== true && wc.mode === :auto && (context[:HandbackPlainTolerance] = Inf)
+    # (hand-back without the projection under `:auto`: run on and report the measured defect)
+    handback && !wc.projected && (context[:HandbackPlainTolerance] = Inf)
     return wc
 end
 
 _count(x::Real) = isfinite(x) ? string(round(Int, x)) : "Inf"
 _tags(pairs::Vector{<:Pair}) = _tag_list(first.(pairs))
+# `tag => reason` pairs grouped by the reason, in the order of the first tag of each reason
+_by_reason(pairs) = [r => [t for (t, q) in pairs if q == r] for r in unique(last.(pairs))]
+_seconds(s) = isnan(s) ? "" : ", $(round(s; sigdigits = 3)) s"
+
+# The mass statement of a conserving closure: round-off in a closed domain; with open faces the wall balance only
+_conserving(wc::_WallConservation) =
+    wc.open ? "wall mass balance exact to round-off, the total mass follows the flux through the open faces" :
+              "expected mass drift: round-off"
 
 """
     _report_wall_conservation(wc, context, run, pg)
 
-After the scheme: prepares the scheme's geometry once when the switch projects or hand-back runs (the projection and
-the plain-pair defect; the first step finds them prepared), and logs the summary line of the switch: the closure per tag,
-the projection (rows, seconds), the expected mass drift, and the warnings of the fallbacks and of a skipped projection.
+After the stepper (the final sizes of the buffers, `_exact_sizes!` and `reserve!`): prepares the scheme's geometry once
+when the plain weights are projected or hand-back runs (the projection and the plain-pair defect; the first step finds
+them prepared), and logs the summary line of the switch: the closure per active tag, the projection (rows, seconds),
+the expected mass behaviour, and the warnings of the fallbacks and of a skipped projection.
 """
 function _report_wall_conservation(wc::_WallConservation, context::Dict, run, pg)
     head = "Wall conservation ($(repr(wc.mode)))"
     setkeys = isempty(wc.set) ? "" : " (set: " * join(("$(repr(k)) => $(repr(v))" for (k, v) in wc.set), ", ") * ")"
     if wc.closure === :none
-        @info "$head: no diffuse wall left at the default closure; nothing to close$setkeys."
+        @info "$head: no diffuse wall left at the default closure, nothing to close (walls with an explicit closure keep " *
+              "it)$setkeys."
         return nothing
     end
     scheme = context[:Scheme]
     prepare = !(run isa _DeviceRun) && scheme isa MUSCL && (wc.projected || wc.closure === :handback)
     prepare && (wc.seconds = @elapsed HyperCloudCore.prepare_geometry!(scheme, pg))
-    plain = wc.projected ? "plain weights projected ($(wc.rows) rows, $(round(wc.seconds; sigdigits = 3)) s)" : wc.plain_note
+    plain = wc.projected ?
+        "plain weights projected ($(wc.rows) rows$(_seconds(wc.seconds))$(wc.user_plain === true ? ", :Scheme_conservative_plain_weights set by the user" : ""))" :
+        wc.plain_note
+    bc_map = pg.geometry.bc_map
     if wc.closure === :handback
-        tags = sort!(filter(tag -> _handback_bc(pg.geometry.bc_map[tag]), collect(keys(pg.geometry.bc_map))))
-        defect = isdefined(HyperCloudCore, :handback_plain_defect) ? HyperCloudCore.handback_plain_defect(scheme) : nothing
+        tags = filter(tag -> _handback_bc(get(bc_map, tag, nothing)), wc.active)
+        # (HyperCloudCore >= 0.12.6)
+        defect = prepare && isdefined(HyperCloudCore, :handback_plain_defect) ? HyperCloudCore.handback_plain_defect(scheme) : nothing
         line = "$head: hand-back on tags $(_tag_list(tags)), $plain"
         if wc.projected || defect === nothing || defect.defective == 0
-            @info line * ", expected mass drift: round-off" *
+            @info line * ", " * _conserving(wc) *
                   (defect === nothing || wc.projected ? "" : " (measured plain-pair defect $(_sci(defect.rel)): reciprocal plain pairs)") * "$setkeys."
         else
             lo, hi = 0.5e-4 * defect.rel, 2e-3 * defect.rel
+            remedy = wc.user_plain === false ?
+                "To project the plain weights, remove :Scheme_conservative_plain_weights => false" :
+                "To project the plain weights, raise :Wall_conservation_max_rows above $(wc.rows) (the cost grows like " *
+                "rows^1.8: 311 s measured at 1.5e5 jittered 3-D rows), set :Scheme_conservative_plain_weights => true, or " *
+                "use :Wall_conservation => :strict"
             @warn line * ". Measured plain-pair defect $(_sci(defect.rel)) ($(defect.defective) of $(defect.pairs) plain pairs " *
-                  "not opposing): mass leaks through the plain pairs, expected drift about $(_sci(lo))…$(_sci(hi)) per unit " *
-                  "time (0.5e-4…2e-3 × defect, measured on jittered clouds), not round-off. To project the plain weights, " *
-                  "raise :Wall_conservation_max_rows above the estimated rows (cost grows like rows^1.8: ~5 min at 1.5e5 " *
-                  "jittered 3-D rows), set :Scheme_conservative_plain_weights => true, or use :Wall_conservation => :strict$setkeys."
+                  "not opposing): mass leaks through the plain pairs, not round-off (seen in a few jittered test cases: " *
+                  "about $(_sci(lo))…$(_sci(hi)) relative drift per unit time, 0.5e-4…2e-3 × defect; it depends on the flow " *
+                  "and is not a bound). $remedy$setkeys."
         end
         return nothing
     end
-    # the fallback of `:auto`
+    # the fallback of `:auto` (the active tags per closure)
     D = get_D(run.eq)
+    pair = filter(tag -> tag in wc.active && !(tag in wc.shared), wc.pair)
+    shared = filter(tag -> tag in wc.active && tag in wc.shared, wc.pair)
+    mirror = filter(((tag, _),) -> tag in wc.active, wc.mirror)
     parts = String[]
-    isempty(wc.pair) || push!(parts, "pair closure on tags $(_tag_list(wc.pair)) ($plain)")
-    isempty(wc.mirror) ||
-        push!(parts, "mirror-only on tags $(_tags(wc.mirror)) (" * join(("tag $t: $r" for (t, r) in wc.mirror), "; ") * ")")
+    isempty(pair) || push!(parts, "pair closure on tags $(_tag_list(pair))")
+    isempty(shared) || push!(parts, "shared-emission closure (:Flux_shared_wall_tags) on tags $(_tag_list(shared))")
+    isempty(pair) && isempty(shared) || (parts[end] *= " ($plain)")
+    isempty(mirror) ||
+        push!(parts, "mirror-only on tags $(_tags(mirror)) (" *
+                     join(("$(length(ts) == 1 ? "tag $(only(ts))" : "tags $(_tag_list(ts))"): $r"
+                           for (r, ts) in _by_reason(mirror)), "; ") * ")")
+    isempty(parts) && push!(parts, "no eligible wall on an active tag")
     msg = "$head: " * join(parts, "; ") * ". Hand-back is not used: $(wc.reason)."
-    isempty(wc.pair) || D < 2 ||
-        (msg *= " The pair closure conserves mass but biases the tangential wall momentum (about +39 % wall drag at walls " *
-                "at rest with gas flowing along them; also at a sliding lid).")
-    isempty(wc.mirror) ||
+    if !isempty(pair) || !isempty(shared)
+        static = !HyperCloudCore._is_moving(pg)
+        msg *= wc.projected && static && isempty(mirror) ?
+            " The closing walls balance their pairs: $(_conserving(wc))." :
+            " The closing walls balance their pairs, but the total mass is not conserved to round-off here (" *
+            join(filter(!isempty, [isempty(mirror) ? "" : "mirror-only walls",
+                                   wc.projected ? "" : "plain weights not projected",
+                                   static ? "" : "moving geometry"]), ", ") * ")."
+    end
+    isempty(pair) || D < 2 ||
+        (msg *= " The pair closure biases the tangential wall momentum (about +39 % wall drag at walls at rest with gas " *
+                "flowing along them; also at a sliding lid).")
+    isempty(mirror) ||
         (msg *= " Mirror-only walls do not conserve mass (1e-5…5e-4 relative drift per unit time measured in a closed box).")
     msg *= " " * _WALL_GUIDE * setkeys
-    D < 2 && isempty(wc.mirror) ? (@info msg) : (@warn msg)
+    D < 2 && isempty(mirror) ? (@info msg) : (@warn msg)
     return nothing
 end
 # `x` with two significant digits in scientific notation (`2.7e-4`)
@@ -337,52 +475,91 @@ function _sci(x::Real)
 end
 
 # =========================================================================
-# The mass of a BGK run: the `:mass` statistic and the line at the end of the run
+# The mass of a run with the switch: the `:bgk_mass` statistic and the line at the end of the run
 # =========================================================================
 
-# The mass density of a stored macroscopic state
-_mass_density(eq::BGKEquation, u) = u[1]
-function _mass_density(eq::BGKMixture{D, M, T, L}, u) where {D, M, T, L}
-    return sum(s -> eq.masses[s] * u[(s - 1) * (D + 2) + 1], 1:L)
+# The mass density of a stored macroscopic state, in `W` (at least Float64)
+_mass_density(eq::BGKEquation, u, ::Type{W}) where {W} = W(u[1])
+function _mass_density(eq::BGKMixture{D, M, T, L}, u, ::Type{W}) where {D, M, T, L, W}
+    return sum(s -> W(eq.masses[s]) * W(u[(s - 1) * (D + 2) + 1]), 1:L)
 end
 
 """
-    _record_mass!(sim, eq, params, pg)
+    _mass_series(eq, volumes, states) -> Vector
 
-The `:mass` statistic of a BGK run, `Σ V ρ` over the stored particles per snapshot with the stored volumes (a host
-reduction of the snapshots, no device work), and `:mass_drift`, the change relative to the first snapshot. Logs the
-relative drift over the run with the simulated and the elapsed time, and warns above 1e-3 in a closed domain (every
-active tag a wall; T213 threshold (a): at most 1e-3 over the run). Skipped (nothing stored) when the snapshots are
-kinetic states (`:save_relax`), the volumes are not stored or the ghosts are kept.
+`Σ V ρ` per snapshot (ρ: the mass density, `Σ_s m_s n_s` for a mixture) over the stored particles, with the products
+and the sums in at least `Float64` (a `Float32` run's sum in its own precision drifts by more than the warning
+threshold on a million particles).
 """
-function _record_mass!(sim, eq, params::ParamDict, pg)
+function _mass_series(eq, volumes, states)
+    W = promote_type(Float64, eltype(eltype(eltype(states))))
+    mass = Vector{W}(undef, length(states))
+    for (k, (V, U)) in enumerate(zip(volumes, states))
+        m = zero(W)
+        @inbounds for i in eachindex(U)
+            m += W(first(V[i])) * _mass_density(eq, U[i], W)
+        end
+        mass[k] = m
+    end
+    return mass
+end
+
+# A statistic name of the dataset that is neither registered (PDEStudioCore's statistics pass evaluates those, and
+# `add_stat!` refuses them) nor stored already: `base`, else `base_2`, `base_3`, …
+function _free_stat_name(sim, base::Symbol)
+    taken(name) = haskey(get_stat_registry(), name) || haskey(sim.stats, name)
+    taken(base) || return base
+    k = 2
+    while taken(Symbol(base, "_", k))
+        k += 1
+    end
+    return Symbol(base, "_", k)
+end
+
+"""
+    _record_mass!(sim, eq, params, wc)
+
+With the switch: the `:bgk_mass` statistic, `Σ V ρ` over the stored particles per snapshot with the stored volumes (a
+host reduction of the snapshots in at least `Float64`, no device work), and `:bgk_mass_drift`, the change relative to
+the first snapshot (other names when these are registered or stored already, said in the log). Logs the relative
+drift over the run with the simulated and the elapsed time, and warns above 1e-3 in a closed domain (every active tag
+a wall; T213 threshold (a): at most 1e-3 over the run) and on a nonfinite mass. Skipped (nothing stored, no line) when
+the snapshots are kinetic states (`:save_relax`), the volumes are not stored or the ghosts are kept.
+"""
+function _record_mass!(sim, eq, params::ParamDict, wc::_WallConservation)
     (eq isa Union{BGKEquation, BGKMixture}) || return nothing
     (_save_relax(params) || !get(params, :remove_ghosts, true)) && return nothing
     haskey(sim.stats, :volumes) || return nothing
     volumes = sim.stats[:volumes]
     length(volumes) == length(sim.u) || return nothing
-    T = eltype(sim.t)
-    mass = T[sum(i -> first(V[i]) * _mass_density(eq, U[i]), eachindex(U); init = zero(T)) for (V, U) in zip(volumes, sim.u)]
-    drift = (mass .- mass[1]) ./ mass[1]
-    add_stat!(sim, :mass, mass, :time)
-    add_stat!(sim, :mass_drift, drift, :time)
-    d = last(drift)
-    span = "t = $(sim.t[1]) → $(sim.t[end]), $(round(sim.stats[:Runtime][1]; digits = 2)) s"
-    if abs(d) > 1e-3 && _closed_domain(pg, params)
-        @warn "Mass drift over the run ($span): relative change $(_sci(d)) of Σ V ρ, above 1e-3 in a closed domain: " *
-              "the run does not conserve mass (mirror-only diffuse walls leak; pair-closed walls need MLS volumes and, on non-lattice " *
-              "clouds, plain weights). :Wall_conservation => :auto sets up a conserving closure. " * _WALL_GUIDE
+    mass = _mass_series(eq, volumes, sim.u)
+    m0 = first(mass)
+    valid = isfinite(m0) && !iszero(m0)
+    drift = valid ? (mass .- m0) ./ m0 : nothing
+    # the line (independent of the storage below)
+    span = "t = $(sim.t[1]) → $(sim.t[end])"
+    runtime = get(sim.stats, :Runtime, nothing)
+    runtime isa AbstractVector && !isempty(runtime) && isfinite(first(runtime)) &&
+        (span *= ", $(round(first(runtime); digits = 2)) s")
+    if !valid
+        @warn "Mass over the run ($span): the initial mass Σ V ρ is $m0, no relative drift."
+    elseif !(abs(last(drift)) <= 1e-3) && !wc.open
+        @warn "Mass drift over the run ($span): relative change $(_sci(last(drift))) of Σ V ρ, above 1e-3 in a closed domain" *
+              (wc.walls ? ": the run does not conserve mass (mirror-only diffuse walls leak; pair-closed walls need MLS volumes " *
+                       "and, on non-lattice clouds, plain weights). " * _WALL_GUIDE : ".")
     else
-        @info "Mass drift over the run ($span): relative change $(_sci(d)) of Σ V ρ."
+        @info "Mass drift over the run ($span): relative change $(_sci(last(drift))) of Σ V ρ" *
+              (wc.open ? " (open faces: the total mass follows their flux)." : ".")
     end
+    # the statistics
+    names = Symbol[]
+    name = _free_stat_name(sim, :bgk_mass)
+    add_stat!(sim, name, mass, :time); push!(names, name)
+    if valid
+        dname = _free_stat_name(sim, :bgk_mass_drift)
+        add_stat!(sim, dname, drift, :time); push!(names, dname)
+    end
+    names == [:bgk_mass, :bgk_mass_drift][1:length(names)] ||
+        @info "The mass statistics of :Wall_conservation are stored as $(join(repr.(names), ", ")) (the default names are taken)."
     return nothing
-end
-
-# Whether no mass crosses the boundary: every active tag (of a boundary particle) is a wall (`MirrorBC`), no open flow
-function _closed_domain(pg, params::ParamDict)
-    haskey(params, :Boundary_open_flow) && return false
-    N = pg.meta.N
-    pg.meta.N_ghost == 0 && return true
-    tags, boundary = host_view(pg.core.tags, N), host_view(pg.core.is_boundary, N)
-    return all(i -> !boundary[i] || get(pg.geometry.bc_map, Int(tags[i]), nothing) isa MirrorBC, 1:N)
 end
