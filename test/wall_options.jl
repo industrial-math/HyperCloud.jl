@@ -52,8 +52,7 @@
         return sum(i -> sim.u[end][i][2] / sim.u[end][i][1], near_lid) / (length(near_lid) * lid_speed)
     end
     mass(sim, k) = dot(first.(sim.stats[:volumes][k]), first.(sim.u[k]))
-    # (the pair closure without plain weights on this jittered cloud: +2.2e-3 of the mass by t = 15, above the runner's 1e-3)
-    off = @test_logs (:warn, r"use the pair closure.*Tag 4 has a tangential wall velocity") (:warn, r"^Mass drift over the run .* above 1e-3 in a closed domain") min_level = Base.CoreLogging.Warn run_bgk_simulation(params)
+    off = @test_logs (:warn, r"use the pair closure.*Tag 4 has a tangential wall velocity") min_level = Base.CoreLogging.Warn run_bgk_simulation(params)
     on = run_bgk_simulation(selected)
     @test off !== nothing && on !== nothing
     if off !== nothing && on !== nothing
