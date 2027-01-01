@@ -18,6 +18,10 @@
             "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0, conservative=true))"
         @test text(diffuse_wall(300.0; conservative = :mirror_handback)) ==
             "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0, conservative=:mirror_handback))"
+        # an explicit mirror-only wall (`:Wall_conservation` keeps it) is named; `false` written out is the default's form
+        @test text(diffuse_wall(300.0; conservative = :mirror_only)) ==
+            "MirrorBC(op=DiffuseWall(temperature=300.0, velocity=Nothing, accommodation=1.0, conservative=:mirror_only))"
+        @test text(diffuse_wall(300.0; conservative = false)) == text(diffuse_wall(300.0))
         # ... and what isn't a default tells runs apart: the degree and boundedness of a mirror, an extrapolation's degree
         @test text(MirrorBC(SlipWall(); degree = 2)) == "MirrorBC(op=SlipWall, degree=2, bounded=true)"
         @test hash_of(MirrorBC(SlipWall(); bounded = false)) != hash_of(slip_wall())
