@@ -52,6 +52,12 @@ Every run follows the same steps, sharing one `context` dictionary (see
 
 The simulation precision is `params[:T]` (default `Float64`).
 
+Collisions and conservative walls conserve mass to round-off of the run's precision: a few eps per implicit stage,
+which accumulates to roughly 1e-5 relative over a few hundred steps in `Float32` (roughly 1e-13 in `Float64`). The
+sign varies from run to run, so this is round-off, not a one-directional leak. These numbers were measured in one
+set-up (a periodic 2-D BGK lattice, ARS222, 333 steps); other set-ups differ. Use `Float64` for mass budgets tighter
+than that.
+
 The first run of a session compiles its solver. The code every run shares (the builders, the grid and its neighbour
 search, the time loop, the snapshots) is compiled into HyperCloud's package image by a precompile workload (a tiny 1-D
 linear advection run with Upwind1 and RK2, a 1-D BGK run with ARS222 and MUSCL2, and its block form), so a first run
