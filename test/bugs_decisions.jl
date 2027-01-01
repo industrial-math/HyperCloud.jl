@@ -283,3 +283,35 @@ end
         @test accepted > 50
     end
 end
+
+@testset "Block BGK collision keeps the mass to a few eps in both precisions (Float32 is not a mass leak)" begin
+    # Follow-up of a Float32 vessel run that lost 3.4e-5 of its mass in the implicit collision: the same run in Float64
+    # lost 6.2e-14. Both are about 280 eps of their precision, and one collision changes the mass by at most a few eps in
+    # both (measured ≤ 5.3 eps in Float32, ≤ 15 eps in Float64 on the 12³ grid), so the Float32 drift is the accumulated
+    # round-off of the fit and the relaxation, not a bug. A fit that stopped early (Newton tolerance 4096 eps) gave up to
+    # 620 eps on the shifted grid below. λ = 1000 relaxes far-from-equilibrium states (half of each of two Maxwellians)
+    # nearly onto the Maxwellian.
+    for T in (Float32, Float64), (D, Nv, γ, grid, c) in ((1, 16, 1.4, :uniform, 0), (2, 16, 1.4, :uniform, 0),
+                                                       (3, 12, 5 / 3, :uniform, 0), (2, 12, 1.4, :gauss_hermite, 0.5))
+        nodes, w = velocity_grid(grid, Nv, grid === :uniform ? 5.0 : 3, T)
+        host = BGKEquation(Val(D), nodes, w, T(γ), ConstantRelaxationTime(T(0.05)); center = ntuple(d -> c * (-1)^d, D))
+        bk = BGKBlocks(HyperCloudCore.kernel_tables(Array, host), Val(8))
+        st = BGKBlockRelaxation(bk)
+        NV, NB = Nv^D, HC.get_M(host) ÷ 8
+        mass(f) = sum(Float64(velocity_node(host, k)[2]) * Float64(f[k]) for k in 1:NV)
+        state(ρ, u, θ) = SVector{D + 2, T}(ρ, (ρ .* u)..., ρ * sum(abs2, u) / 2 + ρ * θ * (D + host.K) / 2)
+        worst = 0.0
+        for s in 0:0.125:1
+            fa = first(equilibrium(host, state(T(1 + 0.3s), ntuple(d -> T(0.2s * d), D), one(T))))
+            fb = first(equilibrium(host, state(T(0.5), ntuple(d -> T(-0.1d), D), T(0.8 + 0.2s))))
+            f = (fa + fb) / 2
+            blocks = [SVector{8, T}(ntuple(j -> f[(b - 1) * 8 + j], 8)) for b in 1:NB]
+            U = sum(block_moments(bk, blocks[b], b) for b in 1:NB)
+            prm = HyperCloudCore.finalize_reduction(st, U, T(50), 1, nothing, zero(T))
+            @test prm.ok
+            g = reduce(vcat, [collect(HyperCloudCore.block_implicit_solve(st, blocks[b], b, prm, T(50), 1, nothing, zero(T))) for b in 1:NB])
+            worst = max(worst, abs(mass(g) / mass(f) - 1) / eps(T))
+        end
+        @test worst <= 32
+    end
+end
