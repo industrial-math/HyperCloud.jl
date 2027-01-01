@@ -547,8 +547,9 @@ A diffusely reflecting kinetic wall:
 distribution. At `accommodation = 0` the emitted components are specular, but the incident components come from
 the mirrored state. [`slip_wall`](@ref) instead reflects both sets of components.
 
-Set `conservative = :mirror_handback` on all active physical tags of a closed single-gas BGK run
-to conserve MLS mass while retaining mirror transport at sliding walls. Use full accommodation,
+Set `conservative = :mirror_handback` on all active physical wall tags of a single-gas BGK run
+to conserve MLS mass while retaining mirror transport at sliding walls. Other active tags may be open
+faces (`FixedDirichlet()`, `OutflowBC()`): the mass then changes by the flux through their ghost slots. Use full accommodation,
 a fixed positive wall temperature, static geometry and cloud, streamed MUSCL2 with Rusanov or
 AlignedRusanov, and disabled MOOD and adaptivity. A constant velocity must be tangential to the tag's normals. For
 curved walls use `velocity_field`. Standard and whole block states on one device are supported.

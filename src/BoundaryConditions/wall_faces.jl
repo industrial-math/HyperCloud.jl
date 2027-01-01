@@ -317,7 +317,8 @@ function _remedy_options(eq, pg::ParticleGrid{D}, pde_conf::Dict, tags) where {D
     return (; handback, shared)
 end
 
-const _HANDBACK_PREREQUISITE = "where it applies (a closed vessel: no open flow, MLS volumes, MOOD off)"
+const _HANDBACK_PREREQUISITE = "where it applies (open faces with `FixedDirichlet()` or `OutflowBC()` are fine; no " *
+                                "`:Boundary_open_flow`, MLS volumes, MOOD off)"
 
 # The remedies for the pair closure's tangential momentum that apply to this run
 function _pair_remedies(eq, pg, pde_conf::Dict, tags)

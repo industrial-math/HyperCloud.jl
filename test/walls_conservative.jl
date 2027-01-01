@@ -99,6 +99,18 @@
             @test occursin("conservative = false", m)
         end
 
+        @testset "Hand-back remedy next to open faces" begin
+            # A channel with an open inlet and outlet: hand-back accepts `FixedDirichlet` and `OutflowBC` faces next to
+            # its walls, so the remedy says so instead of asking for a closed vessel
+            m = only(having(warnings(() -> run_with(:Grid_periodic => (false, false),
+                                                    :Grid_bc => BCD(1 => FixedDirichlet(), 2 => OutflowBC(),
+                                                                    3 => stationary, 4 => stationary))), PAIR))
+            @test occursin(":mirror_handback", m)
+            @test occursin("open faces with `FixedDirichlet()` or `OutflowBC()` are fine", m)
+            @test occursin("no `:Boundary_open_flow`", m)
+            @test !occursin("closed vessel", m)
+        end
+
         @testset "No scan of the cloud without ghosts" begin
             # (`core = nothing`: reading the cloud's arrays would throw)
             fake(N_ghost, core) = (; geometry = (; bc_map = Dict(3 => mirror)), meta = (; N = 4, N_ghost), core)

@@ -38,13 +38,32 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Changed
 
-- `docs/src/walls.md` opens with a table "Which wall closure?" (closed single-gas vessel; open faces, mixtures, moving
-  walls, split devices and MOOD; prescribed tangential wall velocity; no balance needed) that separates the wall's mass
-  balance from the total mass, lists per closure the conditions the runner enforces apart
-  from the recommendations, says that `conservative = true` is not the
-  recommended conservative choice for flow along walls and that mirror-only walls can leak, and quotes the free-molecular
-  annulus torque of the pair closure (−8.08 % and −14.72 % at 25 and 50 cells across the gap). "Known limitation:
-  sliding walls" is renamed "Known limitation: tangential flow along pair-closed walls".
+- `docs/src/walls.md` opens with a table "Which wall closure?" (single-gas vessel with static walls, closed or with
+  open faces; mixtures, moving walls, split devices, MOOD and `:Boundary_open_flow`; prescribed tangential wall
+  velocity; no balance needed) that separates the wall's mass balance from the total mass, lists per closure the
+  conditions the runner enforces apart from the recommendations, says that `conservative = true` is not the
+  recommended conservative choice for flow along walls (hand-back is, also for open-face channels with static walls)
+  and that mirror-only walls can leak, and quotes the free-molecular annulus torque of the pair closure (−8.08 % and
+  −14.72 % at 25 and 50 cells across the gap). "Known limitation: sliding walls" is renamed "Known limitation:
+  tangential flow along pair-closed walls".
+- `diffuse_wall(Tw; conservative = :mirror_handback)` walls can border open faces: the runner accepts active tags
+  with `FixedDirichlet()` or `OutflowBC()` next to hand-back walls (it needs the HyperCloudCore change that lets the
+  hand-back selection exclude them, hyperclouddev-T214) and skips the wall-support and velocity checks for them.
+  Their ghost slots stay ordinary boundary fluxes, so the total transport mass rate equals the signed flux through
+  the open ghost slots to round-off (a global balance; an individual wall has no separate zero-flux guarantee). Pairwise
+  (`conservative = true`), mirror-only and gas-temperature walls and other conditions next to hand-back walls are
+  still refused; the message now says which condition the tag has and which conditions are accepted.
+  A tiny channel between two reservoirs (a/h = 5, Nv = 6, standard and block form, Dirichlet or outflow far face)
+  passes the runner, and the same cloud closed with hand-back walls keeps its mass. Built through the runner's
+  builders, each stage's mass rate equals the independently rebuilt inlet plus outlet ghost-slot flux, and the
+  outflow ghosts hold their donors' stage states.
+  The emission factor must stay in `[-1, cap]` (cap 4) and is never clipped; the error ("emission factor would
+  clip") now gives the factor and the violated bound. A steep jump next to the walls can violate either bound: with
+  a reservoir density of 1 against 0.5 at the inlet face (`:IC_uL => (1, 0, 0, 1)` in that channel) the factor
+  was about −1.3 next to the inlet corners, below the lower bound, so raising the cap does not help. Start from a
+  smooth state there. The "Which wall closure?" table, the list of conditions the runner enforces for hand-back and
+  the hand-back remedy of the pair-closure and plain-weights warnings ("open faces with `FixedDirichlet()` or
+  `OutflowBC()` are fine; no `:Boundary_open_flow`", where it said "a closed vessel: no open flow") say so.
 
 ### Fixed
 
