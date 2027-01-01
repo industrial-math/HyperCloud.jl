@@ -292,6 +292,25 @@ for a cavity-type case. Ghost-state walls (`MirrorBC`, `ExtrapolationBC`; see Hy
 [Boundary Conditions](@extref HyperCloudCore Boundary-Conditions) for where each applies) are an alternative where mass conservation is not critical: at Re 100 their centreline error was 0.064 U at 128² and 0.0165 U at
 256².
 
+## Prescribed wall velocity is not wall motion
+
+`diffuse_wall(θ_w; velocity = …)` and `velocity_field` make a **static wall with a prescribed velocity**: the
+wall emits the Maxwellian at that velocity, and nothing else about it changes. The geometry does not move, the
+particles are not displaced, no tangential displacement of the wall is modelled, and a sliding behaviour is not implied
+by the velocity (decision of the maintainers; an explicit sliding-wall type may come later). A sliding lid, a
+Couette plate or a rotating cylinder on fixed geometry is therefore a static wall with a velocity, not a moving piece:
+
+```julia
+# lid of a cavity: the wall at the top stays at y = 1 and slides at w = 1 in x
+4 => diffuse_wall(300.0; velocity = (1.0, 0.0))
+```
+
+A `Moving` piece ([Moving Boundaries](@extref HyperCloudCore Moving-Boundaries)) or a free body is different: its geometry moves (the
+ghosts travel with it, the cloud makes way for it, the normal velocity of the wall sweeps the gas), see "Moving walls"
+and "Free bodies" below. A constant `velocity` must be tangential to the normals of its tag, so it never sweeps the
+gas normal to the wall. Whether the closure keeps the tangential momentum of a gas moving with such a wall depends on
+the closure; for the pair closure see "Known limitation: tangential flow along pair-closed walls" above.
+
 ## Moving walls
 
 A `Moving` piece of the shape carries its ghosts along and the cloud makes way for it (HyperCloudCore places the ghosts at every stage time and sweeps the interior after every step). The wall velocity, acceleration, spin and curvature reach the operators through the `WallPoint`: the slip wall reflects the normal velocity relative to the wall, and at an accelerating, rotating or curved wall gives the mirrored state the normal momentum of the fluid along the wall, `∂p/∂n = −ρ (n·a + 2 n·Ω(u − w) − u_t·H u_t)`, with the tangential velocity of an irrotational flow (see [`SlipWall`](@ref); the even mirror, `∂p/∂n = 0`, left a first-order error next to an oscillating piston and at static curved walls, and the material acceleration alone stirred a gas at rest around a spinning disc); the diffuse wall emits at the wall velocity. A piston driven into a gas at rest:
