@@ -7,6 +7,8 @@ release may break.
 
 ## Unreleased
 
+- New examples `bgk_2d_cavity` (a closed lid-driven cavity) and `bgk_2d_reservoir_channel` (a channel between two
+  reservoirs with open far faces): the recommended `:Wall_conservation => :auto` set-ups on lattice clouds.
 - New run key `:Wall_conservation`. `:auto` closes every diffuse wall left at the default with mirror hand-back where
   possible, otherwise with the pair closure or mirror-only (a log line gives the reason), and projects the plain
   weights up to `:Wall_conservation_max_rows` rows. Above it hand-back runs with unprojected plain weights: where the

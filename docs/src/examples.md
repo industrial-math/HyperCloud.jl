@@ -85,6 +85,38 @@ The [`bgk_1d_sod`](@ref) example solves the Sod problem for the discrete-velocit
 - **Sweep:** relaxation times ``\tau = 10^{-5}, 10^{-3}, 10^{-2}``: the hydrodynamic limit, then
   increasingly viscous and heat-conducting profiles.
 
+### 2D closed BGK cavity (`bgk_2d_cavity`)
+
+```@docs
+bgk_2d_cavity
+```
+
+The recommended set-up of a closed vessel with diffuse walls: the walls at the default closure and
+`:Wall_conservation => :auto` ([Wall conservation](@ref)), which here resolves to mirror hand-back on all four walls.
+The scheme keys hand-back needs are written out, so the configuration also runs with `:off` for comparison.
+
+- **Model:** BGK with ``\gamma = 2`` on ``8^2`` velocity nodes, ``\tau = 0.05`` (``Kn \approx 0.05``), IMEX `ARS222`.
+- **Walls:** diffuse at ``\theta_w = 1``; the lid is a static wall with the prescribed velocity ``(0.1, 0)`` (Mach
+  ``\approx 0.07``), see [Prescribed wall velocity is not wall motion](@ref).
+- **Grid:** a ``20 \times 20`` lattice of the unit square, `tmax = 1`. The run stores `:bgk_mass` and `:bgk_mass_drift`;
+  the relative mass drift is about ``-5 \cdot 10^{-14}``.
+
+### 2D reservoir channel (`bgk_2d_reservoir_channel`)
+
+```@docs
+bgk_2d_reservoir_channel
+```
+
+Hand-back walls next to open faces: two chambers joined by a channel of width ``a = 0.4`` through a wall of baffles,
+the far faces `FixedDirichlet()` at different densities, all other faces diffuse walls, `:Wall_conservation => :auto`.
+
+- **Model:** collisionless BGK (``\tau = \infty``, explicit `RK2`), ``\gamma = 2``, ``6^2`` velocity nodes.
+- **Data:** a smooth density ramp from about 0.54 (left face) to 0.46 (right face): a jump at an open-face/wall corner
+  stops hand-back with "emission factor would clip".
+- **Grid:** a lattice with ``a/h = 5`` (376 particles), `tmax = 4`. The wall balance is exact, so ``dM/dt`` (from
+  `:bgk_mass`) is the net flux through the open faces; relative to the inlet flux it is ``1.6 \cdot 10^{-4}`` at
+  ``t = 4`` and falls as the flow settles.
+
 ### 2D linear advection (`advection_2d`)
 
 ```@docs

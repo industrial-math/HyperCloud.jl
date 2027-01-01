@@ -45,6 +45,50 @@ enable_progress_bar!(false)
         end
     end
 
+    # The wall-conservation examples: `:Wall_conservation => :auto` resolves to hand-back, no clipping stage.
+    # Measured (2027-01-01, one thread): cavity drift 7.6e-14 (16², t = 0.5); reservoir channel |dM/dt| / inlet flux
+    # 1.62e-4 at t = 4 (bound 5e-4, about 3x; 1.3e-5 at t = 10).
+    @testset "$(nameof(example))" for (example, overrides) in (
+            (bgk_2d_cavity, Dict{Symbol, Any}(:Grid_Ns => (16, 16), :tmax => 0.5, :snapshots => 2)),
+            (bgk_2d_reservoir_channel, Dict{Symbol, Any}()))    # as given: the balance needs the flow to settle
+        conf = example()
+        @test all(m -> haskey(conf.methods, m), conf.defaults)
+        merge!(conf.shared, overrides)
+        p = only(generate_tasks(conf))
+        logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+        summary = Base.CoreLogging.with_logger(logger) do
+            run_all_simulations(conf; force_overwrite = true, calculate_stats = true)
+        end
+        @test isempty(summary.failed) && isempty(summary.empty) && isempty(summary.stats_failed)
+        messages = [string(l.message) for l in logger.logs]
+        @test !any(m -> occursin("would clip", m), messages)
+        @test !any(l -> haskey(l.kwargs, :exception), logger.logs)
+        line = only(filter(m -> startswith(m, "Wall conservation (:auto)"), messages))
+        @test occursin("hand-back on tags", line)
+        @test does_sim_data_exist(p)
+        does_sim_data_exist(p) || continue
+        sim = load_sim_data(p, Val(:lagrangian))
+        @test sim.t[end] ≈ p[:tmax]
+        M = [first(m) for m in sim.stats[:bgk_mass]]
+        if example === bgk_2d_cavity
+            @test occursin("expected mass drift: round-off", line)
+            drift = first(last(sim.stats[:bgk_mass_drift]))
+            @info "bgk_2d_cavity: relative mass drift" drift
+            @test abs(drift) < 1e-12
+        else
+            @test occursin("hand-back on tags [3, 4, 5]", line) && occursin("the total mass follows the flux through the open faces", line)
+            # in − out: the walls balance exactly, so dM/dt is the net flux through the open faces (last snapshot
+            # interval); the inlet flux ∫ ρu dy averaged over the five particle columns around x = 0.4
+            rate = (M[end] - M[end - 1]) / (sim.t[end] - sim.t[end - 1])
+            h = 0.08
+            inflow = sum(first(V) * u[2] for (x, u, V) in zip(sim.x[end], sim.u[end], sim.stats[:volumes][end])
+                         if abs(x[1] - 0.4) < 2.5h) / 5h
+            @info "bgk_2d_reservoir_channel: net open-face flux / inlet flux" rate inflow rate / inflow
+            @test inflow > 1e-3
+            @test abs(rate) / inflow < 5e-4
+        end
+    end
+
     if RUN_GUI_TESTS
         @plot euler_1d_sod
         reset_plotter!()
