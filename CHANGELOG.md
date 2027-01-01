@@ -86,6 +86,16 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   - The closure-dependent warnings (pair closure, Shepard volumes, mixed tags) need the built scheme to carry wall
     faces: with Central, HyperCloudCore falls back to ordinary ghost walls and says so; WENO refuses BGK runs
     earlier, with an error.
+- Mixture runs (`:PDE_name => :bgk_mixture`, standard and block form) store the snapshot statistic
+  `:collisions_skipped` (kept dimension `:time`): per snapshot, the number of stored particles whose collision term is
+  switched off (a species' state that is not physical, or a species-pair Maxwellian that the velocity grids cannot
+  represent). It is evaluated on the host at the stored moments with the test of the explicit term (so not for
+  failures that only an implicit stage's relaxed state would cause), and the run ends with one warning naming the
+  largest count and its snapshot time when any count is non-zero. Before, a too narrow heavy-species velocity grid
+  could switch collisions off at particles for a whole run without a trace (only the initial condition warned).
+  The new statistic is the only addition to a mixture run's dataset: the stored solution and the parameter hash are
+  unchanged (bit for bit; a run with no skipped collision warns about nothing), and single-gas and direct runs gain
+  no key.
 
 ### Changed
 

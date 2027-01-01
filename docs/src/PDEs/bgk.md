@@ -55,6 +55,15 @@ the solver misses that tolerance. A collision with a failed fit contributes zero
 stage unchanged. For a mixture this applies to the whole particle collision when any active pair fit fails.
 Initialization warns and uses the best iterate for a physical target. Non-physical initial states raise an error.
 
+A mixture run reports the collisions that this switches off: the statistic `sim.stats[:collisions_skipped]` holds, per
+snapshot, the number of stored particles (ghosts only if they are stored) whose collision term is zero because the
+species' state is not physical or a pair fit fails (the standard and the block form count the same). The count is
+evaluated on the host at the stored moments with the test of the explicit term, i.e. without the relaxation of an
+implicit stage: it does not count a failure that only the relaxed state of a stage would cause, and it samples the
+snapshot times, not every stage. When it is non-zero at any snapshot, the run ends with one warning that names the
+largest count and its snapshot time; the usual cause is a velocity grid too narrow for a species (enlarge `vmax` or
+refine the grid). Single-gas runs have no such statistic.
+
 The two- and three-dimensional single-gas block collision factors the Newton sums over the tensor velocity grid.
 It checks the resulting Maxwellian with the full moment quadrature, with up to two corrections, and falls back
 to the full Newton iteration when the factored solve or the check fails. Other summation orders can measure
