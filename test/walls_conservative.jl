@@ -416,6 +416,22 @@
             vcont(k) = sum(first(sim.stats[:volumes][k][i]) * sim.u[k][i][1] for i in eachindex(sim.u[k]))
             @test abs(vcont(lastindex(sim.t)) / vcont(1) - 1) < 1e-11
         end
+        # A wall at the temperature of the gas as the first closing tag, in a Chu gas (γ = 1.4): its face has no emission
+        # of its own (the placeholder α = 0 gives θ̂ = −1/0 and log(−Inf) in the Chu normalisation), so the block pipeline
+        # checks its mass table on the tag's local sample. HyperCloudCore 0.12.3 checked it on the placeholder, and every
+        # such block run failed in setup with a DomainError (fixed in 0.12.4). The vessel keeps its content in both forms.
+        gas_first = map(((), (:PDE_block_width => 8,))) do extra
+            sim = run_bgk_simulation(merge(bgk_wall_base(; Ns = 40, tmax = 0.05), Dict{Symbol, Any}(:Grid_volumes => :mls,
+                :snapshot_fields => (:volumes,), :IC_uR => (0.5, 0.0, 1.0),
+                :Grid_bc => BCD(1 => diffuse_wall(:gas; conservative = true), 2 => cons(2.0)), extra...)))
+            @test sim !== nothing
+            sim
+        end
+        if all(!isnothing, gas_first)
+            gcont(sim, k) = sum(first(sim.stats[:volumes][k][i]) * sim.u[k][i][1] for i in eachindex(sim.u[k]))
+            @test all(sim -> abs(gcont(sim, lastindex(sim.t)) / gcont(sim, 1) - 1) < 1e-11, gas_first)
+            @test maximum(maximum(abs.(ub - us)) for (ub, us) in zip(gas_first[2].u[end], gas_first[1].u[end])) < 1e-9
+        end
         # with MOOD (partial passes) the wall keeps its mass as well
         dm, _ = drift(true, 50; MOOD_criterion = :K, MOOD_strategy = :EPD1, MOOD_delta_relax = 1e-4, Flux_name = :AlignedRusanov)
         @test abs(dm) < 2e-4

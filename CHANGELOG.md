@@ -119,6 +119,11 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   wall with a prescribed velocity: the geometry and the particles do not move and no sliding is implied; a lid is
   `diffuse_wall(Tw; velocity = (w, 0.0))`, not a `Moving` piece (new section "Prescribed wall velocity is not wall motion").
 
+- Docs: the page "Simulation Engine" states the mass precision of a run: collisions and conservative walls conserve
+  mass to round-off of the run's precision (a few eps per implicit stage; roughly 1e-5 relative over a few hundred
+  steps in `Float32`, roughly 1e-13 in `Float64`, measured on one periodic 2-D BGK lattice), so budgets tighter than
+  that need `Float64`.
+
 ### Fixed
 
 - Open-flow sections now integrate over the full span height with the trapezoid rule: the two span endpoints are
