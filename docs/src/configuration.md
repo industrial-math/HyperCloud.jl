@@ -23,8 +23,8 @@ parameters, so any key below may appear in either place.
 | `:T` | `Float64` | Floating-point type of the simulation. |
 | `:real_type` | `Float64` | Floating-point type of the exact reference (`analytical_solution`). |
 | `:save_relax` | `false` | Store the raw kinetic variables instead of macroscopic moments. Available for kinetic relaxation and the standard BGK form. |
-| `:Wall_conservation` | `:off` | BGK runs: a closure for every diffuse wall left at the default (`diffuse_wall(Tw)`), see [Wall conservation](@ref). `:off` (also without the key): the walls as given. `:auto`: mirror hand-back where the run allows it, otherwise the pair closure or mirror-only, with a log line naming the reason. `:strict`: hand-back or an error. |
-| `:Wall_conservation_max_rows` | `200000` | With `:Wall_conservation => :auto`: the plain rows up to which the plain weights are projected (`Inf`: always). An error with `:off`; `:strict` always projects. |
+| `:Wall_conservation` | `:off` | BGK runs: a closure for every diffuse wall left at the default (`diffuse_wall(Tw)`), see [Wall conservation](@ref). `:off` (also without the key): the walls as given, nothing changes. `:auto`: mirror hand-back where the run allows it, otherwise the pair closure or mirror-only, with a log line naming the reason. `:strict`: hand-back with the projected plain weights, or an error. Also stores the `:bgk_mass` statistics. |
+| `:Wall_conservation_max_rows` | `200000` | With `:Wall_conservation => :auto`: the plain rows up to which the plain weights are projected (`Inf`: always; in every dimension). An error with `:off`; `:strict` always projects. |
 
 For example, measure the fluid force on tag 1 of a 1-D domain with
 `:patch_loads => Dict(1 => Dict(:facets => [((0.0,), (-1.0,), 1.0)]))`.
@@ -40,23 +40,31 @@ statistics, each scalar load component is broadcast across the stored state comp
 ## Wall conservation
 
 A closed vessel conserves mass to round-off only with a closing wall on every wall tag and a matching set-up (see
-[Which wall closure?](@ref)). `:Wall_conservation => :auto` does this in one key. Every diffuse wall left at the default
-(`diffuse_wall(Tw)`, i.e. `conservative = false`) gets a closure; walls with an explicit closure stay as they are
-(`conservative = true`, `:mirror_handback`, and `:mirror_only`, the way to keep a mirror-only wall under the switch).
-All decisions are made once before the first step:
+[Which wall closure?](@ref)). `:Wall_conservation => :auto` does this in one key. The **eligible walls** are the diffuse
+walls left at the default (`diffuse_wall(Tw)`, i.e. `conservative = false`, also written out); walls with an explicit
+closure stay as they are (`conservative = true`, `:mirror_handback`, and `:mirror_only`, the way to keep a mirror-only
+wall under the switch). All decisions are made once before the first step: the global exclusions before the grid, the
+walls on the active tags (the tags of the boundary particles) after it; a tag no particle uses does not matter.
 
 1. **Mirror hand-back** (`conservative = :mirror_handback`) when the run is in its scope: single-gas BGK, static
-   geometry and cloud, walls with full accommodation and a fixed temperature, other active tags only open faces
-   (`FixedDirichlet()`, `OutflowBC()`), MUSCL2 streamed, Rusanov or AlignedRusanov, MLS volumes, MOOD off, one device,
-   no `:Boundary_open_flow`, no adaptivity. Expected mass drift: round-off (closed vessels).
-2. Otherwise the **pair closure** (`conservative = true`) with plain weights where they apply, and one warning that names
-   why hand-back was not used: the pair closure conserves mass but biases the tangential wall momentum (about +39 % wall
-   drag with gas flowing along a wall at rest). Typical reasons: MOOD on, a mixture, moving walls, a `:PDE_devices`
-   split, a user-set key below.
-3. Otherwise (no wall faces in the scheme, accommodation below 1, a `:gas` wall with a velocity field, the open-flow force
-   tag) **mirror-only**, with one warning.
+   geometry and cloud, walls with full accommodation and a fixed temperature on the active tags, other active tags only
+   open faces (`FixedDirichlet()`, `OutflowBC()`), MUSCL2 streamed, Rusanov or AlignedRusanov, MLS volumes, MOOD off, one
+   device, no `:Boundary_open_flow`, no adaptivity. Closed vessel: mass drift at round-off; with open faces the wall
+   balance is exact and the total mass follows the flux through the open faces.
+2. Otherwise the **pair closure** (`conservative = true`) where HyperCloudCore accepts it, with plain weights where they
+   apply, and a warning that names why hand-back was not used: the pair closure balances the wall pairs but biases the
+   tangential wall momentum (about +39 % wall drag with gas flowing along a wall at rest). Typical reasons: MOOD on, a
+   mixture, moving walls, a `:PDE_devices` split, a user-set key below. In 1-D, where there is no tangential bias, the
+   line is an info when no wall stays mirror-only.
+3. Otherwise **mirror-only**, with the reason per tag in the same line: a moving cloud (`:Grid_mover`: no wall faces),
+   no wall faces in the scheme, accommodation below 1, a `:gas` wall with a velocity field, the open-flow force tag, and
+   on a state split over devices a `:gas` wall or a wall on a moving piece (their emission is local, which HyperCloudCore
+   refuses across parts). Walls you set to `conservative = true` yourself keep HyperCloudCore's errors for these cases.
 
-`:Wall_conservation => :strict` is hand-back or an error naming the reason (no fallback).
+`:Wall_conservation => :strict`: for the eligible walls, hand-back with the projected plain weights, or an error naming
+the reason (no fallback). It refuses a user-set `:Scheme_conservative_plain_weights => false`. With no eligible wall
+(every diffuse wall has an explicit closure) there is nothing to close: one info line says so and the run uses the walls
+as given.
 
 Where the user did not set them, the switch sets `:Grid_volumes => :mls`, `:Scheme_name => :MUSCL`, `:Scheme_order => 2`,
 `:Scheme_streamed => true`, `:Flux_name => :Rusanov` (the summary line lists what it set). `:MOOD_criterion` is left as
@@ -65,14 +73,17 @@ makes `:auto` fall back and `:strict` fail. These keys are set in the run's copy
 parameters, and so the hash, are the ones given.
 
 **Plain weights.** On non-lattice clouds hand-back needs the projected plain weights
-(`:Scheme_conservative_plain_weights`) for round-off conservation: without them a 25 % jittered cloud has a plain-pair
-defect of about 0.14 and drifts 1e-5…1e-4 per unit time. The switch projects them (unless the user set the key) up to
-`:Wall_conservation_max_rows` plain rows (default `2e5`). The rows are counted before the flux is built from the grid's
-neighbour lists, as HyperCloudCore assigns them: the interior particles outside the three rings next to the closing walls.
-The projection costs about 1 s at 1e4 rows, 36 s at 5e4 and 5 min at 1.5e5 rows on a jittered 3-D cloud (3 threads,
-growing like rows^1.8; a lattice is much cheaper), so the default limit is about ten minutes. Above the limit `:auto`
-runs hand-back without the projection (HyperCloudCore's plain-pair tolerance) and warns with the measured defect and the
-expected leak; on a lattice the defect is round-off and the line says so. `:strict` always projects.
+(`:Scheme_conservative_plain_weights`) for round-off conservation: without them the sampled 25 % jittered clouds had a
+plain-pair defect of about 0.14 and leaked mass. The switch projects them up to `:Wall_conservation_max_rows` plain rows
+(default `2e5`, in every dimension); a user-set `true` is kept (and reported with its rows and time), a user-set `false`
+too under `:auto`. The rows are counted before the flux is built from the grid's neighbour lists, as HyperCloudCore
+assigns them: the interior particles outside the three rings next to the closing walls. Measured projection times on
+25 % jittered 3-D clouds (3 threads): 1.2 s at 9.3e3 rows, 36 s at 5.1e4 and 311 s at 1.5e5 rows (a lattice is much
+cheaper); a `rows^1.8` fit through these points extrapolates to about ten minutes at the default limit. Above the limit
+`:auto` runs hand-back without the projection (HyperCloudCore's plain-pair tolerance, HyperCloudCore >= 0.12.6) and
+warns with the measured defect and the drift seen in a few jittered test cases (0.5e-4…2e-3 × defect per unit time; it
+depends on the flow and is not a bound); on a lattice the defect is round-off and the line says so. `:strict` always
+projects.
 
 The summary line, for example:
 
@@ -80,11 +91,15 @@ The summary line, for example:
 Wall conservation (:auto): hand-back on tags [1, 2, 3, 4], plain weights projected (1024 rows, 0.003 s), expected mass drift: round-off (set: :Grid_volumes => :mls, …)
 ```
 
-**Mass statistic.** Every BGK run stores `:mass` (`Σ V ρ` over the stored particles with the stored volumes; a mixture's
-`Σ m_s n_s`) and `:mass_drift` (relative to the first snapshot) per snapshot, and logs the relative drift over the run
-with the simulated and elapsed time. In a closed domain (every active tag a wall) a drift above 1e-3 over the run is a
-warning. Nothing is stored when the volumes are not among the snapshot fields, the ghosts are kept or the kinetic states
-are saved (`:save_relax`).
+**Mass statistic.** With the switch (`:auto` or `:strict`) the run stores `:bgk_mass` (`Σ V ρ` over the stored particles
+with the stored volumes, summed in at least Float64; a mixture's `Σ m_s n_s`) and `:bgk_mass_drift` (relative to the
+first snapshot) per snapshot, and logs the relative drift over the run with the simulated and elapsed time. In a closed
+domain (every active tag a wall) a drift above 1e-3 over the run is a warning; with open faces the line says that the
+total mass follows their flux. If a name is taken (registered in PDEStudioCore's statistics registry, e.g. by a preset,
+or stored already) the next free one (`:bgk_mass_2`, …) is used and the log says so. Nothing is stored when the volumes
+are not among the snapshot fields, the ghosts are kept or the kinetic states are saved (`:save_relax`). Without the
+switch no statistic and no line is added (a later release may add them to every BGK run). A dataset loaded from the
+cache keeps the statistics it was computed with until it is recomputed.
 
 ## Lagged open flow
 
