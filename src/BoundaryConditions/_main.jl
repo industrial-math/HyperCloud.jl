@@ -555,6 +555,10 @@ AlignedRusanov, and disabled MOOD and adaptivity. A constant velocity must be ta
 curved walls use `velocity_field`. Standard and whole block states on one device are supported.
 See [Mirror transport with residual hand-back](@ref) for the run configuration and limits.
 `conservative = false` selects ordinary mirror transport and `true` selects the pairwise closure.
+
+`velocity` and `velocity_field` only prescribe the velocity the wall emits at: the wall stays where it is and no
+tangential displacement is modelled. A sliding lid is a static wall with `velocity = (w, 0.0)`, not a `Moving` piece;
+see [Prescribed wall velocity is not wall motion](@ref).
 """
 diffuse_wall(temperature::Union{Real, Symbol}; velocity = nothing, velocity_field = nothing, accommodation::Real = 1,
              conservative::Union{Bool, Symbol} = false, degree::Int = 1, bounded::Bool = true) =

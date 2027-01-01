@@ -64,6 +64,9 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
   smooth state there. The "Which wall closure?" table, the list of conditions the runner enforces for hand-back and
   the hand-back remedy of the pair-closure and plain-weights warnings ("open faces with `FixedDirichlet()` or
   `OutflowBC()` are fine; no `:Boundary_open_flow`", where it said "a closed vessel: no open flow") say so.
+- `docs/src/walls.md` and the `diffuse_wall` docstring state that a wall `velocity` or `velocity_field` makes a static
+  wall with a prescribed velocity: the geometry and the particles do not move and no sliding is implied; a lid is
+  `diffuse_wall(Tw; velocity = (w, 0.0))`, not a `Moving` piece (new section "Prescribed wall velocity is not wall motion").
 
 ### Fixed
 
