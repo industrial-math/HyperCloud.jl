@@ -753,7 +753,7 @@ end
         eq = BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-2))
         M  = HC.get_M(eq)
         imp, expl = BGKRelaxation(eq), ExplicitBGKRelaxation(eq)
-        pg, _ = test_grid((0.0,), (1.0,), (4,); M = M)
+        pg, _ = test_grid((0.0,), (1.0,), (4,); M = M, range = 2.0)
         feq, _ = equilibrium(eq, SVector(1.0, 0.3, 2.0))
         δ = State{M, Float64}(ntuple(k -> 0.01 * sin(k), M))
         f = feq + δ
@@ -798,7 +798,7 @@ end
         for T in (Float64, Float32)
             nodesT, wT = velocity_grid(:uniform, 16, 6.0, T)
             eq0 = BGKEquation(Val(1), nodesT, wT, 1.4, ConstantRelaxationTime(0.0))
-            pgT, _ = test_grid((0.0,), (1.0,), (4,); M = M)
+            pgT, _ = test_grid((0.0,), (1.0,), (4,); M = M, range = 2.0)
             fT = State{M, T}(f)
             MfT, _ = equilibrium(eq0, moments(eq0, fT))
             f0 = HC.implicit_solve(BGKRelaxation(eq0), fT, T(0.05), 1, pgT, zero(T))
@@ -974,7 +974,7 @@ end
 
     @testset "Collision: conservation, the two moment systems, allocation" begin
         imp, expl = MixtureRelaxation(mix), ExplicitMixtureRelaxation(mix)
-        pg, _ = test_grid((0.0,), (1.0,), (4,); M = 56)
+        pg, _ = test_grid((0.0,), (1.0,), (4,); M = 56, range = 2.0)
         U0 = mixture_state(mix, (1.0, 0.3), (0.5, -0.2), (1.0, 2.0))
         f0 = mixture_equilibrium(mix, U0)
         f  = f0 + State{56, Float64}(ntuple(k -> 0.01 * sin(k), 56))              # out of equilibrium
@@ -1058,7 +1058,7 @@ end
         nodes, w = velocity_grid(:uniform, 16, 6.0)
         ε, λ = 0.5, 2.0
         one = BGKMixture(Val(1), (1.0,), fill(λ, 1, 1), ((nodes, w),); epsilon = ε)
-        pg, _ = test_grid((0.0,), (1.0,), (4,); M = 32)
+        pg, _ = test_grid((0.0,), (1.0,), (4,); M = 32, range = 2.0)
         feq, _ = equilibrium(one.species[1], mixture_state(one, (1.3,), (0.4,), (0.9,)))
         f = State{32, Float64}(ntuple(k -> feq[k] * (1 + 0.1 * sin(k)), 32))
         n = moments(one, f)[1]
@@ -1069,7 +1069,7 @@ end
         @test HC.evaluate_source(ExplicitMixtureRelaxation(one), f, 1, pg, 0.0) ≈ HC.evaluate_source(ExplicitBGKRelaxation(bgk), f, 1, pg, 0.0) atol = 1e-13
         # two identical species with the same state: each half relaxes like the whole (ν = λ n_r, a_sr = 1/2)
         two = BGKMixture(Val(1), (1.0, 1.0), fill(λ, 2, 2), ((nodes, w), (nodes, w)); epsilon = ε)
-        pg2, _ = test_grid((0.0,), (1.0,), (4,); M = 64)
+        pg2, _ = test_grid((0.0,), (1.0,), (4,); M = 64, range = 2.0)
         f2 = vcat(f / 2, f / 2)
         g2 = HC.implicit_solve(MixtureRelaxation(two), f2, 0.03, 1, pg2, 0.0)
         @test g2[1:32] + g2[33:64] ≈ HC.implicit_solve(BGKRelaxation(bgk), f, 0.03, 1, pg, 0.0) atol = 1e-14

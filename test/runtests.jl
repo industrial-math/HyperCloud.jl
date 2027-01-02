@@ -119,11 +119,11 @@ function test_domain(mins, maxs, periodic)
     return build_domain(conf, Dict{Symbol, Any}(:T => Float64, :D => length(mins)))
 end
 
-function test_grid(mins, maxs, Ns; M::Int = 1, randomness::Float64 = 0.0, seed::Int = 42)
+function test_grid(mins, maxs, Ns; M::Int = 1, randomness::Float64 = 0.0, seed::Int = 42, range::Float64 = 2.5)
     D = length(mins)
     ctx = Dict{Symbol, Any}(:T => Float64, :D => D, :M => M)
     ctx[:Domain] = test_domain(mins, maxs, true)
-    ctx[:WeightConf] = Dict{Symbol, Any}(:name => :exponential, :alpha => 1.0, :range => 2.5)
+    ctx[:WeightConf] = Dict{Symbol, Any}(:name => :exponential, :alpha => 1.0, :range => range)
     grid_conf = Dict{Symbol, Any}(:Ns => Ns, :randomness_factor => ntuple(_ -> randomness, D), :seed => seed)
     return build_particle_grid(grid_conf, ctx), ctx
 end
