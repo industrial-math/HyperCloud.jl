@@ -95,7 +95,7 @@ end
         @test !equilibrium_parameters(eq, SVector(-1.0, 0.0, 1.0))[2]
         @test_throws ErrorException HC.equilibrium_block(bk, SVector(-1.0, 0.0, 1.0), 1)
         # moments from a block state
-        pg = bgk_block_grid(4, 8)
+        pg = bgk_block_grid(4, 8; range = 2.0)     # 2R = L: the shortest periodic box Core accepts
         bs = BlockState(bk, pg)
         set_block_states!((x, b) -> HC.equilibrium_block(bk, U, b), bs, pg)
         @test block_moments(bk, bs, 2) ≈ U atol = 1e-13
@@ -428,7 +428,7 @@ end
             @test HC.flux(BlockOf(mb, b, v), slice(b)) == HyperCloudCore.block_flux(mb, slice(b), b)
         end
         # the block state of f and its moments
-        pg = bgk_block_grid(4, 8)
+        pg = bgk_block_grid(4, 8; range = 2.0)     # 2R = L: the shortest periodic box Core accepts
         bs = BlockState(mb, pg)
         set_block_states!((x, b) -> slice(b), bs, pg)
         @test block_moments(mb, bs, 3) ≈ moments(mix, f) atol = 1e-14                    # (summed per block: to round-off)
@@ -494,7 +494,7 @@ end
         nodes, w = velocity_grid(:uniform, 16, 6.0)
         eq = BGKEquation(Val(1), nodes, w, 1.4, ConstantRelaxationTime(1e-5))
         bk = BGKBlocks(eq, Val(8))
-        pg = bgk_block_grid(4, 8)
+        pg = bgk_block_grid(4, 8; range = 2.0)     # 2R = L: the shortest periodic box Core accepts
         bs = BlockState(bk, pg)
         set_block_states!((x, b) -> HC.equilibrium_block(bk, SVector(1.0, 0.3, 2.0), b), bs, pg)
         Y = parent(bs.data)
