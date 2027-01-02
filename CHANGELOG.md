@@ -6,6 +6,17 @@ All notable changes to HyperCloud.jl are documented here. The format follows [Ke
 
 ### Added
 
+- Examples `bgk_2d_cavity` and `bgk_2d_reservoir_channel` (T213 W4): the recommended `:Wall_conservation => :auto`
+  set-ups on lattice clouds. `bgk_2d_cavity`: a closed lid-driven square (BGK, γ 2, Nv 8², τ 0.05 so Kn ≈ 0.05, a
+  static lid with the prescribed velocity 0.1, Mach ≈ 0.07, ARS222, 20², t = 1); hand-back on all four walls, relative
+  mass drift -5e-14 (40 s on one thread of a loaded machine). `bgk_2d_reservoir_channel`: collisionless flow through a
+  channel (a = 0.4, a/h = 5, 376 particles) between two chambers whose far faces are `FixedDirichlet()` at densities
+  about 0.54 and 0.46, from a smooth ramp (a jump at an open-face/wall corner stops hand-back with "emission factor
+  would clip"); hand-back on the walls next to the open faces, RK2, t = 4 (21 s on one thread). Its net open-face
+  flux (dM/dt from `:bgk_mass`, exactly in − out since the walls balance) relative to the inlet flux is 1.6e-4 at t = 4
+  and 1.3e-5 at t = 10. Both write the scheme hand-back needs out, so they also run with `:Wall_conservation => :off`.
+  The `examples` test group checks hand-back in the summary line, no clipping error, the cavity drift (< 1e-12, at 16²
+  and t = 0.5) and the channel balance (< 5e-4).
 - **`:Wall_conservation`** (`:off`, the value without the key; `:auto`; `:strict`): one run key for a closed-vessel mass
   balance at diffuse walls (T213 §4, candidate C4). The switch applies to the eligible walls: the diffuse walls left at
   the default closure (`diffuse_wall(Tw)`, also `conservative = false` written out); walls with an explicit closure keep
